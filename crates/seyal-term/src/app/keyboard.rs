@@ -838,7 +838,8 @@ impl App {
                         .map_or(KeySequenceStep::None, step),
                     binding => binding,
                 };
-                let Some(binding) = self.prefix_gate(waiting.as_deref(), binding, logical.as_deref())
+                let Some(binding) =
+                    self.prefix_gate(waiting.as_deref(), binding, logical.as_deref())
                 else {
                     self.force_dirty = true;
                     self.sync();
@@ -857,10 +858,7 @@ impl App {
                     }
                     KeySequenceStep::Prefix(prefix) => {
                         self.pending_key_sequence = Some((prefix, Instant::now()));
-                        self.result = Some((
-                            keys::prefix::waiting_text(),
-                            Instant::now(),
-                        ));
+                        self.result = Some((keys::prefix::waiting_text(), Instant::now()));
                         self.force_dirty = true;
                         self.sync();
                         return;

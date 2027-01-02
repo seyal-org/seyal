@@ -650,6 +650,9 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::MouseWheel { .. } | WindowEvent::Focused(false) => self.dismiss_hints(),
             _ => {}
         }
+        if self.prefix_event(&e) {
+            return;
+        }
         if self.away_event(&e) {
             return;
         }

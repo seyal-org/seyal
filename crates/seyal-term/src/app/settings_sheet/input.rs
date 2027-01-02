@@ -236,6 +236,9 @@ impl App {
         if !dy.is_finite() || !self.settings_edit_settled() {
             return;
         }
+        if self.bring_wheel(dy) {
+            return;
+        }
         let Some(built) = self.settings_built() else {
             return;
         };
@@ -438,6 +441,7 @@ impl App {
             Target::Names => sheet.show_names = !sheet.show_names,
             Target::ResetAll => self.open_reset_preview(),
             Target::Config(action) => self.settings_config_action(action),
+            Target::Bring(target) => self.bring_activate(target),
             Target::InspectKey => sheet.lookup.capturing = true,
             Target::SystemKey(index) => sheet.lookup.show_system(index),
             Target::BindingFilter | Target::OptionFilter => {}
@@ -742,6 +746,11 @@ impl App {
 
     pub(in crate::app) fn settings_key(&mut self, key: &WinitKey, text: Option<&str>, shift: bool) {
         if self.settings_input_edit_key(key) {
+            return;
+        }
+        if self.bring_key(key) {
+            self.force_dirty = true;
+            self.sync();
             return;
         }
         let Some(sheet) = self.settings_sheet.as_mut() else {
@@ -1062,6 +1071,10 @@ impl App {
             }
             ConfigAction::ResetShortcuts => {
                 self.settings_reset_shortcuts();
+                return;
+            }
+            ConfigAction::BringKeys => {
+                self.bring_open();
                 return;
             }
             ConfigAction::ExportData => {

@@ -1325,7 +1325,9 @@ pub(super) fn build_with(
     }
 
     // Popups.
-    if let Some(popup) = &sheet.popup {
+    if let Some(super::Popup::Bring(bring)) = &sheet.popup {
+        super::bring::draw(&mut out, sheet, bring, env.size);
+    } else if let Some(popup) = &sheet.popup {
         draw_popup(&mut out, sheet, popup, panel, env.preedit);
     }
     if let Some(n) = &sheet.notice {

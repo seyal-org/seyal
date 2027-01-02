@@ -24,9 +24,9 @@ struct A {
     format: Option<String>,
     /// The digest of the plan the person saw; its presence applies the plan.
     plan: Option<String>,
-    /// Lines of keys that are in use and that the person chose to take.
+    /// The keys that are in use and that the person chose to take, by the `id` of their row.
     #[serde(default)]
-    take: Vec<usize>,
+    take: Vec<String>,
     /// The prefix keys to use instead of the plan's, comma separated.
     prefix: Option<String>,
     /// Send the prefix to a server in panes on a server (`keys.prefix_on_server`).
@@ -42,6 +42,10 @@ enum Status {
 
 struct Row {
     line: usize,
+    /// The key by itself: `prefix:<key>` or `root:<chord>`. Names a key, not a line of the file.
+    id: String,
+    /// `prefix` (after the prefix key) or `root` (pressed alone).
+    table: &'static str,
     file_key: String,
     did: String,
     /// The full chord in Seyal's form, empty when none.
@@ -54,18 +58,27 @@ struct Row {
     reason: String,
     /// The key already does this: nothing to write.
     unchanged: bool,
+    /// A key in use that the person chose to take.
+    taken: bool,
 }
 
 impl Row {
+    /// Whether applying writes this key.
+    fn writes(&self) -> bool {
+        !self.unchanged
+            && (self.status == Status::Works || (self.status == Status::InUse && self.taken))
+    }
+
     fn json(&self) -> Value {
         let status = match self.status {
             Status::Works => "works",
             Status::InUse => "in_use",
             Status::LeftOut => "left_out",
         };
-        json!({"line": self.line, "file_key": self.file_key, "did": self.did, "chord": self.chord,
-            "does": self.does, "action": self.action, "status": status, "reason": self.reason,
-            "unchanged": self.unchanged})
+        json!({"line": self.line, "id": self.id, "table": self.table, "file_key": self.file_key, "did": self.did,
+            "chord": self.chord, "does": self.does, "action": self.action, "params": self.params,
+            "repeat": self.repeat, "status": status, "reason": self.reason,
+            "unchanged": self.unchanged, "taken": self.taken})
     }
 }
 
@@ -76,9 +89,22 @@ struct Plan {
     from_file: Vec<String>,
     current: Vec<String>,
     result: Vec<String>,
+    choices: Choices,
+}
+
+/// What the person chose beside the file: the digest covers it, so what is applied is what was shown.
+#[derive(Default)]
+struct Choices {
+    take: Vec<String>,
+    prefix: Option<Vec<String>>,
+    server: Option<bool>,
 }
 
 impl Plan {
+    fn to_use(&self) -> usize {
+        self.rows.iter().filter(|r| r.writes()).count()
+    }
+
     fn count(&self, s: Status) -> usize {
         self.rows.iter().filter(|r| r.status == s).count()
     }
@@ -90,7 +116,10 @@ impl Plan {
             "keys": self.rows.iter().map(Row::json).collect::<Vec<_>>(),
             "left_out": self.left_out,
             "counts": {"keys": self.rows.len(), "works": self.count(Status::Works),
-                "in_use": self.count(Status::InUse), "left_out": self.count(Status::LeftOut)}})
+                "in_use": self.count(Status::InUse), "left_out": self.count(Status::LeftOut),
+                "to_use": self.to_use()},
+            "choices": {"take": self.choices.take, "prefix": self.choices.prefix,
+                "prefix_on_server": self.choices.server}})
     }
 
     fn digest(&self) -> String {
@@ -157,7 +186,13 @@ fn read_source(a: &A) -> Result<(Format, String, Value), crate::proto::ErrorBody
                 }
                 None => std::path::PathBuf::from(p),
             };
-            let file = std::fs::File::open(&path)
+            // Without blocking: a pipe would otherwise wait for a writer while the edit gate is held.
+            // Links are followed (dotfiles often are links); the type is checked after opening.
+            use std::os::unix::fs::OpenOptionsExt;
+            let file = std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&path)
                 .map_err(|e| err("not_found", format!("{}: {:?}", path.display(), e.kind())))?;
             if !file.metadata().is_ok_and(|m| m.is_file()) {
                 return Err(err("invalid_params", "not a regular file"));
@@ -194,11 +229,12 @@ fn title_of(action: &str) -> String {
 }
 
 impl Runtime {
-    fn build_plan(&self, parsed: Parsed, prefix_override: Option<&[String]>) -> Plan {
+    fn build_plan(&self, parsed: Parsed, choices: Choices) -> Plan {
+        let prefix_override = choices.prefix.clone();
         let current = self.key_prefixes();
         let from_file = parsed.prefixes.clone();
         let result: Vec<String> = match prefix_override {
-            Some(p) => p.to_vec(),
+            Some(p) => p,
             None if from_file.is_empty() => current.clone(),
             None => {
                 let mut r = from_file.clone();
@@ -230,6 +266,20 @@ impl Runtime {
             }
             rows.push(row);
         }
+        let mut choices = choices;
+        for r in &mut rows {
+            r.taken = r.status == Status::InUse && choices.take.contains(&r.id);
+        }
+        // Only keys that are in use can be taken: anything else named is not part of the plan.
+        choices.take = rows
+            .iter()
+            .filter(|r| r.taken)
+            .map(|r| r.id.clone())
+            .collect();
+        choices.take.sort();
+        if choices.server == Some(self.setting_bool("keys.prefix_on_server")) {
+            choices.server = None;
+        }
         Plan {
             format: parsed.format,
             rows,
@@ -237,7 +287,32 @@ impl Runtime {
             from_file,
             current,
             result,
+            choices,
         }
+    }
+
+    fn choices_of(a: &A) -> Result<Choices, crate::proto::ErrorBody> {
+        let prefix = match &a.prefix {
+            None => None,
+            Some(raw) => {
+                let mut list = Vec::new();
+                for one in raw.split(',').map(str::trim).filter(|x| !x.is_empty()) {
+                    let c = parse_prefix_chord(one).map_err(|e| err("invalid_params", e))?;
+                    if !list.contains(&c) {
+                        list.push(c);
+                    }
+                }
+                if list.is_empty() || list.len() > 3 {
+                    return Err(err("invalid_params", "give one to three prefix keys"));
+                }
+                Some(list)
+            }
+        };
+        Ok(Choices {
+            take: a.take.clone(),
+            prefix,
+            server: a.prefix_on_server,
+        })
     }
 
     pub(crate) fn keys_import(self: &std::sync::Arc<Self>, p: &Value) -> CallResult {
@@ -247,7 +322,7 @@ impl Runtime {
             return Ok(json!({"candidates": if person { candidates() } else { vec![] }}));
         }
         let (format, text, source) = read_source(&a)?;
-        let plan = self.build_plan(parse(format, &text), None);
+        let plan = self.build_plan(parse(format, &text), Self::choices_of(&a)?);
         let digest = plan.digest();
         let Some(seen) = &a.plan else {
             let mut out = plan.body();
@@ -268,35 +343,8 @@ impl Runtime {
                 "the file or your keys changed since the plan was made; look at the plan again",
             ));
         }
-        let override_prefix = match &a.prefix {
-            None => None,
-            Some(raw) => {
-                let mut list = Vec::new();
-                for one in raw.split(',').map(str::trim).filter(|x| !x.is_empty()) {
-                    let c = parse_prefix_chord(one).map_err(|e| err("invalid_params", e))?;
-                    if !list.contains(&c) {
-                        list.push(c);
-                    }
-                }
-                if list.is_empty() || list.len() > 3 {
-                    return Err(err("invalid_params", "give one to three prefix keys"));
-                }
-                Some(list)
-            }
-        };
-        let chosen = match &override_prefix {
-            None => plan,
-            Some(list) => self.build_plan(parse(format, &text), Some(list)),
-        };
-        let take: Vec<&Row> = chosen
-            .rows
-            .iter()
-            .filter(|r| {
-                !r.unchanged
-                    && (r.status == Status::Works
-                        || (r.status == Status::InUse && a.take.contains(&r.line)))
-            })
-            .collect();
+        let chosen = plan;
+        let take: Vec<&Row> = chosen.rows.iter().filter(|r| r.writes()).collect();
         let new_prefix = chosen.result.join(",");
         let prefix_changes = chosen.result != chosen.current;
         {
@@ -318,9 +366,7 @@ impl Runtime {
                 json!({"key": "keys.prefix", "value": new_prefix}),
             )?;
         }
-        if let Some(on) = a.prefix_on_server
-            && self.setting_bool("keys.prefix_on_server") != on
-        {
+        if let Some(on) = chosen.choices.server {
             self.call(
                 "settings.set",
                 json!({"key": "keys.prefix_on_server", "value": on}),
@@ -364,6 +410,19 @@ impl Runtime {
 fn row_of(b: &Bind, first: &str, all: &super::keys::Effective, terminal: &str) -> Row {
     let mut row = Row {
         line: b.line,
+        id: format!(
+            "{}:{}",
+            if b.table == Table::Prefix {
+                "prefix"
+            } else {
+                "root"
+            },
+            if b.chord.is_empty() { &b.key } else { &b.chord }
+        ),
+        table: match b.table {
+            Table::Prefix => "prefix",
+            Table::Root => "root",
+        },
         file_key: b.key.clone(),
         did: b.did.clone(),
         chord: String::new(),
@@ -374,6 +433,7 @@ fn row_of(b: &Bind, first: &str, all: &super::keys::Effective, terminal: &str) -
         status: Status::LeftOut,
         reason: String::new(),
         unchanged: false,
+        taken: false,
     };
     let target = match &b.target {
         Ok(t) => t,
@@ -423,7 +483,20 @@ fn row_of(b: &Bind, first: &str, all: &super::keys::Effective, terminal: &str) -
     {
         row.status = Status::InUse;
         row.reason = note;
+    } else if b.table == Table::Root && typing_key(&chord) {
+        row.status = Status::InUse;
+        row.reason = "You type with it".into();
     }
     row.chord = chord;
     row
+}
+
+/// A key pressed alone (or with Shift) that a person types with: Enter, Space, the arrows,
+/// Tab, Backspace, Escape and the like. Function keys are not typing keys.
+fn typing_key(chord: &str) -> bool {
+    let (mods, key) = chord.rsplit_once('+').unwrap_or(("", chord));
+    let only_shift = mods.split('+').all(|m| m.is_empty() || m == "shift");
+    let named =
+        !(key.chars().count() == 1 || key.starts_with('f') && key[1..].parse::<u8>().is_ok());
+    only_shift && named
 }

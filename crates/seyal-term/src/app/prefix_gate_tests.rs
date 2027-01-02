@@ -181,3 +181,183 @@ fn a_pane_running_a_listed_program_keeps_the_prefix() {
     assert!(kept, "the prefix went to the program");
     render_until(&mut app, "^B");
 }
+
+use super::Interrupt;
+
+fn waiting() -> App {
+    let mut app = prefix_app();
+    press_ctrl(&mut app, "b");
+    assert!(app.pending_key_sequence.is_some(), "the window waits");
+    app
+}
+
+fn the_wait_is_over_and_a_later_letter_does_nothing(mut app: App) {
+    assert!(app.pending_key_sequence.is_none(), "the wait ended");
+    press(
+        &mut app,
+        ModifiersState::empty(),
+        WinitKey::Character("c".into()),
+    );
+    app.refresh_layout();
+    assert_ne!(
+        app.active_workspace_name(),
+        "Made",
+        "the letter after a long pause ran nothing"
+    );
+}
+
+#[test]
+fn a_click_ends_the_wait() {
+    let mut app = waiting();
+    app.prefix_interrupt(Interrupt::Click);
+    the_wait_is_over_and_a_later_letter_does_nothing(app);
+}
+
+#[test]
+fn losing_focus_ends_the_wait() {
+    let mut app = waiting();
+    app.prefix_interrupt(Interrupt::FocusLost);
+    the_wait_is_over_and_a_later_letter_does_nothing(app);
+}
+
+#[test]
+fn a_paste_ends_the_wait() {
+    let mut app = waiting();
+    let pasted = app.prefix_interrupt(Interrupt::Key {
+        repeat: false,
+        chord: Some("cmd+v".into()),
+        clipboard: true,
+    });
+    assert!(!pasted, "the paste itself goes on");
+    the_wait_is_over_and_a_later_letter_does_nothing(app);
+}
+
+#[test]
+fn composed_text_ends_the_wait_and_is_not_typed() {
+    let mut app = waiting();
+    assert!(
+        app.prefix_interrupt(Interrupt::Text),
+        "the text is consumed, not typed"
+    );
+    the_wait_is_over_and_a_later_letter_does_nothing(app);
+    let mut idle = prefix_app();
+    assert!(
+        !idle.prefix_interrupt(Interrupt::Text),
+        "with no wait the text is typed as before"
+    );
+}
+
+#[test]
+fn an_overlay_or_a_card_ends_the_wait() {
+    let mut app = waiting();
+    app.set_overlay(Overlay::Palette);
+    app.prefix_hint(Instant::now());
+    app.set_overlay(Overlay::None);
+    the_wait_is_over_and_a_later_letter_does_nothing(app);
+}
+
+#[test]
+fn a_change_of_pane_or_tab_ends_the_wait() {
+    let mut app = waiting();
+    app.focused = "another-pane".into();
+    app.prefix_hint(Instant::now());
+    the_wait_is_over_and_a_later_letter_does_nothing(app);
+}
+
+#[test]
+fn the_repeats_of_a_swallowed_key_are_swallowed_too() {
+    let mut app = waiting();
+    press(
+        &mut app,
+        ModifiersState::empty(),
+        WinitKey::Character("q".into()),
+    );
+    let repeat = |app: &mut App, c: &str| {
+        app.prefix_interrupt(Interrupt::Key {
+            repeat: true,
+            chord: Some(c.into()),
+            clipboard: false,
+        })
+    };
+    assert!(repeat(&mut app, "q"), "holding q does not type qqq");
+    assert!(!repeat(&mut app, "w"), "another held key is not affected");
+    assert!(!app.prefix_interrupt(Interrupt::Key {
+        repeat: false,
+        chord: Some("a".into()),
+        clipboard: false
+    }));
+    assert!(
+        !repeat(&mut app, "q"),
+        "a new key press ends the swallowing"
+    );
+}
+
+#[test]
+fn a_setting_changed_in_an_open_window_counts_at_the_next_prefix() {
+    let mut app = prefix_app();
+    app.call(
+        "settings.set",
+        json!({"key": "keys.sequence_timeout_ms", "value": 200}),
+    );
+    press_ctrl(&mut app, "b");
+    let (_, at) = app.pending_key_sequence.clone().unwrap();
+    assert!(crate::app::keys::prefix::expired(
+        at,
+        at + Duration::from_millis(300)
+    ));
+    assert!(!crate::app::keys::prefix::expired(
+        at,
+        at + Duration::from_millis(100)
+    ));
+    app.call(
+        "settings.set",
+        json!({"key": "keys.sequence_timeout_ms", "value": 0}),
+    );
+}
+
+#[test]
+fn a_digit_typed_with_shift_on_a_layout_that_needs_it_finds_its_binding() {
+    let mut app = prefix_app();
+    app.user_bindings.push(json!({"default":false,"chord":"ctrl+b 1","action":"workspace.create","params":{"name":"One","focus":true}}));
+    press_ctrl(&mut app, "b");
+    press(
+        &mut app,
+        ModifiersState::SHIFT,
+        WinitKey::Character("1".into()),
+    );
+    app.refresh_layout();
+    assert_eq!(app.active_workspace_name(), "One");
+}
+
+#[test]
+fn a_pane_started_directly_as_the_listed_program_keeps_the_prefix() {
+    let mut app = prefix_app();
+    app.call(
+        "settings.set",
+        json!({"key": "keys.prefix_programs", "value": "cat"}),
+    );
+    app.refresh_layout();
+    let ws = app.workspace.clone();
+    let made = app.call(
+        "tab.create",
+        json!({"workspace": ws, "name": "direct", "argv": ["/bin/cat"]}),
+    );
+    let tab = made["tab"].as_str().expect("a tab").to_owned();
+    app.call("tab.activate", json!({"tab": tab}));
+    app.refresh_layout();
+    let end = Instant::now() + Duration::from_secs(10);
+    let mut kept = false;
+    while Instant::now() < end && !kept {
+        press_ctrl(&mut app, "b");
+        kept = app.pending_key_sequence.is_none();
+        if !kept {
+            press(
+                &mut app,
+                ModifiersState::empty(),
+                WinitKey::Named(NamedKey::Escape),
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    assert!(kept, "the prefix went to a pane that started as cat");
+}

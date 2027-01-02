@@ -351,36 +351,30 @@ impl App {
                 None,
             );
         }
+        // The edit history holds the exact keys from before, so Undo here is that step and not a
+        // replay of typed actions (which gives a person with the old prefix style the new keys).
+        let last = self
+            .rt
+            .call("edit.history", json!({}))
+            .ok()
+            .and_then(|h| h["undo"]["label"].as_str().map(str::to_owned))
+            .unwrap_or_default();
+        let ours = [
+            "Change Shortcut",
+            "Remove Shortcut",
+            "Reset Keyboard Shortcuts",
+            "Change Shortcut Style",
+            "Bring Your Keys",
+        ]
+        .iter()
+        .any(|label| last.ends_with(label));
         let mut problem = None;
-        let mut run = |app: &mut Self, name: &str, params: Value| {
-            if let Err(e) = app.rt.call(name, params) {
+        if ours {
+            if let Err(e) = self.rt.call("edit.undo", json!({})) {
                 problem = Some(e.message);
             }
-        };
-        if let Some(name) = &undo.preset {
-            run(self, "keys.preset", json!({"name": name}));
-        }
-        for b in &undo.bind {
-            let mut args = json!({"chord": b["chord"], "action": b["action"],
-                "context": b["context"], "replace": true, "repeat": b["repeat"] == true});
-            if !b["params"].is_null() {
-                args["params"] = b["params"].clone();
-            }
-            run(self, "keys.bind", args);
-        }
-        for (chord, context) in &undo.unbind {
-            run(
-                self,
-                "keys.unbind",
-                json!({"disable_default": chord, "context": context}),
-            );
-        }
-        for (chord, context) in &undo.reset {
-            run(
-                self,
-                "keys.reset",
-                json!({"chord": chord, "context": context}),
-            );
+        } else {
+            problem = Some("another change came after it: use Undo in the Edit menu".to_owned());
         }
         self.refresh_key_data();
         let preset = current_preset(&self.key_bindings);

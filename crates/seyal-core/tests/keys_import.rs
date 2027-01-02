@@ -108,12 +108,11 @@ fn applying_writes_the_plan_and_one_undo_brings_the_keys_back() {
 fn a_key_in_use_is_taken_only_when_the_person_says_so() {
     let d = common::unique_dir("kimp-take");
     let rt = runtime(&d);
-    let digest = ok(&rt, "keys.import", json!({"text": FILE}))["plan"].clone();
-    ok(
-        &rt,
-        "keys.import",
-        json!({"text": FILE, "plan": digest, "take": [5]}),
-    );
+    let choice = json!({"text": FILE, "take": ["root:alt+left"]});
+    let digest = ok(&rt, "keys.import", choice.clone())["plan"].clone();
+    let mut apply = choice;
+    apply["plan"] = digest;
+    ok(&rt, "keys.import", apply);
     assert_eq!(
         binding(&rt, "alt+left").unwrap()["action"],
         "pane.focus_directional"
@@ -126,6 +125,7 @@ fn a_stale_plan_is_refused_and_the_prefix_can_be_chosen() {
     let d = common::unique_dir("kimp-stale");
     let rt = runtime(&d);
     let digest = ok(&rt, "keys.import", json!({"text": FILE}))["plan"].clone();
+    let cmd = ok(&rt, "keys.import", json!({"text": FILE, "prefix": "cmd+b"}))["plan"].clone();
     let other = "bind c new-window\n";
     let e = rt
         .call("keys.import", json!({"text": other, "plan": digest}))
@@ -138,10 +138,11 @@ fn a_stale_plan_is_refused_and_the_prefix_can_be_chosen() {
         )
         .unwrap_err();
     assert_eq!(e.code, "invalid_params");
+    assert_ne!(digest, cmd, "the chosen prefix is part of the plan");
     ok(
         &rt,
         "keys.import",
-        json!({"text": FILE, "plan": digest, "prefix": "cmd+b"}),
+        json!({"text": FILE, "plan": cmd, "prefix": "cmd+b"}),
     );
     assert_eq!(binding(&rt, "cmd+b %").unwrap()["action"], "pane.split");
 }
@@ -317,4 +318,251 @@ fn new_users_get_the_tmux_keys_and_people_with_the_old_style_keep_theirs() {
     // One Undo brings the old keys back.
     ok(&rt, "edit.undo", json!({}));
     assert_eq!(classic_d(&rt), "pane.split");
+}
+
+/// An old-style user: the keys an earlier build wrote.
+fn old_style(name: &str, rebound_d: bool) -> (std::path::PathBuf, Arc<Runtime>) {
+    let dir = common::unique_dir(name);
+    let entry = |chord: &str, action: &str, params: Value, preset: Option<&str>| {
+        let mut e = json!({"context": "global", "chord": chord,
+            "binding": {"action": action, "params": params, "repeat": false}});
+        if let Some(p) = preset {
+            e["preset"] = json!(p);
+        }
+        e
+    };
+    let mut list = vec![
+        entry("ctrl+b c", "tab.create", Value::Null, Some("prefix")),
+        entry(
+            "ctrl+b s",
+            "pane.split",
+            json!({"dir": "down"}),
+            Some("prefix"),
+        ),
+    ];
+    list.push(if rebound_d {
+        entry("ctrl+b d", "pane.zoom", Value::Null, None)
+    } else {
+        entry(
+            "ctrl+b d",
+            "pane.split",
+            json!({"dir": "right"}),
+            Some("prefix"),
+        )
+    });
+    std::fs::write(dir.join("keybindings.json"), json!(list).to_string()).unwrap();
+    let rt = runtime(&dir);
+    (dir, rt)
+}
+
+#[test]
+fn undo_after_reset_gives_the_old_style_user_exactly_the_old_keys() {
+    let (_, rt) = old_style("kimp-b1", false);
+    ok(&rt, "keys.reset", json!({}));
+    assert!(binding(&rt, "ctrl+b s").is_none());
+    ok(&rt, "edit.undo", json!({}));
+    assert_eq!(binding(&rt, "ctrl+b d").unwrap()["action"], "pane.split");
+    assert_eq!(binding(&rt, "ctrl+b s").unwrap()["action"], "pane.split");
+    assert!(binding(&rt, "ctrl+b %").is_none());
+}
+
+#[test]
+fn an_old_style_user_who_rebound_d_keeps_s_when_choosing_the_style_again() {
+    let (_, rt) = old_style("kimp-b1b", true);
+    ok(&rt, "keys.preset", json!({"name": "prefix"}));
+    assert_eq!(binding(&rt, "ctrl+b s").unwrap()["action"], "pane.split");
+    assert_eq!(binding(&rt, "ctrl+b d").unwrap()["action"], "pane.zoom");
+}
+
+#[test]
+fn what_is_applied_is_what_was_shown_prefix_params_and_take_are_in_the_digest() {
+    let d = common::unique_dir("kimp-b2");
+    let rt = runtime(&d);
+    ok(
+        &rt,
+        "keys.bind",
+        json!({"chord": "ctrl+g c", "action": "pane.zoom"}),
+    );
+    let plan = ok(
+        &rt,
+        "keys.import",
+        json!({"text": FILE, "prefix": "ctrl+g"}),
+    );
+    let row = plan["keys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|k| k["file_key"] == "c")
+        .unwrap();
+    assert_eq!(
+        row["chord"], "ctrl+g c",
+        "the plan is made with the prefix asked for"
+    );
+    assert_eq!(row["status"], "in_use", "{row}");
+    let digest = plan["plan"].clone();
+    // The same plan without that prefix has another digest, so it cannot be applied.
+    let e = call(&rt, "keys.import", json!({"text": FILE, "plan": digest})).unwrap_err();
+    assert_eq!(e.code, "changed");
+    // A take that was not in the plan cannot be added at apply.
+    let e = call(
+        &rt,
+        "keys.import",
+        json!({"text": FILE, "plan": digest, "prefix": "ctrl+g", "take": ["prefix:c"]}),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "changed");
+    ok(
+        &rt,
+        "keys.import",
+        json!({"text": FILE, "plan": digest, "prefix": "ctrl+g"}),
+    );
+    assert_eq!(
+        binding(&rt, "ctrl+g c").unwrap()["action"],
+        "pane.zoom",
+        "the key in use was not overwritten"
+    );
+    assert_eq!(binding(&rt, "ctrl+g %").unwrap()["action"], "pane.split");
+}
+
+#[test]
+fn a_pipe_as_the_file_does_not_block_the_service() {
+    let d = common::unique_dir("kimp-b3");
+    let rt = runtime(&d);
+    let fifo = d.join("pipe");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let (tx, rx) = std::sync::mpsc::channel();
+    let r2 = rt.clone();
+    let path = fifo.display().to_string();
+    std::thread::spawn(move || {
+        let e = call(&r2, "keys.import", json!({"path": path})).unwrap_err();
+        let _ = tx.send(e.code);
+    });
+    let code = rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("the call returned");
+    assert_eq!(code, "invalid_params");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let r3 = rt.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(
+            call(
+                &r3,
+                "settings.set",
+                json!({"key": "term.font_size", "value": 15}),
+            )
+            .is_ok(),
+        );
+    });
+    assert!(rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap());
+    // A link to a file is read.
+    let target = d.join("real.conf");
+    std::fs::write(&target, "bind c new-window\n").unwrap();
+    let link = d.join("link.conf");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let plan = ok(
+        &rt,
+        "keys.import",
+        json!({"path": link.display().to_string()}),
+    );
+    assert_eq!(plan["counts"]["works"], 1);
+}
+
+#[test]
+fn a_pane_started_as_the_program_reports_it_in_front() {
+    let d = common::unique_dir("kimp-b4");
+    let rt = runtime(&d);
+    let ws = ok(&rt, "workspace.create", json!({"name": "w"}))["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    ok(
+        &rt,
+        "tab.create",
+        json!({"workspace": ws, "name": "t", "argv": ["/bin/cat"]}),
+    );
+    let session = ok(&rt, "session.list", json!({}))
+        .as_array()
+        .and_then(|a| a.last().cloned())
+        .and_then(|s| s["session"].as_str().map(str::to_owned))
+        .expect("a session");
+    let mut front = Value::Null;
+    for _ in 0..50 {
+        front = ok(&rt, "session.foreground", json!({"session": session}))["front"].clone();
+        if front == "cat" {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(front, "cat");
+}
+
+#[test]
+fn plain_enter_and_space_are_in_use_and_a_bom_or_a_flood_of_left_out_lines_is_handled() {
+    let d = common::unique_dir("kimp-s");
+    let rt = runtime(&d);
+    let plan = ok(
+        &rt,
+        "keys.import",
+        json!({"text": "bind -n Enter new-window\nbind -n Space new-window\nbind -n M-Left select-pane -L\nbind -n F5 new-window\n"}),
+    );
+    let status: Vec<_> = plan["keys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| {
+            (
+                k["file_key"].as_str().unwrap().to_owned(),
+                k["status"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(status[0].1, "in_use", "{status:?}");
+    assert_eq!(status[1].1, "in_use");
+    assert_eq!(status[3].1, "works", "a function key is not typed with");
+    // A byte order mark does not swallow the first line.
+    let plan = ok(
+        &rt,
+        "keys.import",
+        json!({"text": "\u{feff}set -g prefix C-a\nbind c new-window\n"}),
+    );
+    assert_eq!(plan["prefix"]["result"][0], "ctrl+a");
+    // Lines left out are listed up to a limit and then counted.
+    let flood: String = (0..5000).map(|i| format!("set -g x{i} 1\n")).collect();
+    let plan = ok(&rt, "keys.import", json!({"text": flood}));
+    assert_eq!(plan["left_out"].as_array().unwrap().len(), 201);
+    assert!(
+        plan["left_out"][200]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("more lines")
+    );
+    assert!(plan.to_string().len() < 200_000);
+}
+
+#[test]
+fn take_names_a_key_so_one_yes_on_an_inline_table_takes_one_key() {
+    let d = common::unique_dir("kimp-s2");
+    let rt = runtime(&d);
+    let text = "keys = { x = 1 }\n[keys]\nfocus_left = \"alt+left\"\nnew_tab = \"ctrl+c\"\n"
+        .replace("keys = { x = 1 }\n", "");
+    let plan = ok(
+        &rt,
+        "keys.import",
+        json!({"text": text, "format": "toml", "take": ["root:alt+left"]}),
+    );
+    let taken: Vec<_> = plan["keys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|k| k["taken"] == true)
+        .map(|k| k["id"].clone())
+        .collect();
+    assert_eq!(taken, [json!("root:alt+left")]);
+    assert_eq!(plan["counts"]["to_use"], 1);
 }

@@ -6,6 +6,20 @@
 use super::*;
 use crate::app::keys::prefix::{self, Unbound};
 
+/// Something that happens while the window waits for the key after the prefix.
+pub(crate) enum Interrupt {
+    Click,
+    FocusLost,
+    /// Composed text: dead keys, an input method.
+    Text,
+    Key {
+        repeat: bool,
+        chord: Option<String>,
+        /// A copy or paste chord.
+        clipboard: bool,
+    },
+}
+
 impl App {
     /// Turns what the key table answered into what the window does; `None` means the key is
     /// consumed and typed nowhere. `waiting` is the prefix
@@ -18,9 +32,14 @@ impl App {
     ) -> Option<KeySequenceStep> {
         Some(match (waiting, step) {
             (None, KeySequenceStep::Prefix(p)) => {
+                // Settings changed since the bindings were read (the wait, the prefix keys) count now.
+                if let Some(list) = self.read_answer("keys.list", json!({})) {
+                    prefix::remember(&list);
+                }
                 if prefix::is_prefix(&p) && self.pane_keeps_prefix() {
                     KeySequenceStep::None
                 } else {
+                    prefix::started_in(&self.focused, &self.tab);
                     KeySequenceStep::Prefix(p)
                 }
             }
@@ -38,6 +57,8 @@ impl App {
                 match prefix::unbound(wait, key) {
                     Unbound::ToProgram => KeySequenceStep::None,
                     Unbound::Swallow => {
+                        // Holding the key repeats it: the repeats are swallowed too.
+                        prefix::swallowed(Some(key.to_owned()));
                         self.result = Some((prefix::unbound_text(key), Instant::now()));
                         return None;
                     }
@@ -65,12 +86,18 @@ impl App {
         let Some(session) = self.active_session().map(str::to_owned) else {
             return false;
         };
+        // `front` is the program in front even when it is the pane's first process (a pane
+        // started directly as tmux, or as Seyal's own connection to a server).
         let front = self
             .rt
             .call("session.foreground", json!({"session": session}))
             .ok()
-            .filter(|v| v["running"] == true)
-            .and_then(|v| v["name"].as_str().map(str::to_owned));
+            .and_then(|v| {
+                v["front"]
+                    .as_str()
+                    .or_else(|| v["name"].as_str())
+                    .map(str::to_owned)
+            });
         if front.is_none() {
             return false;
         }
@@ -83,6 +110,74 @@ impl App {
         prefix::program_wants_prefix(front.as_deref(), &programs, on_server)
     }
 
+    /// Ends the wait for the next key, if there is one. True when there was one.
+    pub(crate) fn prefix_cancel(&mut self) -> bool {
+        if self.pending_key_sequence.take().is_none() {
+            return false;
+        }
+        self.result = None;
+        self.force_dirty = true;
+        true
+    }
+
+    /// Ends the wait when the person has moved on: a card or list is open, or the pane or tab is
+    /// not the one the prefix was pressed in.
+    fn prefix_context_changed(&self) -> bool {
+        self.pending_key_sequence.is_some()
+            && (self.overlay != Overlay::None || prefix::moved_from(&self.focused, &self.tab))
+    }
+
+    /// What the window does with an event while it waits for the key after the prefix. True
+    /// when the event is consumed (it is not typed into the shell).
+    pub(crate) fn prefix_event(&mut self, e: &winit::event::WindowEvent) -> bool {
+        use winit::event::{ElementState, Ime, WindowEvent};
+        let what = match e {
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                ..
+            } => Interrupt::Click,
+            WindowEvent::Focused(false) => Interrupt::FocusLost,
+            WindowEvent::Ime(Ime::Commit(_)) => Interrupt::Text,
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                let pressed = press_of(&event.logical_key);
+                let mods = commands::mods_of(self.modifiers);
+                Interrupt::Key {
+                    repeat: event.repeat,
+                    chord: key_chord(&event.logical_key, self.modifiers),
+                    clipboard: keys::window::clipboard(keys::window::MAC, mods, pressed).is_some(),
+                }
+            }
+            _ => return false,
+        };
+        self.prefix_interrupt(what)
+    }
+
+    pub(crate) fn prefix_interrupt(&mut self, what: Interrupt) -> bool {
+        match what {
+            Interrupt::Click | Interrupt::FocusLost => {
+                self.prefix_cancel();
+                false
+            }
+            // Composed text (dead keys, an input method) is not half a sequence: it ends the wait
+            // and is not typed.
+            Interrupt::Text => self.prefix_cancel(),
+            Interrupt::Key {
+                repeat: true,
+                chord,
+                ..
+            } => chord.is_some_and(|c| prefix::is_swallowed(&c)),
+            Interrupt::Key { clipboard, .. } => {
+                prefix::swallowed(None);
+                if self.prefix_context_changed()
+                    || (clipboard && self.pending_key_sequence.is_some())
+                {
+                    self.prefix_cancel();
+                }
+                false
+            }
+        }
+    }
+
     /// After half a second of waiting, lists the keys that can follow; clears the list when the
     /// sequence is over.
     pub(crate) fn prefix_hint(&mut self, now: Instant) {
@@ -90,6 +185,9 @@ impl App {
             .result
             .as_ref()
             .is_some_and(|(text, _)| text.starts_with(prefix::HINT_MARK));
+        if self.prefix_context_changed() {
+            self.prefix_cancel();
+        }
         match self.pending_key_sequence.clone() {
             Some((pending, at)) if now.saturating_duration_since(at) >= prefix::HINT_AFTER => {
                 if !shown {

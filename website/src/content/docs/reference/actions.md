@@ -166,7 +166,8 @@ The separate `seyald` service has the same actions except `app.*`, `window.*` an
 | --- | --- |
 | Read, set and reset settings | `settings.get`, `settings.list`, `settings.reset`, `settings.set` |
 | The configuration file | `config.check`, `config.defaults`, `config.init`, `config.issues`, `config.origin`, `config.path`, `config.print`, `config.reload`, `config.reload_if_changed`, `config.validate` |
-| Key bindings | `keys.bind`, `keys.conflicts`, `keys.doctor`, `keys.explain`, `keys.export`, `keys.list`, `keys.mode`, `keys.preset`, `keys.reset`, `keys.unbind` |
+| Key bindings | `keys.bind`, `keys.conflicts`, `keys.doctor`, `keys.explain`, `keys.export`, `keys.import`, `keys.list`, `keys.mode`, `keys.preset`, `keys.reset`, `keys.unbind` |
+| Close the window from a key, list the keys from a key (a window runs them; a script or agent is refused) | `window.close`, `help.keys` |
 | Command palette words and favorites | `palette.scopes` |
 | List and search actions | `actions.describe`, `actions.list`, `actions.search` |
 | The machine-readable schema | `api.schema` |

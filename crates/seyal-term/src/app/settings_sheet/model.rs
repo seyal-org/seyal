@@ -337,6 +337,8 @@ pub(in crate::app) enum ConfigAction {
     UseSystemFont,
     /// `keys.reset`: every key back to Seyal's default, with Undo.
     ResetShortcuts,
+    /// `keys.import`: the "Bring your keys" screen.
+    BringKeys,
     /// `privacy.export`: settings, layout and history to a file in a folder the person picks.
     ExportData,
     /// `history.clear`, through the same confirmation the palette asks.
@@ -885,6 +887,12 @@ impl Model {
             title: "Reset shortcuts".to_owned(),
             help: "Back to Seyal's default keys. Undo is offered.".to_owned(),
             button: "Reset".to_owned(),
+        });
+        items.push(Item::Action {
+            action: ConfigAction::BringKeys,
+            title: "Bring your keys".to_owned(),
+            help: "Use the keys of a tmux file or a TOML file. You see each key first.".to_owned(),
+            button: "Choose File…".to_owned(),
         });
     }
 

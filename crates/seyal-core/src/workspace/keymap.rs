@@ -260,12 +260,12 @@ impl Runtime {
             .ok_or_else(|| err("invalid_params", "missing name"))?;
         // A person who already has the prefix style keeps the keys they have, also when they
         // apply it again; `refresh` asks for the current table on purpose. The old table is the
-        // one whose `d` splits the pane (in the current table `d` closes the window).
+        // one whose `d` or `s` splits the pane (in the current table `d` closes the window and `s` is free).
         let in_use = {
             let reg = self.st.keys.locked();
             reg.presets.iter().any(|(key, preset)| {
                 preset == "prefix"
-                    && key.1.ends_with(" d")
+                    && (key.1.ends_with(" d") || key.1.ends_with(" s"))
                     && matches!(reg.user.get(key), Some(Some(b)) if b.action == "pane.split")
             })
         };

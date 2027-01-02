@@ -22,6 +22,7 @@ fn home_target(action: &str, sheet: &SettingsSheet) -> Option<Target> {
             at(&sheet.homes.schemes, sheet.homes.scheme.as_deref()),
         ),
         "keys.reset" => Target::Config(ConfigAction::ResetShortcuts),
+        "keys.import" => Target::Config(ConfigAction::BringKeys),
         "keys.unbind" => Target::BindingFilter,
         "history.clear" => Target::Config(ConfigAction::ClearHistory),
         "privacy.export" => Target::Config(ConfigAction::ExportData),

@@ -685,6 +685,8 @@ pub(super) fn draw_popup(
     use crate::app::field_editor::Line;
     let c = out.c;
     match popup {
+        // Drawn over the whole window by `bring::draw`.
+        Popup::Bring(_) => {}
         Popup::Select {
             key,
             highlight,

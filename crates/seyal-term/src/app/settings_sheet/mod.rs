@@ -2,11 +2,13 @@
 //! actions (`settings.list`, `settings.set`, `settings.reset`). It draws what the registry
 //! describes (see `model`), applies changes immediately, and keeps no list of settings itself.
 
+mod bring;
 mod draw;
 mod draw_extra;
 mod homes;
 mod key_lookup;
 mod rebind;
+pub(in crate::app) use bring::BringTarget;
 pub(in crate::app) use homes::SettingsReturn;
 mod input;
 mod measure;
@@ -108,6 +110,8 @@ pub(in crate::app) enum Target {
     RemoveBinding(usize),
     /// A moved command in the search results, by position.
     Found(usize),
+    /// A control of the "Bring your keys" screen.
+    Bring(BringTarget),
 }
 
 impl Target {
@@ -185,6 +189,8 @@ pub(super) enum Popup {
         changes: Vec<Change>,
         focus: usize,
     },
+    /// The "Bring your keys" screen: a file of keys, the plan, what happened.
+    Bring(Box<bring::Bring>),
 }
 
 /// A value that switches something off: `false`, or the word "off" of a switch stored as words.

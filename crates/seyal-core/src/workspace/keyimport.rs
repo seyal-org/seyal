@@ -127,7 +127,12 @@ fn shown(text: &str) -> String {
     }
 }
 
+/// Most lines left out that are listed; the rest are counted.
+pub(crate) const MAX_LEFT_OUT: usize = 200;
+
 pub(crate) fn parse(format: Format, text: &str) -> Parsed {
+    // A byte order mark is not part of the first line.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut out = Parsed::new(format);
     if text.len() > MAX_BYTES {
         out.out(
@@ -149,6 +154,15 @@ pub(crate) fn parse(format: Format, text: &str) -> Parsed {
                 reason: format!("more than {MAX_KEYS} keys: the rest are not read"),
             });
         }
+    }
+    if out.left_out.len() > MAX_LEFT_OUT {
+        let more = out.left_out.len() - MAX_LEFT_OUT;
+        out.left_out.truncate(MAX_LEFT_OUT);
+        out.left_out.push(LeftOut {
+            line: 0,
+            text: String::new(),
+            reason: format!("and {more} more lines that were left out"),
+        });
     }
     out
 }

@@ -47,7 +47,7 @@ pub(crate) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "session.foreground",
-        description: "The program running in front of a session's shell: running is true and name is its command when something other than the shell holds the terminal, false at the prompt (or when the system cannot say)",
+        description: "The program running in front of a session's shell: running is true and name is its command when something other than the shell holds the terminal, false at the prompt (or when the system cannot say); front names the program in front even when it is the pane's first process",
         scope: "read",
         params: "{session}",
     },
@@ -268,8 +268,16 @@ impl Runtime {
                     session: String,
                 }
                 let a: A = params(p)?;
-                let (busy, name) = foreground_of(&*self.get(&a.session)?);
-                Ok(json!({"running": busy, "name": name}))
+                let session = self.get(&a.session)?;
+                let (busy, name) = foreground_of(&session);
+                // The program in front even when it is the pane's first process (a pane started
+                // directly as tmux or ssh): `running` stays about a program in front of a shell.
+                let front = match (&name, session.pids()) {
+                    (Some(n), _) => Some(n.clone()),
+                    (None, (_, Some(front))) => command_name(front),
+                    _ => None,
+                };
+                Ok(json!({"running": busy, "name": name, "front": front}))
             }
             "session.click_cursor" => {
                 let a: Cell = params(p)?;

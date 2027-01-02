@@ -3,10 +3,7 @@
 //! the prefix belongs to the program in the pane. Pure decisions, so they are tested without a
 //! window; `app/prefix_gate.rs` applies them.
 
-use std::sync::{
-    Mutex,
-    atomic::{AtomicU64, Ordering},
-};
+use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -16,16 +13,41 @@ pub(crate) const HINT_AFTER: Duration = Duration::from_millis(500);
 /// Start of the text of the list of keys that can follow; the window clears its line by it.
 pub(crate) const HINT_MARK: &str = "Next: ";
 
-static TIMEOUT_MS: AtomicU64 = AtomicU64::new(0);
-static PREFIXES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+// The window lives on one thread, and so does what it remembers here.
+thread_local! {
+    static TIMEOUT_MS: Cell<u64> = const { Cell::new(0) };
+    static PREFIXES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// The pane and tab the prefix was pressed in: the wait ends when either changes.
+    static STARTED_IN: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
+    /// The key that was swallowed after the prefix, so its auto-repeats are swallowed too.
+    static SWALLOWED: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn started_in(pane: &str, tab: &str) {
+    STARTED_IN.with(|h| *h.borrow_mut() = Some((pane.to_owned(), tab.to_owned())));
+}
+
+/// Whether the prefix was pressed somewhere other than `pane` and `tab`.
+pub(crate) fn moved_from(pane: &str, tab: &str) -> bool {
+    STARTED_IN.with(|h| {
+        h.borrow()
+            .as_ref()
+            .is_some_and(|(p, t)| p != pane || t != tab)
+    })
+}
+
+pub(crate) fn swallowed(key: Option<String>) {
+    SWALLOWED.with(|h| *h.borrow_mut() = key);
+}
+
+pub(crate) fn is_swallowed(key: &str) -> bool {
+    SWALLOWED.with(|h| h.borrow().as_deref() == Some(key))
+}
 
 /// Takes the sequence timeout and the prefix keys from a `keys.list` answer. 0 (the default)
 /// waits until the next key or Escape.
 pub(crate) fn remember(list: &Value) {
-    TIMEOUT_MS.store(
-        list["sequence_timeout_ms"].as_u64().unwrap_or(0),
-        Ordering::Relaxed,
-    );
+    TIMEOUT_MS.with(|t| t.set(list["sequence_timeout_ms"].as_u64().unwrap_or(0)));
     let prefixes = list["prefixes"]
         .as_array()
         .map(|all| {
@@ -34,13 +56,11 @@ pub(crate) fn remember(list: &Value) {
                 .collect()
         })
         .unwrap_or_default();
-    if let Ok(mut held) = PREFIXES.lock() {
-        *held = prefixes;
-    }
+    PREFIXES.with(|h| *h.borrow_mut() = prefixes);
 }
 
 fn timeout() -> Option<Duration> {
-    match TIMEOUT_MS.load(Ordering::Relaxed) {
+    match TIMEOUT_MS.with(Cell::get) {
         0 => None,
         ms => Some(Duration::from_millis(ms)),
     }
@@ -67,9 +87,7 @@ pub(crate) fn next_wake(started: Instant, now: Instant) -> Option<Instant> {
 
 /// Whether `chord` is one of the prefix keys.
 pub(crate) fn is_prefix(chord: &str) -> bool {
-    PREFIXES
-        .lock()
-        .is_ok_and(|held| held.iter().any(|p| p == chord))
+    PREFIXES.with(|h| h.borrow().iter().any(|p| p == chord))
 }
 
 /// The keys that can follow `prefix` in the bindings, with a short name for what each does.
@@ -152,12 +170,13 @@ pub(crate) fn program_wants_prefix(front: Option<&str>, programs: &str, on_serve
         || (on_server && name == "ssh")
 }
 
-/// The chord of a typed key that a layout spells with Shift (`%`, `"`, `?`): Shift is part of the
-/// character, so a binding written `ctrl+b %` matches it. Letters keep Shift (`shift+c`).
+/// The chord of a typed key that a layout spells with Shift (`%`, `"`, `?`, and the digits on a
+/// layout whose digit row needs Shift): Shift is part of the character, so a binding written
+/// `ctrl+b %` or `ctrl+b 1` matches it. Letters keep Shift (`shift+c`).
 pub(crate) fn without_shift_for_symbol(chord: &str) -> Option<String> {
     let (mods, key) = chord.rsplit_once('+').map_or(("", chord), |(m, k)| (m, k));
     let mut parts: Vec<&str> = mods.split('+').filter(|m| !m.is_empty()).collect();
-    let symbol = key.chars().count() == 1 && key.chars().all(|c| !c.is_alphanumeric());
+    let symbol = key.chars().count() == 1 && key.chars().all(|c| !c.is_alphabetic());
     let at = parts.iter().position(|m| *m == "shift")?;
     if !symbol {
         return None;
@@ -230,6 +249,7 @@ mod tests {
             without_shift_for_symbol("ctrl+shift+?").as_deref(),
             Some("ctrl+?")
         );
+        assert_eq!(without_shift_for_symbol("shift+1").as_deref(), Some("1"));
         assert_eq!(without_shift_for_symbol("shift+c"), None);
         assert_eq!(without_shift_for_symbol("%"), None);
         assert_eq!(without_shift_for_symbol("shift+left"), None);

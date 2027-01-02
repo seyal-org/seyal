@@ -13,6 +13,7 @@ Not in release 1.0.0. Where earlier notes live: the GitHub release text; this is
 - **Typing:** better editing in forms; Type in All Panes asks before it starts.
 - **Command results** readable and copyable from the CLI and MCP.
 - **Saved workflows** can be run from the CLI, MCP and socket API (no window screen yet).
+- **Bring your keys:** read a tmux or TOML file of keys in Settings > Shortcuts, see what each key does, take only what you choose, and undo it with one Cmd+Z. The prefix waits for your next key, lists what can follow and never types an unbound key into the shell; tmux in a pane keeps its prefix.
 - **Keys:** one key table, new keys and menus that show your real shortcuts. Some defaults moved: see the upgrade notes.
 - **First steps, while you were away, Try Again and Start Now:** a new profile gets four first-step cards; after a break a card shows what needs you, failed, finished and still runs; a failed task retries in one click.
 - **Copy buttons and Give to Agent** on finished commands; **messages that wait for a busy agent** can be edited, sent now or removed.

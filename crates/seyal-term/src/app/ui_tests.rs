@@ -107,10 +107,11 @@ fn window_mode_consumes_management_keys_and_pointer_focus_respects_overlays() {
 fn custom_key_sequence_timeout_is_bounded() {
     let now = Instant::now();
     let limit = Some(Duration::from_millis(900));
-    assert!(!keys::prefix::expired_after(now, now + Duration::from_millis(899), limit));
-    assert!(keys::prefix::expired_after(now, now + Duration::from_millis(900), limit));
+    let at = |ms: u64| now + Duration::from_millis(ms);
+    assert!(!keys::prefix::expired_after(now, at(899), limit));
+    assert!(keys::prefix::expired_after(now, at(900), limit));
     // No time set: a started sequence waits until the next key or Escape.
-    assert!(!keys::prefix::expired_after(now, now + Duration::from_secs(86_400), None));
+    assert!(!keys::prefix::expired_after(now, at(86_400_000), None));
 }
 
 #[test]
