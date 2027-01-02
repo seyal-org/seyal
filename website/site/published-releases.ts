@@ -54,11 +54,12 @@ export function publishedStateTable(
   if (targetTag && (!target || !reachableTags.has(targetTag))) {
     throw new Error(`${targetTag} lacks a reachable published GitHub release with the expected assets`);
   }
-  // A newer beta does not replace the stable release, so the latest stable tag stays deployable beside it.
-  const supersedes = (release: { timestamp: number; entry: StateEntry }) =>
+  // A newer beta does not replace the stable release, so the latest stable tag stays deployable beside it. The checkout
+  // must contain that beta: an older one (a re-run of an old release) would put an older site over the current one.
+  const supersedes = ([tag, release]: [string, { timestamp: number; entry: StateEntry }]) =>
     target !== undefined && release.timestamp > target.timestamp &&
-    (release.entry.state === 'stable' || target.entry.state === 'beta');
-  if ([...published.values()].some(supersedes)) {
+    (release.entry.state === 'stable' || target.entry.state === 'beta' || !reachableTags.has(tag));
+  if ([...published].some(supersedes)) {
     throw new Error(`${targetTag} has been superseded by a newer public release`);
   }
   const table: Record<string, StateEntry> = Object.fromEntries(

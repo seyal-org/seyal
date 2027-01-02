@@ -5,7 +5,7 @@
 import { OG_IMAGES } from './og.ts';
 import { LICENSE_URL, REPO_URL } from './nav.ts';
 import type { Release } from './releases-schema.ts';
-import { isPublic } from './releases-schema.ts';
+import { latestIn } from './releases-schema.ts';
 import { absoluteUrl, type SiteUrls } from './seo.ts';
 import { PRODUCT_DESCRIPTION } from './product.ts';
 
@@ -31,7 +31,7 @@ export function website(u: SiteUrls): JsonNode {
 }
 
 export function softwareApplication(u: SiteUrls, releases: readonly Release[]): JsonNode {
-  const pub = releases.find(isPublic);
+  const pub = latestIn(releases, 'stable') ?? latestIn(releases, 'beta');
   return {
     '@type': 'SoftwareApplication',
     '@id': id(u, 'software'),

@@ -19,6 +19,11 @@ describe('JSON-LD builders', () => {
     expect(softwareApplication(u, beta).softwareVersion).toBe('v2027.01.05');
     expect(validateJsonLd(graphOf(u, [softwareApplication(u, beta)]), { publicRelease: true })).toEqual([]);
   });
+  it('softwareVersion names the stable release while a newer beta exists', () => {
+    const entry = (tag: string, date: string, state: 'beta' | 'stable') => ({ tag, date, commit: 'abcdef012', state });
+    const both = [entry('v1.1.0-beta.1', '2027-01-02', 'beta'), entry('v1.0.0', '2027-01-01', 'stable')];
+    expect(softwareApplication(u, both).softwareVersion).toBe('v1.0.0');
+  });
   it('softwareVersion without a public release is rejected', () => {
     expect(validateJsonLd(graphOf(u, [softwareApplication(u, beta)]), { publicRelease: false }).join()).toMatch(/softwareVersion without a public release/);
   });
