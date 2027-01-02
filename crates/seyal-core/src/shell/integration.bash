@@ -48,13 +48,53 @@ if [[ $- == *i* && -t 1 && -z ${_SEYAL_INTEG-} ]]; then
     fi
   }
 
+  # The newest history entry, as bash 4.4 and later keep it: its number in __seyal_en and its text
+  # in __seyal_et, both empty when there is none or when tracing or function tracing is on (the
+  # person's own DEBUG or ERR trap would run inside the command substitution).
+  __seyal_entry() {
+    __seyal_en= __seyal_et=
+    [[ $- != *[xTE]* ]] || return 0
+    local __seyal_e
+    if __seyal_writable HISTTIMEFORMAT; then
+      __seyal_e=$(HISTTIMEFORMAT= builtin history 1 2>/dev/null) || return 0
+    else
+      return 0
+    fi
+    # "history" prints the number right-aligned, an asterisk or a space, a space, the text.
+    __seyal_e=${__seyal_e#"${__seyal_e%%[![:space:]]*}"}
+    __seyal_en=${__seyal_e%%[!0-9]*}
+    if [[ -z $__seyal_en ]]; then return 0; fi
+    __seyal_et=${__seyal_e#"$__seyal_en"??}
+  }
+
+  # The command just run, for the window's Copy Command: exactly one new history entry since
+  # the prompt, so the text is the command that ran, after history expansion. A command that
+  # bash did not record (HISTCONTROL, HISTIGNORE, a leading space, history switched off) or that
+  # edited the history stays unavailable, as it does where a shell reports no text.
+  __seyal_command_text() {
+    local __seyal_encoded
+    __seyal_entry
+    [[ -n ${__seyal_command_key-} && -n ${__seyal_en-} && -n ${__seyal_et-} &&
+       ${__seyal_hn-} != *[!0-9]* ]] || return 0
+    (( ${__seyal_hn:-0} + 1 == __seyal_en )) || return 0
+    if (( ${#__seyal_et} > 16384 )); then
+      __seyal_encoded='!too_long'
+    else
+      __seyal_encode "$__seyal_et"
+    fi
+    __seyal_report "T;$__seyal_encoded"
+  }
+
   # First in PROMPT_COMMAND: $? is still the command's status here.
   __seyal_pc() {
     local __seyal_status=$? __seyal_encoded
     if [[ ${__seyal_armed-} == 1 ]]; then
       # Only PS0's existing arithmetic sets this flag. The reader checks for
       # exactly one corresponding C;1 frame before accepting this completion.
-      if [[ $__seyal_ran == 1 ]]; then __seyal_report "B;$__seyal_status"; fi
+      if [[ $__seyal_ran == 1 ]]; then
+        __seyal_command_text
+        __seyal_report "B;$__seyal_status"
+      fi
       __seyal_armed=0
     fi
     if [[ -z ${__seyal_ps0-} ]]; then
@@ -85,6 +125,12 @@ if [[ $- == *i* && -t 1 && -z ${_SEYAL_INTEG-} ]]; then
   __seyal_pe=$'\\[\e]133;B\a\\]'
   __seyal_pb() {
     local __seyal_status=$?
+    if [[ ${__seyal_ps0-} == 1 ]]; then
+      # The history as it stands when the person starts typing (empty history: number 0).
+      __seyal_entry
+      __seyal_hn=${__seyal_en:-0}
+      [[ $- != *[xTE]* ]] || __seyal_hn=x
+    fi
     if [[ ${PS1-} != *"$__seyal_pe" ]] && __seyal_writable PS1; then PS1+=$__seyal_pe; fi
     # A Kubernetes pane: say whether KUBECONFIG still starts with the pane's own file. Here,
     # after the user's hooks, so that a change they made at this prompt is seen.

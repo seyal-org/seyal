@@ -175,6 +175,13 @@ impl Decoder {
                                 s.bash_start = Some(BashStart::default());
                                 emit(Event::Report("A"));
                             }
+                            Some(("T", text)) => {
+                                // Bash's PS0 names the command it is about to run, once, after
+                                // its start mark. Anywhere else the report means nothing.
+                                if s.bash_start.as_ref().is_some_and(|b| b.count == 1) {
+                                    emit(Event::Report(&format!("T;{text}")));
+                                }
+                            }
                             Some(("B", status)) => {
                                 // Bash's authenticated completion confirms PS0
                                 // ran. If output added a second C;1, discard the
@@ -439,6 +446,33 @@ mod tests {
                     output.clone()
                 };
                 assert_eq!(visible, expected.as_bytes(), "split {split}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_bash_command_text_is_reported_once_after_the_start_mark_and_nowhere_else() {
+        let key = "a".repeat(KEY_LEN);
+        let start = std::str::from_utf8(BASH_START).unwrap();
+        let report = format!("\x1b]7503;{key};T;echo%20hi\x07");
+        let begin = format!("\x1b]7503;{key};A;bash\x07");
+        for (input, expected) in [
+            (format!("{begin}{start}{report}hi"), vec!["A", "C;!history", "T;echo%20hi"]),
+            (format!("{begin}{report}{start}hi"), vec!["A", "C;!history"]),
+            (format!("{report}hi"), vec![]),
+            (format!("{begin}{start}{start}{report}"), vec!["A", "C;!history"]),
+        ] {
+            for split in 0..=input.len() {
+                let mut seen = Vec::new();
+                let mut emit = |event: Event<'_>| {
+                    if let Event::Report(r) = event {
+                        seen.push(r.to_owned());
+                    }
+                };
+                let mut decoder = Decoder::adopt(State::new(key.clone(), None)).unwrap();
+                decoder.feed(&input.as_bytes()[..split], &mut emit);
+                decoder.feed(&input.as_bytes()[split..], &mut emit);
+                assert_eq!(seen, expected, "split {split}");
             }
         }
     }
