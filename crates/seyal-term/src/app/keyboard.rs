@@ -38,10 +38,12 @@ impl App {
         if workspace_delta != 0 {
             let len = workspaces.len() as i32;
             let target = (wi as i32 + workspace_delta).rem_euclid(len) as usize;
-            let id = workspaces[target]["id"].as_str().unwrap_or("");
+            let id = workspaces[target]["id"].as_str().unwrap_or("").to_owned();
+            self.person_moves_focus("workspace.activate");
             let _ = self.rt.call("workspace.activate", json!({"workspace":id}));
         } else {
             let direction = if tab_delta < 0 { "previous" } else { "next" };
+            self.person_moves_focus("tab.navigate");
             let _ = self.rt.call("tab.navigate", json!({"direction":direction}));
         }
         self.refresh_layout();

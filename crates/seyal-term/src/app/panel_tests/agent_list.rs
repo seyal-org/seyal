@@ -368,3 +368,70 @@ fn a_hold_that_ends_settles_by_itself_and_plans_no_wake_in_the_past() {
         assert_eq!(hold_pass(&mut app), None, "{hold:?}");
     }
 }
+
+fn keys_in_the_agent_list(app: &mut App) {
+    app.window_focused = true;
+    let selected = super::super::panels::AgentSelection::new(&app.panels.activity.agents[0]);
+    app.panels.agent_keyboard = Some(selected);
+    app.panels.focus = Some(super::super::panels::PanelFocus::Sidebar);
+    app.panels.keyboard_focus = true;
+}
+
+#[test]
+fn a_command_of_the_person_that_moves_the_focus_takes_the_keys_out_of_the_agent_list() {
+    use crate::app::keys::Command;
+    let commands = [
+        Command::NextPane,
+        Command::PreviousPane,
+        Command::FocusPane("right"),
+        Command::FocusPane("left"),
+        Command::NextTab,
+        Command::PreviousTab,
+        Command::TabAt(1),
+        Command::WorkspaceSlot(1),
+    ];
+    for command in commands {
+        let mut app = panel_app(1);
+        start_agent(&mut app, "solo", None, "working");
+        app.refresh_panels();
+        keys_in_the_agent_list(&mut app);
+        app.run_command(command);
+        assert!(
+            app.panels.agent_keyboard.is_none(),
+            "{command:?}: keys left the list"
+        );
+        assert_ne!(
+            app.panels.focus,
+            Some(super::super::panels::PanelFocus::Sidebar),
+            "{command:?}"
+        );
+        // A letter now goes on to the pane, not to the list.
+        assert!(
+            !app.panel_key(&WinitKey::Character("x".into())),
+            "{command:?}: the list took the letter"
+        );
+    }
+}
+
+#[test]
+fn an_agent_that_focuses_a_pane_leaves_the_keys_where_they_are() {
+    let mut app = panel_app(1);
+    start_agent(&mut app, "solo", None, "working");
+    app.refresh_panels();
+    keys_in_the_agent_list(&mut app);
+    // An agent starts in a new pane and takes the focus; Core moves it, the person did not.
+    app.call(
+        "agent.start",
+        json!({"name":"taker","kind":"shell","argv":["/bin/sh","-c","sleep 30"],"placement":"split","focus":true}),
+    );
+    app.refresh_layout();
+    app.refresh_panels();
+    assert!(
+        app.panels.agent_keyboard.is_some(),
+        "the keys stayed in the list"
+    );
+    assert_eq!(
+        app.panels.focus,
+        Some(super::super::panels::PanelFocus::Sidebar)
+    );
+}

@@ -60,6 +60,26 @@ impl App {
         self.panels.hold_until().filter(|due| *due > Instant::now())
     }
 
+    /// A command of the person moves the focused pane, tab or workspace: the keys go with it, out
+    /// of the Agents list, so what is typed next reaches the pane. One place for all such
+    /// commands; a focus change by an agent or by Core never comes through here.
+    pub(in crate::app) fn person_moves_focus(&mut self, method: &str) {
+        const MOVES: &[&str] = &[
+            "tab.navigate",
+            "tab.activate",
+            "pane.cycle",
+            "pane.focus",
+            "pane.focus_directional",
+            "workspace.activate",
+            "workspace.activate_slot",
+        ];
+        if self.panels.agent_keyboard.is_some() && MOVES.contains(&method) {
+            self.panels.agent_keyboard = None;
+            self.panels.focus = None;
+            self.settle_agent_list();
+        }
+    }
+
     /// The pointer or the keys left the Agents list: its rows settle at once.
     pub(in crate::app) fn settle_agent_list(&mut self) {
         if self.panels.list_is_held() && !self.agent_list_held() && self.panels.settle_list() {
