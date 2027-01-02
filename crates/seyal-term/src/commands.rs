@@ -451,6 +451,11 @@ impl App {
         {
             self.offer_layout_undo(name, revision);
         }
+        if name == "host.remove"
+            && let Some(revision) = value["undo_revision"].as_u64()
+        {
+            self.offer_layout_undo("host", revision);
+        }
         if matches!(
             name,
             "edit.undo"

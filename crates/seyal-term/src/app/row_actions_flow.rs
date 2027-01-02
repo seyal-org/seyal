@@ -7,7 +7,7 @@ use super::*;
 use super::{form_build, move_pick, pick, row_actions};
 
 /// Menu items whose result `edit.undo` reverses in Core, and whose notice offers Undo.
-const UNDOABLE: &[&str] = &["layout.template.delete"];
+const UNDOABLE: &[&str] = &["layout.template.delete", "host.remove"];
 
 /// Whether an `actions.search` reply lists `edit.undo`: the service keeps the edit history that
 /// brings a deletion back. An older service does not, so nothing there may skip the question.
@@ -85,7 +85,8 @@ impl App {
         let Ok(reply) = self.rt.call("actions.search", asked) else {
             return;
         };
-        let menu = row_actions::Menu::from_reply(subject, &reply);
+        let mut menu = row_actions::Menu::from_reply(subject, &reply);
+        self.add_window_items(&mut menu);
         if menu.items.is_empty() {
             return;
         }
@@ -116,6 +117,12 @@ impl App {
         let Some(item) = menu.item(option) else {
             return;
         };
+        if let Some(own) = item.own {
+            self.pick = None;
+            self.set_overlay(Overlay::None);
+            self.run_window_item(&menu.subject, own);
+            return;
+        }
         if menu.subject.kind == "host"
             && crate::app::cx::panel::runs_on_host(&item.action)
             && !crate::app::cx::panel::settle(self, &menu.subject.id)

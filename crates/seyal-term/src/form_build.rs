@@ -44,6 +44,8 @@ pub(super) struct Context {
     pub colours: Vec<Choice>,
     pub buffers: Vec<Choice>,
     pub themes: Vec<Choice>,
+    /// What Core listed for a form's parameter, by `action.parameter` (`choices.rs`).
+    pub extra: std::collections::BTreeMap<String, Vec<Choice>>,
 }
 
 impl Context {
@@ -311,6 +313,9 @@ fn theme_file_flow(row: &Value) -> bool {
     row["key"] == super::palette_rows::THEME_FILE_ROW && default_flow(row)
 }
 
+#[path = "form_build/choices.rs"]
+pub(super) mod choices;
+
 pub(super) mod catalogue {
     //! Human controls for shipped action parameters that need more than their wire schema.
 
@@ -406,6 +411,11 @@ pub(super) mod catalogue {
     }
 
     pub(super) fn field(row: &Value, action: &str, name: &str, ctx: &Context) -> Option<Field> {
+        if super::default_flow(row)
+            && let Some(field) = super::choices::field(action, name, ctx)
+        {
+            return Some(field);
+        }
         Some(match (action, name) {
             ("agent.snooze", "for_ms") if super::default_flow(row) => {
                 let mut durations = [
@@ -592,6 +602,7 @@ pub(super) mod catalogue {
             );
         }
 
+        super::choices::fill(fetched, ctx);
         ctx.buffers = fetched["buffers"]
             .as_array()
             .into_iter()

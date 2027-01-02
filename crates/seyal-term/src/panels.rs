@@ -591,6 +591,11 @@ pub(super) enum SidebarMenuAction {
     /// Opens Changes for the agent: its home repository, then the others it entered.
     ShowAgentChanges,
     ShowAgentRun,
+    /// The menus' items that are Core's own (`resume.recovery`, `agent.focus`, `agent.close`):
+    /// the same ones ⌘K lists (`panel_ctl/row_menu.rs`).
+    ConfigureRecovery,
+    GoToAgent,
+    StopAgent,
     /// Copies a file from the pane's saved host (`host.copy_from`, CONN-013).
     DownloadFromHost,
     /// Clears the pane's failed, exited or finished status (`inbox.dismiss`).
@@ -658,6 +663,9 @@ impl SidebarMenuAction {
             Self::GiveToAgent => "Give to Agent…",
             Self::ShowAgentChanges => "Show Changes",
             Self::ShowAgentRun => "Open Run Details",
+            Self::ConfigureRecovery => "Configure Recovery",
+            Self::GoToAgent => "Go to Agent",
+            Self::StopAgent => "Stop Agent",
             Self::DownloadFromHost => "Download from Host…",
             Self::ClearStatus => "Clear Status",
             Self::SnoozeStatus => "Snooze Status",
@@ -690,12 +698,14 @@ impl SidebarMenuAction {
             | Self::DownloadFromHost
             | Self::NewTab
             | Self::ShowAgentChanges
-            | Self::ShowAgentRun => 0,
+            | Self::ShowAgentRun
+            | Self::ConfigureRecovery
+            | Self::GoToAgent => 0,
             Self::ClearStatus | Self::SnoozeStatus | Self::RestoreStatus | Self::ClearObjective => {
                 2
             }
             Self::SplitPaneRight | Self::SplitPaneDown | Self::ZoomPane => 1,
-            Self::CloseTab | Self::CloseOtherTabs | Self::ClosePane => 3,
+            Self::CloseTab | Self::CloseOtherTabs | Self::ClosePane | Self::StopAgent => 3,
             Self::MoveTabsToTitleBar
             | Self::MoveTabsToSidebar
             | Self::CollapseToRail
@@ -706,7 +716,7 @@ impl SidebarMenuAction {
     pub(super) fn destructive(self) -> bool {
         matches!(
             self,
-            Self::CloseWorkspace | Self::CloseTab | Self::ClosePane
+            Self::CloseWorkspace | Self::CloseTab | Self::ClosePane | Self::StopAgent
         )
     }
 

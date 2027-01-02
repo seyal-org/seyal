@@ -99,8 +99,11 @@ mod preferences;
 pub(in crate::app) mod review;
 #[path = "panel_ctl/right_resize.rs"]
 mod right_resize;
-#[path = "panel_ctl/sidebar_menu.rs"]
+#[path = "panel_ctl/row_menu.rs"]
+mod row_menu;
+#[path = "panel_ctl/sidebar_actions.rs"]
 mod sidebar_actions;
+#[path = "panel_ctl/sidebar_menu.rs"]
 mod sidebar_menu;
 #[path = "panel_ctl/sidebar_size.rs"]
 mod sidebar_size;

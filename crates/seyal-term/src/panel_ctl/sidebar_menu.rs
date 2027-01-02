@@ -112,7 +112,7 @@ impl App {
         true
     }
 
-    fn workspace_directory(&self, id: &str) -> Option<&std::path::Path> {
+    pub(super) fn workspace_directory(&self, id: &str) -> Option<&std::path::Path> {
         self.last_layout["model"]["workspaces"]
             .as_array()?
             .iter()
@@ -150,14 +150,7 @@ impl App {
         let tabs_in_titlebar = self.panels.tabs_titlebar;
         let actions = match &target {
             NavigationTarget::Workspace(id) => {
-                let mut actions = vec![RenameWorkspace];
-                if cfg!(unix) && self.workspace_directory(id).is_some() {
-                    actions.push(RevealDirectory);
-                }
-                actions.push(CopyWorkspaceId);
-                actions.extend((0..super::panels::SWATCHES).map(Color));
-                actions.push(CustomColor);
-                actions.push(CloseWorkspace);
+                let actions = self.row_menu_actions(&target);
                 let slot = self.last_layout["model"]["workspaces"]
                     .as_array()
                     .and_then(|all| all.iter().position(|w| w["id"] == id.as_str()));
@@ -175,17 +168,7 @@ impl App {
                 }
                 actions
             }
-            NavigationTarget::Tab(_) => vec![
-                RenameTab,
-                MoveTab,
-                CloseOtherTabs,
-                CloseTab,
-                if tabs_in_titlebar {
-                    MoveTabsToSidebar
-                } else {
-                    MoveTabsToTitleBar
-                },
-            ],
+            NavigationTarget::Tab(_) => self.row_menu_actions(&target),
             NavigationTarget::Pane(_) if in_text => vec![
                 CopySelection,
                 GiveToAgent,
@@ -197,43 +180,7 @@ impl App {
                 ZoomPane,
                 ClosePane,
             ],
-            NavigationTarget::Pane(id) => {
-                let mut actions = vec![
-                    RenamePane,
-                    MovePaneToTab,
-                    SetObjective,
-                    ViewObjective,
-                    ClearObjective,
-                ];
-                if self
-                    .panels
-                    .pane_metadata(id)
-                    .is_some_and(|row| row.agent.is_some())
-                {
-                    actions.push(HandoffAgent);
-                } else {
-                    actions.push(GiveToAgent);
-                }
-                if self.transfer_host(id).is_some() {
-                    actions.push(DownloadFromHost);
-                }
-                // A finished, failed or exited outcome the pane shows, which Core lets a person
-                // clear. An outcome nobody can see (a shell command that worked) has nothing to
-                // clear.
-                if let Some(a) = self
-                    .panels
-                    .pane_metadata(id)
-                    .filter(|row| row.attention.key.is_some() && row.shows_outcome())
-                    .map(|row| &row.attention)
-                {
-                    if a.hidden.is_some() {
-                        actions.push(RestoreStatus);
-                    } else {
-                        actions.extend([ClearStatus, SnoozeStatus]);
-                    }
-                }
-                actions
-            }
+            NavigationTarget::Pane(_) => self.row_menu_actions(&target),
             NavigationTarget::Sidebar => vec![
                 NewTab,
                 if self.panels.rail {
@@ -249,20 +196,8 @@ impl App {
             ],
             NavigationTarget::TabTray => vec![MoveTabsToSidebar],
             NavigationTarget::Agent(key) => {
-                run_id = key.strip_prefix("agent:").and_then(|name| {
-                    self.panels
-                        .activity
-                        .agents
-                        .iter()
-                        .find(|agent| agent.name == name)?
-                        .run_id
-                        .clone()
-                });
-                let mut actions = vec![ShowAgentChanges];
-                if run_id.is_some() {
-                    actions.push(ShowAgentRun);
-                }
-                actions
+                run_id = self.agent_run_id(key);
+                self.row_menu_actions(&target)
             }
         };
         self.panels.workspace_menu = Some(SidebarMenu {
@@ -279,7 +214,7 @@ impl App {
     }
 
     /// Stores one `ui.*` choice through `settings.set` and reads the panels again.
-    fn set_ui_choice(&mut self, key: &str, value: &str) {
+    pub(super) fn set_ui_choice(&mut self, key: &str, value: &str) {
         let params = appearance_setting_params(
             key,
             json!(value),

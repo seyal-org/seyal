@@ -1,15 +1,27 @@
-use super::panels::run_now::{NowButtonKind, NowRowKind, RunAction, now_summary, run_segments};
 use super::*;
 
 impl App {
     pub(in crate::app) fn finish_workspace_menu(&mut self, choice: Option<usize>) {
-        use super::panels::SidebarMenuAction::*;
         let menu = self.panels.workspace_menu.take();
         self.set_overlay(Overlay::None);
         if let Some(menu) = menu
-            && let Some(action) = choice.and_then(|i| menu.actions.get(i))
+            && let Some(action) = choice.and_then(|i| menu.actions.get(i)).copied()
         {
-            match (action, menu.target) {
+            self.apply_sidebar_action(&action, menu.target, menu.run_id);
+        }
+        self.sync();
+    }
+
+    /// Does what a row menu's item says. Right-click and ⌘K both end here (`row_menu.rs`).
+    pub(in crate::app) fn apply_sidebar_action(
+        &mut self,
+        action: &super::panels::SidebarMenuAction,
+        target: NavigationTarget,
+        run_id: Option<String>,
+    ) {
+        use super::panels::SidebarMenuAction::*;
+        {
+            match (action, target) {
                 (RenameWorkspace, NavigationTarget::Workspace(id)) => self.rename_workspace_at(&id),
                 (CustomColor, NavigationTarget::Workspace(id)) => self.change_workspace_color(&id),
                 (Color(n), NavigationTarget::Workspace(id)) => {
@@ -49,9 +61,18 @@ impl App {
                         }
                     }
                 }
+                (ConfigureRecovery, NavigationTarget::Pane(id)) => {
+                    self.run_core_row_item("pane", &id, "resume.recovery")
+                }
+                (GoToAgent, NavigationTarget::Agent(key)) => {
+                    self.run_core_row_item("agent", key.trim_start_matches("agent:"), "agent.focus")
+                }
+                (StopAgent, NavigationTarget::Agent(key)) => {
+                    self.run_core_row_item("agent", key.trim_start_matches("agent:"), "agent.close")
+                }
                 (ShowAgentChanges, NavigationTarget::Agent(key)) => self.open_agent_changes(&key),
                 (ShowAgentRun, NavigationTarget::Agent(_)) => {
-                    if let Some(id) = menu.run_id {
+                    if let Some(id) = run_id {
                         self.open_run_changes(&id);
                     }
                 }
@@ -159,6 +180,5 @@ impl App {
                 _ => {}
             }
         }
-        self.sync();
     }
 }

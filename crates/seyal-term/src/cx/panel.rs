@@ -606,14 +606,18 @@ fn remove(app: &mut App, host: &Host) {
         app.announce(CLOSE_FIRST.to_owned());
         return;
     }
-    card(
-        app,
-        format!("Remove {}?", host.label),
-        "Its saved forwards are removed too. Nothing on the host changes.",
-        "host.remove",
-        json!({"host_id": host.id}),
-        "Remove Host",
-    );
+    // Nothing on the host changes and the removal can be undone, so it does not ask: the
+    // notice that follows offers Undo (`commands.rs`).
+    match view::panel_call(app, "host.remove", json!({"host_id": host.id})) {
+        Ok(reply) => {
+            if let Some(revision) = reply["undo_revision"].as_u64() {
+                app.offer_layout_undo(&host.label, revision);
+            }
+            view::reload(app);
+            app.force_dirty = true;
+        }
+        Err(e) => app.failed("Couldn\u{2019}t remove the host", e.message),
+    }
 }
 
 fn forward_agent(app: &mut App, host: &Host, record: &Record) {

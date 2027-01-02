@@ -171,7 +171,8 @@ fn a_tab_in_the_palette_list_has_a_menu_and_a_command_row_does_not() {
             "Rename Tab\u{2026}",
             "Move into Another Tab\u{2026}",
             "Close Other Tabs",
-            "Close Tab"
+            "Close Tab",
+            "Move Tabs to Title Bar"
         ]
     );
     named(&mut app, NamedKey::Escape);

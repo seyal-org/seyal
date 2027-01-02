@@ -307,7 +307,7 @@ fn turning_agent_forwarding_on_asks_first_and_cancel_is_default() {
 }
 
 #[test]
-fn remove_is_disabled_while_panes_are_open_and_asks_otherwise() {
+fn remove_is_disabled_while_panes_are_open_and_otherwise_does_not_ask() {
     let mut app = on(stub(), "h1");
     give_pane(&mut app, "h1", "orders-db");
     press(&mut app, Stop::Remove);
@@ -316,17 +316,11 @@ fn remove_is_disabled_while_panes_are_open_and_asks_otherwise() {
     assert!(spoken_rows(&app).contains(&"Remove\u{2026}, dimmed, Close panes first".to_owned()));
     let mut app = on(stub(), "h1");
     press(&mut app, Stop::Remove);
-    let card = app.confirm.clone().expect("card");
-    assert_eq!(card.title, "Remove orders-db?");
-    assert_eq!(
-        card.detail,
-        "Its saved forwards are removed too. Nothing on the host changes."
+    assert!(
+        app.confirm.is_none(),
+        "removing can be undone, so it does not ask"
     );
-    assert_eq!(
-        (card.action.as_str(), card.label.as_str(), card.focus),
-        ("host.remove", "Remove Host", 0)
-    );
-    assert!(sent_named(&app, "host.remove").is_empty());
+    assert_eq!(sent_named(&app, "host.remove").len(), 1);
 }
 
 #[test]
