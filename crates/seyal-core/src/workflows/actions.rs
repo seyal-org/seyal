@@ -108,6 +108,9 @@ pub(crate) struct Workflows {
     pub(super) children: Mutex<BTreeSet<i32>>,
     /// Run ID to the session of the pane a run is using now.
     pub(super) panes: Mutex<BTreeMap<String, String>>,
+    /// Test hook: the results folder of each pane run.
+    #[cfg(test)]
+    pub(super) test_results: Mutex<BTreeMap<String, std::path::PathBuf>>,
     #[cfg(test)]
     pub(super) test_exec_gate: Mutex<Option<std::os::unix::net::UnixStream>>,
     pub(super) confirmations: Mutex<Confirmations>,
