@@ -10,6 +10,8 @@ pub(super) struct Laid {
     pub copy: Rect,
     pub arrow: Rect,
     pub again: Rect,
+    /// Open Output, when the line has room for it besides the older buttons.
+    pub open: Option<Rect>,
     pub time: Rect,
     pub time_text: String,
     pub size: f32,
@@ -22,7 +24,13 @@ const MENU_W: f32 = 300.0;
 const MENU_PAD: f32 = 6.0;
 
 /// Where the buttons of `target` go, or `None` when no line of the command has a free right side.
+/// Open Output is the last button to be given room: where the older ones fit and it does not, they
+/// stay as they were and the action is still in the menu bar and for a screen reader's press.
 pub(super) fn lay_out(app: &App, target: &Target) -> Option<Laid> {
+    lay_out_with(app, target, true).or_else(|| lay_out_with(app, target, false))
+}
+
+fn lay_out_with(app: &App, target: &Target, with_open: bool) -> Option<Laid> {
     let (cw, ch) = (app.cell.0 / app.scale, app.cell.1 / app.scale);
     let height = ch - 1.0;
     if height < 14.0 || cw <= 0.0 {
@@ -30,13 +38,20 @@ pub(super) fn lay_out(app: &App, target: &Target) -> Option<Laid> {
     }
     let size = (height * 0.68).clamp(tokens::INFO_MIN, 13.0);
     let time_text = time_text(target.item.elapsed_ms, target.item.exit);
+    let open_w = if with_open {
+        kit::text_width("Open Output", size) + 2.0 * PAD
+    } else {
+        0.0
+    };
     let widths = [
         kit::text_width("Copy Output", size) + 2.0 * PAD,
         ARROW,
         kit::text_width("Run Again", size) + 2.0 * PAD,
+        open_w,
         kit::text_width(&time_text, size) + PAD,
     ];
-    let total: f32 = widths.iter().sum::<f32>() + GAP * 2.0 + 1.0;
+    let gaps = if with_open { GAP * 3.0 } else { GAP * 2.0 };
+    let total: f32 = widths.iter().sum::<f32>() + gaps + 1.0;
     let cells = (total / cw).ceil() as usize;
     let top = viewport_top(&target.screen);
     let (first, command, _) = target.item.rows(top);
@@ -58,7 +73,8 @@ pub(super) fn lay_out(app: &App, target: &Target) -> Option<Laid> {
     let copy = next(widths[0], 1.0);
     let arrow = next(widths[1], GAP);
     let again = next(widths[2], GAP);
-    let time = next(widths[3], 0.0);
+    let open = with_open.then(|| next(widths[3], GAP));
+    let time = next(widths[4], 0.0);
     let rect = [left, y, total, height];
     if under_floating_card(app, target, rect) {
         return None;
@@ -68,6 +84,7 @@ pub(super) fn lay_out(app: &App, target: &Target) -> Option<Laid> {
         copy,
         arrow,
         again,
+        open,
         time,
         time_text,
         size,
@@ -188,6 +205,10 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, target: &Target, colors: Chro
         colors.text,
         false,
     );
+    if let Some(open) = laid.open {
+        button(scene, open, None);
+        chrome::label(scene, pad(open), "Open Output", laid.size, colors.text, false);
+    }
     let ink = if target.item.exit != 0 {
         colors.danger
     } else {

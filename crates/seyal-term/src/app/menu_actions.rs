@@ -157,6 +157,7 @@ impl App {
             MenuAction::CopyCommandAndOutput => {
                 self.copy_chosen_command(command_results::Part::Both)
             }
+            MenuAction::OpenOutput => self.open_chosen_output(),
             MenuAction::GiveToAgent => self.give_to_agent(),
             MenuAction::Paste => self.handle_paste(),
             MenuAction::CloseTab => {

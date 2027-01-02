@@ -59,6 +59,7 @@ impl App {
                         | Overlay::WorkspaceMenu
                         | Overlay::ConnectionsView
                         | Overlay::ReviewView
+                        | Overlay::OutputView
                 )
             {
                 self.popover_transition = Some((Instant::now(), false));
@@ -74,7 +75,12 @@ impl App {
             self.popover_transition = (self.motion_allowed()
                 && !matches!(next, Overlay::WorkspaceMenu))
             .then_some((Instant::now(), true))
-            .filter(|_| !matches!(next, Overlay::ConnectionsView | Overlay::ReviewView));
+            .filter(|_| {
+                !matches!(
+                    next,
+                    Overlay::ConnectionsView | Overlay::ReviewView | Overlay::OutputView
+                )
+            });
         }
         self.force_dirty = true;
     }

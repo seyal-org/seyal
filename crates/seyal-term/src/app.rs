@@ -104,6 +104,18 @@ mod form_edit_tests;
 mod form_pointer;
 #[path = "app/give_agent.rs"]
 mod give_agent;
+#[path = "app/output_doc.rs"]
+mod output_doc;
+#[path = "app/output_view.rs"]
+mod output_view;
+#[path = "app/output_view_draw.rs"]
+mod output_view_draw;
+#[cfg(test)]
+#[path = "app/output_view_tests.rs"]
+mod output_view_tests;
+#[cfg(test)]
+#[path = "app/output_doc_tests.rs"]
+mod output_doc_tests;
 #[path = "gpu.rs"]
 mod gpu;
 #[path = "health_banner.rs"]
@@ -516,6 +528,8 @@ enum Overlay {
     ConnectionsView,
     /// The wide review view over the panes.
     ReviewView,
+    /// One command's whole output, read only (`output_view`).
+    OutputView,
 }
 const DEFAULT_WORKSPACE_NAME: &str = "Workspace";
 
