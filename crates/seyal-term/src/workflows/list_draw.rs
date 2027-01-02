@@ -2,7 +2,7 @@
 //! Hit targets use the rectangles the paint uses.
 
 use super::{
-    list::{Phase, State, ago, now_ms},
+    list::{Phase, State, now_ms},
     model::{self, Line, Section},
     row_menu, *,
 };
@@ -39,6 +39,21 @@ fn contains(rect: UiRect, point: [f32; 2]) -> bool {
     scene::contains(rect, point)
 }
 
+/// Where a card of width `w` sits: under the button that opened it, or in the middle when there
+/// is none on screen.
+pub(super) fn origin(width: f32, height: f32, w: f32, anchor: Option<[f32; 4]>) -> (f32, f32) {
+    let anchored =
+        anchor.filter(|a| a[0] + a[2] > 0.0 && a[0] < width && a[1] + a[3] > 0.0 && a[1] < height);
+    let top = anchored.map_or_else(
+        || TOP.min((height * 0.1).max(12.0)),
+        |a| (a[1] + a[3] + 6.0).min((height * 0.5).max(12.0)),
+    );
+    let left = anchored.map_or((width - w) * 0.5, |a| {
+        a[0].clamp(8.0, (width - w - 8.0).max(8.0))
+    });
+    (left, top)
+}
+
 impl Layout {
     pub(super) fn for_app(app: &App) -> Self {
         let [_, _, width, height] = app.geometry().viewport;
@@ -47,14 +62,7 @@ impl Layout {
 
     pub(super) fn new(width: f32, height: f32, state: &State) -> Self {
         let w = (width - 32.0).clamp(0.0, 720.0);
-        // Under the button that opened it, or in the middle when there is none on screen.
-        let anchored = state
-            .anchor
-            .filter(|a| a[0] + a[2] > 0.0 && a[0] < width && a[1] + a[3] > 0.0 && a[1] < height);
-        let top = anchored.map_or_else(
-            || TOP.min((height * 0.1).max(12.0)),
-            |a| (a[1] + a[3] + 6.0).min((height * 0.5).max(12.0)),
-        );
+        let (left, top) = origin(width, height, w, state.anchor);
         let room = (height - top - 12.0).max(0.0);
         let lines = model::lines(&state.items);
         let body = if state.menu.is_some() {
@@ -75,9 +83,6 @@ impl Layout {
             || matches!(state.phase, Phase::Failed(_));
         let fixed = PAD * 2.0 + kit::FIELD_HEIGHT + 8.0 + FOOT + if note { NOTE } else { 0.0 };
         let height_all = (fixed + body).min(room);
-        let left = anchored.map_or((width - w) * 0.5, |a| {
-            a[0].clamp(8.0, (width - w - 8.0).max(8.0))
-        });
         let card = [left, top, w, height_all];
         let field = [
             card[0] + PAD,
@@ -229,6 +234,8 @@ pub(super) fn words(
     }
 }
 
+/// The key hints of the footer: each cap with its words, left to right; a cap with no words
+/// (Esc) sits at the right edge.
 pub(super) fn draw_foot(
     scene: &mut UiScene,
     foot: UiRect,
@@ -239,14 +246,29 @@ pub(super) fn draw_foot(
     let mut x = foot[0] + PAD + 2.0;
     let muted = tokens::text_tertiary(colors.dark);
     for (cap, label) in keys {
+        if label.is_empty() {
+            let width = kit::keycap_width(cap);
+            kit::keycap(
+                scene,
+                foot[0] + foot[2] - PAD - width,
+                mid,
+                cap,
+                kit::CapSurface::Plain,
+                colors,
+            );
+            continue;
+        }
         x += kit::keycap(scene, x, mid, cap, kit::CapSurface::Plain, colors) + 6.0;
-        let w = kit::text_width(label, 11.0) + 10.0;
-        words(scene, [x, foot[1], w, foot[3]], *label, muted, 11.0, false);
+        let w = kit::text_width(label, 12.0) + 10.0;
+        words(scene, [x, foot[1], w, foot[3]], *label, muted, 12.0, false);
         x += w + 12.0;
     }
 }
 
 pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
+    if app.workflows.form.is_some() {
+        return super::ask_draw::draw(app, scene, width, height);
+    }
     let state = &app.workflows;
     let colors = app.chrome_colors();
     let layout = Layout::new(width, height, state);
@@ -279,7 +301,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
             ],
             item.name.clone(),
             muted,
-            11.5,
+            12.0,
             true,
         );
         for (rect, hit) in &layout.controls {
@@ -348,9 +370,9 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
             (enter, "or click to run"),
             (
                 kit::format_chord(if kit::MAC { "cmd+k" } else { "ctrl+k" }, kit::MAC),
-                "pin, give it a key, copy, delete",
+                "more",
             ),
-            ("esc".into(), "close"),
+            ("esc".into(), ""),
         ]
     };
     draw_foot(scene, layout.foot, &keys, colors);
@@ -400,10 +422,11 @@ fn draw_list(app: &App, scene: &mut UiScene, layout: &Layout, colors: ChromeColo
         return middle(text, muted, scene);
     }
     for (rect, section) in &layout.headers {
+        let title = state.section_title(*section);
         kit::section_header(
             scene,
             *rect,
-            section.title(),
+            &title,
             None,
             None,
             kit::HeaderStyle::Group,
@@ -416,23 +439,27 @@ fn draw_list(app: &App, scene: &mut UiScene, layout: &Layout, colors: ChromeColo
             continue;
         };
         let summary = item.summary();
+        // What the right column says: one to look at first, else the last run, else its key.
+        let last = state
+            .last_runs
+            .get(&item.name)
+            .and_then(|at| model::last_run_words(now_ms(), *at, model::zone_now(*at)));
         let hint = if item.needs_review {
-            "Look first".to_owned()
-        } else if let Some(key) = &item.key {
-            key.clone()
+            String::new()
         } else {
-            state
-                .last_runs
-                .get(&item.name)
-                .and_then(|at| ago(now_ms(), *at))
-                .map_or_else(String::new, |ago| format!("Last run {ago}"))
+            last.or_else(|| {
+                item.key
+                    .as_deref()
+                    .map(|key| kit::format_chord(key, kit::MAC))
+            })
+            .unwrap_or_default()
         };
         let mut spec = kit::RowSpec::new(&item.name);
         spec.detail = Some(&summary);
         spec.hint = Some(&hint)
             .filter(|hint| !hint.is_empty())
             .map(String::as_str);
-        spec.leading = kit::Leading::Tile(process_tile::TileKind::Action("run"));
+        spec.leading = kit::Leading::Tile(process_tile::TileKind::Workflow);
         kit::menu_row(
             scene,
             *rect,
@@ -444,6 +471,18 @@ fn draw_list(app: &App, scene: &mut UiScene, layout: &Layout, colors: ChromeColo
             },
             colors,
         );
+        if item.needs_review {
+            let text = "New, look first";
+            let w = kit::text_width(text, 12.0) + 4.0;
+            words(
+                scene,
+                [rect[0] + rect[2] - 12.0 - w, rect[1], w, rect[3]],
+                text,
+                colors.status_color(crate::app::appearance::Status::AwaitingInput),
+                12.0,
+                false,
+            );
+        }
     }
     kit::scroll_affordance(
         scene,
@@ -467,6 +506,9 @@ const A11Y_MENU: u64 = A11Y + 0x80;
 
 pub(super) fn accessible(app: &App) -> panels::AccessiblePanel {
     let state = &app.workflows;
+    if let Some(form) = &state.form {
+        return super::ask_draw::accessible(form);
+    }
     let mut rows = Vec::new();
     {
         let field = if state.query.is_empty() {
@@ -530,7 +572,8 @@ pub(super) fn accessible(app: &App) -> panels::AccessiblePanel {
 
 impl App {
     pub(in crate::app) fn workflows_accessible_click(&mut self, node: u64) {
-        if node == A11Y_UNDO {
+        if self.workflows_form_accessible_click(node) {
+        } else if node == A11Y_UNDO {
             self.workflows_undo();
         } else if let Some(menu) = &self.workflows.menu {
             if (A11Y_MENU..A11Y_MENU + 8).contains(&node)

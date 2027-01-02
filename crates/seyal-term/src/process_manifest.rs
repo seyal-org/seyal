@@ -392,6 +392,7 @@ mod tests {
         assert_eq!(shipped.kind("problem").unwrap().glyph, "alert");
         assert_eq!(shipped.kind("action").unwrap().glyph, "command");
         assert_eq!(shipped.kind("host").unwrap().glyph, "remote");
+        assert_eq!(shipped.kind("workflow").unwrap().glyph, "run");
         assert_eq!(
             shipped.kind("file-m").unwrap().color,
             [0xd3, 0x9a, 0x2b, 255]

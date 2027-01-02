@@ -68,6 +68,8 @@ pub(crate) enum TileKind<'a> {
     Problem,
     /// A command or action: the named glyph on the action hue (an unknown name draws the prompt).
     Action(&'a str),
+    /// A saved workflow: the play glyph on the workflow hue.
+    Workflow,
     /// A remote host.
     Host,
     /// A remote host in the Connections surfaces: the two servers on the host's hue. A host
@@ -149,6 +151,7 @@ pub(crate) fn draw_kind(
             glyph.clone_into(&mut icon.glyph);
             icon
         }
+        TileKind::Workflow => kind_icon("workflow"),
         TileKind::Host => kind_icon("host"),
         TileKind::Servers => {
             let mut icon = kind_icon("host");

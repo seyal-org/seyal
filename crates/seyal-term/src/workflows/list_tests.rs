@@ -4,7 +4,7 @@
 use super::{
     list::{Phase, State},
     list_draw::Layout,
-    model::{Item, Line, Section, lines, with_pin},
+    model::{Item, Line, Section, last_run_words, lines, with_pin},
     row_menu::{self, Choice},
     *,
 };
@@ -64,6 +64,89 @@ fn a_row_says_what_it_asks_and_only_one_that_asks_nothing_runs_at_once() {
     assert!(!new.runs_at_once());
     assert_eq!(new.selector(), json!({"id":"x","project":"/tmp/project"}));
     assert_eq!(item("x", false, false, 0).selector(), json!({"id":"x"}));
+}
+
+fn asking(steps: u64, prompts: &[(&str, &str)]) -> Item {
+    Item::read(&json!({
+        "id": "x", "name": "X", "step_count": steps, "prompt_count": prompts.len(),
+        "prompts": prompts.iter().map(|(n, k)| json!({"name": n, "kind": k})).collect::<Vec<_>>(),
+        "place": "mac", "revision": "r",
+    }))
+    .expect("an item")
+}
+
+#[test]
+fn the_second_line_names_what_it_asks_for_and_says_when_seyal_asks_again() {
+    assert_eq!(
+        asking(4, &[("version", "text"), ("where", "list")]).summary(),
+        "Asks for version and where. 4 steps"
+    );
+    assert_eq!(
+        asking(2, &[("sure", "yes_no")]).summary(),
+        "Asks to confirm. 2 steps"
+    );
+    assert_eq!(
+        asking(3, &[("a", "text"), ("b", "text"), ("c", "file")]).summary(),
+        "Asks for a, b and c. 3 steps"
+    );
+    assert_eq!(
+        asking(2, &[("cluster", "cluster"), ("pod", "pod")]).summary(),
+        "Asks for cluster and pod, from lists. Seyal asks again on prod. 2 steps"
+    );
+    assert_eq!(
+        asking(2, &[("server", "server"), ("service", "text")]).summary(),
+        "Asks for server and service. Seyal asks again on prod. 2 steps"
+    );
+    assert_eq!(asking(1, &[]).summary(), "1 step");
+}
+
+#[test]
+fn the_last_run_reads_as_today_yesterday_a_weekday_or_a_date() {
+    // 2027-01-02 15:00 UTC is a Saturday.
+    let now = 1_798_902_000_000_u64;
+    let day = 86_400_000;
+    assert_eq!(
+        last_run_words(now, now - 5 * 3_600_000, 0).as_deref(),
+        Some("Last run today, 10:00")
+    );
+    assert_eq!(
+        last_run_words(now, now - day, 0).as_deref(),
+        Some("Last run yesterday")
+    );
+    assert_eq!(
+        last_run_words(now, now - 4 * day, 0).as_deref(),
+        Some("Last run Tuesday")
+    );
+    assert_eq!(
+        last_run_words(now, now - 21 * day, 0).as_deref(),
+        Some("Last run 12 Dec")
+    );
+    assert_eq!(last_run_words(now, 0, 0), None);
+    // The person's own clock decides the time shown: two hours east of UTC.
+    assert_eq!(
+        last_run_words(now, now - 15 * 3_600_000, 2 * 3_600).as_deref(),
+        Some("Last run today, 2:00")
+    );
+}
+
+#[test]
+fn the_project_section_names_the_project() {
+    let project = item("p", false, true, 0);
+    let state = State {
+        items: vec![project],
+        project: Some("/home/me/shop".into()),
+        ..State::default()
+    };
+    assert_eq!(state.section_title(Section::Project), "This project, shop");
+    assert_eq!(state.section_title(Section::Pinned), "Pinned");
+    let loose = State {
+        items: vec![item("q", false, true, 0)],
+        ..State::default()
+    };
+    assert_eq!(
+        loose.section_title(Section::Project),
+        "This project, project"
+    );
 }
 
 #[test]
@@ -158,6 +241,46 @@ fn the_card_opens_under_its_button_and_in_the_middle_when_the_button_is_not_on_s
     assert!((none[0] * 2.0 + none[2] - 1280.0).abs() < 0.5);
 }
 
+#[test]
+fn the_list_draws_sections_rows_the_right_column_and_the_footer_of_the_picture() {
+    let mut app = crate::app::ui_tests::empty_app();
+    let mut looked = item("Seed demo orders", false, true, 0);
+    looked.needs_review = true;
+    let mut keyed = item("Free port", true, false, 0);
+    keyed.key = Some("cmd+alt+p".into());
+    app.workflows = State {
+        items: vec![keyed, looked, item("Logs of one pod", false, false, 0)],
+        phase: Phase::Ready,
+        project: Some("/home/me/shop".into()),
+        ..State::default()
+    };
+    app.workflows
+        .last_runs
+        .insert("Logs of one pod".into(), 1_798_902_000_000);
+    app.overlay = Overlay::Workflows;
+    let mut scene = crate::app::gpu::UiScene::default();
+    app.workflows_draw(&mut scene, 1280.0, 760.0);
+    let drawn: Vec<String> = scene.texts().iter().map(|t| t.text.clone()).collect();
+    let has = |want: &str| drawn.iter().any(|t| t == want);
+    assert!(
+        has("Pinned") && has("This project, shop") && has("Only on this Mac"),
+        "{drawn:?}"
+    );
+    assert!(has("New, look first"), "{drawn:?}");
+    assert!(
+        has(&crate::app::kit::format_chord(
+            "cmd+alt+p",
+            crate::app::kit::MAC
+        )),
+        "a key shows where nothing ran: {drawn:?}"
+    );
+    assert!(
+        drawn.iter().any(|t| t.starts_with("Last run ")),
+        "{drawn:?}"
+    );
+    assert!(has("or click to run") && has("more"), "{drawn:?}");
+}
+
 #[cfg(feature = "embedded")]
 mod window {
     use super::*;
@@ -219,7 +342,7 @@ mod window {
     }
 
     #[test]
-    fn a_row_that_asks_for_values_is_not_run() {
+    fn a_row_that_asks_for_values_opens_its_card_and_is_not_run() {
         let (mut app, _) = app_with_real_tabs(1);
         saved(
             &app,
@@ -232,7 +355,7 @@ mod window {
         app.workflows_activate(0);
         app.refresh_layout();
         assert_eq!(app.views.len(), before);
-        assert!(app.workflows.message.is_some());
+        assert!(app.workflows.form.is_some(), "its card asks first");
         assert_eq!(app.overlay, Overlay::Workflows);
         assert_eq!(
             app.rt.call("workflow.runs", json!({})).expect("runs"),

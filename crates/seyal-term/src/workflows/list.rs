@@ -1,6 +1,6 @@
 //! The list's state and what it asks Core: the list, the last runs, a run, a pin, a delete.
 
-use super::{model::Item, row_menu::Choice, *};
+use super::{ask, model::Item, row_menu::Choice, *};
 use std::collections::BTreeMap;
 
 /// The owner tag on every request of the list (`cx::requests`).
@@ -19,6 +19,9 @@ pub(super) enum Phase {
 pub(in crate::app) enum Op {
     List,
     Run(usize),
+    /// What `workflow.check` says of the commands for what the card holds.
+    Check,
+    FormRun,
     /// The commands of one, to copy or to pin.
     Read(usize, Purpose),
     Pin,
@@ -28,6 +31,8 @@ pub(in crate::app) enum Op {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum Purpose {
+    /// The card that asks for values, or shows commands to read first.
+    Card,
     Copy,
     Pin,
 }
@@ -49,6 +54,8 @@ pub(in crate::app) struct State {
     pub(super) selected: usize,
     pub(super) first: usize,
     pub(super) menu: Option<Menu>,
+    /// The card that asks for values and shows the commands.
+    pub(super) form: Option<ask::Form>,
     pub(super) message: Option<String>,
     /// The revision that brings back the workflow just deleted.
     pub(super) undo: Option<(u64, String)>,
@@ -59,6 +66,8 @@ pub(in crate::app) struct State {
     pub(super) project: Option<String>,
     /// The folder of the pane the list was opened from: where a workflow of this Mac runs.
     pub(super) cwd: Option<String>,
+    /// The pane the list was opened from: where Type It puts a line.
+    pub(super) session: Option<String>,
     /// Where the button that opened the list is; the card opens under it. Without one, in the
     /// middle.
     pub(super) anchor: Option<[f32; 4]>,
@@ -76,6 +85,36 @@ impl State {
             text: &self.query,
             edit: &self.edit,
             preedit: Some(preedit),
+        }
+    }
+
+    /// The heading of a section; the project's section names the project.
+    pub(super) fn section_title(&self, section: super::model::Section) -> String {
+        use super::model::{Section, project_name};
+        if section != Section::Project {
+            return section.title().to_owned();
+        }
+        let folder = self.project.clone().or_else(|| {
+            self.items
+                .iter()
+                .find(|item| item.in_project)
+                .and_then(|item| item.project.clone())
+        });
+        match folder
+            .map(|path| project_name(&path))
+            .filter(|n| !n.is_empty())
+        {
+            Some(name) => format!("{}, {name}", section.title()),
+            None => section.title().to_owned(),
+        }
+    }
+
+    /// Where a run will go, in words: a new pane, and the folder it starts in.
+    pub(super) fn place_label(&self, project: Option<&String>) -> String {
+        let folder = project.or(self.cwd.as_ref());
+        match folder {
+            Some(path) => format!("in a new pane, from {}", home_short(path)),
+            None => "in a new pane".to_owned(),
         }
     }
 
@@ -105,6 +144,7 @@ impl App {
         self.workflows = State {
             project: context.cwd.clone(),
             cwd: context.cwd,
+            session: self.active_session().map(str::to_owned),
             anchor,
             ..State::default()
         };
@@ -120,10 +160,12 @@ impl App {
         }
         self.workflows.pending = None;
         self.workflows.menu = None;
+        // What was typed, a secret included, goes with the card.
+        self.workflows.form = None;
         self.force_dirty = true;
     }
 
-    fn workflows_send(&mut self, action: &str, op: Op, params: Value) {
+    pub(super) fn workflows_send(&mut self, action: &str, op: Op, params: Value) {
         let id = cx::requests::next();
         self.workflows.pending = Some((id, op));
         self.force_dirty = true;
@@ -161,8 +203,7 @@ impl App {
         self.workflows.message = None;
         self.workflows.undo = None;
         if !item.runs_at_once() {
-            self.workflows.message = Some("This one asks for values or needs a look first.".into());
-            return;
+            return self.workflows_read(index, Purpose::Card);
         }
         let mut params = item.selector();
         params["own_pane"] = json!(true);
@@ -175,7 +216,7 @@ impl App {
         self.workflows_send("workflow.run", Op::Run(index), params);
     }
 
-    fn workflows_read(&mut self, index: usize, purpose: Purpose) {
+    pub(super) fn workflows_read(&mut self, index: usize, purpose: Purpose) {
         if let Some(item) = self.workflows.items.get(index) {
             let params = item.selector();
             self.workflows_send("workflow.get", Op::Read(index, purpose), params);
@@ -263,6 +304,8 @@ impl App {
                     self.workflows_list();
                 }
                 Op::List => self.workflows.phase = Phase::Failed(error),
+                Op::Check => self.workflows_form_failed(error, true),
+                Op::FormRun => self.workflows_form_failed(error, false),
                 _ => self.workflows.message = Some(error),
             }
             return true;
@@ -270,6 +313,8 @@ impl App {
         match op {
             Op::List => self.workflows_listed(body),
             Op::Run(index) => self.workflows_ran(index, body),
+            Op::Check => self.workflows_checked(body),
+            Op::FormRun => self.workflows_form_ran(body),
             Op::Read(index, purpose) => self.workflows_read_done(index, purpose, body),
             Op::Pin => self.workflows_list(),
             Op::Delete(name) => {
@@ -334,10 +379,10 @@ impl App {
     }
 
     /// A workflow that asks nothing was sent to Core: it started, or Core wants it looked at.
-    fn workflows_ran(&mut self, _index: usize, body: &Value) {
+    fn workflows_ran(&mut self, index: usize, body: &Value) {
         if body["review"].is_string() {
-            self.workflows.message = Some("This one needs a look first.".into());
-            return;
+            // Project commands to read, or a protected place to agree on: the card does both.
+            return self.workflows_read(index, Purpose::Card);
         }
         // The pane is Core's and shows the run; the list has done its work.
         self.close_workflows();
@@ -348,6 +393,7 @@ impl App {
             return;
         };
         match purpose {
+            Purpose::Card => self.workflows_open_form(&item, body),
             Purpose::Copy => {
                 let text = commands_of(body).join("\n");
                 if !text.is_empty() && self.put_clipboard(&text) {
@@ -385,22 +431,19 @@ pub(super) fn commands_of(body: &Value) -> Vec<String> {
         .collect()
 }
 
-/// How long ago, in words; `None` for a time that is not known.
-pub(super) fn ago(now_ms: u64, then_ms: u64) -> Option<String> {
-    if then_ms == 0 {
-        return None;
-    }
-    let secs = now_ms.saturating_sub(then_ms) / 1000;
-    Some(match secs {
-        0..=59 => "just now".to_owned(),
-        60..=3599 => format!("{} min ago", secs / 60),
-        3600..=86399 => format!("{} h ago", secs / 3600),
-        _ => format!("{} d ago", secs / 86400),
-    })
-}
-
 pub(super) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// A folder as a person writes it: the home folder as `~`.
+fn home_short(path: &str) -> String {
+    match std::env::var("HOME") {
+        Ok(home) if !home.is_empty() && path == home => "~".to_owned(),
+        Ok(home) if !home.is_empty() && path.starts_with(&format!("{home}/")) => {
+            format!("~{}", &path[home.len()..])
+        }
+        _ => path.to_owned(),
+    }
 }

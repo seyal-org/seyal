@@ -1,10 +1,19 @@
 //! The workflows list: what this Mac and the project keep, found by name or by command, and run
 //! in a pane of their own. Every step is a typed `workflow.*` action; this window decides nothing
-//! a workflow may do. It is built in stages (`docs`: P32): this one is the list, its row menu and
-//! the run of a workflow that asks nothing.
+//! a workflow may do. It is built in stages (`PLAN.md`: P32): the list with its row menu, then the
+//! card that asks for values and shows the exact commands; what a run shows and saving follow.
 
 use super::*;
 
+#[path = "workflows/ask.rs"]
+mod ask;
+#[path = "workflows/ask_draw.rs"]
+mod ask_draw;
+#[path = "workflows/ask_input.rs"]
+mod ask_input;
+#[cfg(test)]
+#[path = "workflows/ask_tests.rs"]
+mod ask_tests;
 #[path = "workflows/list.rs"]
 mod list;
 #[path = "workflows/list_draw.rs"]

@@ -1,6 +1,7 @@
 //! What the workflows list holds, read from `workflow.list` and shown as Core sorted it:
 //! pinned first, then this project, then only this Mac. Nothing here runs or saves anything.
 
+use crate::app::panels::local_time::{stamp_at, zone_offset};
 use serde_json::Value;
 
 /// One saved workflow as `workflow.list` describes it.
@@ -14,8 +15,8 @@ pub(in crate::app) struct Item {
     pub key: Option<String>,
     pub steps: u64,
     pub prompts: u64,
-    /// What it asks for, by name, as `workflow.list` gives them.
-    pub prompt_names: Vec<String>,
+    /// What it asks for: each name and kind, as `workflow.list` gives them.
+    pub asks: Vec<(String, String)>,
     pub in_project: bool,
     pub revision: String,
     /// A project file nobody has looked at since it last changed.
@@ -49,11 +50,16 @@ impl Item {
             key: value["key"].as_str().map(str::to_owned),
             steps: value["step_count"].as_u64()?,
             prompts: value["prompt_count"].as_u64().unwrap_or(0),
-            prompt_names: value["prompt_names"]
+            asks: value["prompts"]
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(|n| n.as_str().map(crate::app::text_safe::clean))
+                .filter_map(|p| {
+                    Some((
+                        crate::app::text_safe::clean(p["name"].as_str()?),
+                        p["kind"].as_str()?.to_owned(),
+                    ))
+                })
                 .collect(),
             in_project: value["place"] == "project",
             revision: value["revision"].as_str()?.to_owned(),
@@ -78,13 +84,48 @@ impl Item {
         } else {
             format!("{} steps", self.steps)
         };
-        match (self.prompts, self.prompt_names.as_slice()) {
-            (0, _) => steps,
-            (_, [first]) => format!("Asks for {first}. {steps}"),
-            (_, [init @ .., last]) => format!("Asks for {} and {last}. {steps}", init.join(", ")),
-            (1, []) => format!("Asks for 1 value. {steps}"),
-            (n, []) => format!("Asks for {n} values. {steps}"),
+        match self.asking() {
+            Some(asking) => format!("{asking}. {steps}"),
+            None => steps,
         }
+    }
+
+    /// What it asks, in a sentence (`None` when it asks nothing): the names of its values, "to
+    /// confirm" for a yes or no alone, and a word on what Seyal does for a place that may be
+    /// production.
+    fn asking(&self) -> Option<String> {
+        if self.prompts == 0 {
+            return None;
+        }
+        if self.asks.is_empty() {
+            return Some(if self.prompts == 1 {
+                "Asks for 1 value".to_owned()
+            } else {
+                format!("Asks for {} values", self.prompts)
+            });
+        }
+        if self.asks.iter().all(|(_, kind)| kind == "yes_no") {
+            return Some("Asks to confirm".to_owned());
+        }
+        let names: Vec<&str> = self.asks.iter().map(|(name, _)| name.as_str()).collect();
+        let list = match names.as_slice() {
+            [one] => (*one).to_owned(),
+            [init @ .., last] => format!("{} and {last}", init.join(", ")),
+            [] => String::new(),
+        };
+        let place = |kind: &str| matches!(kind, "server" | "cluster" | "pod");
+        let mut line = format!("Asks for {list}");
+        if self.asks.iter().all(|(_, kind)| place(kind)) {
+            line.push_str(", from lists");
+        }
+        if self
+            .asks
+            .iter()
+            .any(|(_, kind)| matches!(kind.as_str(), "server" | "cluster"))
+        {
+            line.push_str(". Seyal asks again on prod");
+        }
+        Some(line)
     }
 
     /// Whether Return may run it at once: it asks nothing and nobody has to look at it first.
@@ -160,4 +201,43 @@ pub(super) fn with_pin(source: &str, pinned: bool) -> String {
         text.push('\n');
     }
     text
+}
+
+/// When a workflow last ran, as the list says it: today with the time, Yesterday, the weekday
+/// within the last week, else the date. `zone` is the local zone's offset east of UTC, in seconds.
+pub(super) fn last_run_words(now_ms: u64, then_ms: u64, zone: i64) -> Option<String> {
+    if then_ms == 0 {
+        return None;
+    }
+    let (now, then) = (stamp_at(now_ms, zone), stamp_at(then_ms, zone));
+    Some(match now.day - then.day {
+        ..=0 => format!("Last run today, {}", then.clock()),
+        1 => "Last run yesterday".to_owned(),
+        2..=6 => {
+            const DAYS: [&str; 7] = [
+                "Thursday",
+                "Friday",
+                "Saturday",
+                "Sunday",
+                "Monday",
+                "Tuesday",
+                "Wednesday",
+            ];
+            format!("Last run {}", DAYS[then.day.rem_euclid(7) as usize])
+        }
+        _ => format!("Last run {}", then.date()),
+    })
+}
+
+/// The zone of the person's clock at `ms`.
+pub(super) fn zone_now(ms: u64) -> i64 {
+    zone_offset(ms).unwrap_or(0)
+}
+
+/// The name of a project folder: its last part.
+pub(super) fn project_name(path: &str) -> String {
+    std::path::Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map_or_else(String::new, crate::app::text_safe::clean)
 }

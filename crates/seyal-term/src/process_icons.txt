@@ -95,6 +95,7 @@ container #2a8fd6 docker podman
 @notice   bell    #7c8496
 @problem  alert   #d9453b
 @action   command #7c8496
+@workflow run     #2fa36b
 @host     remote  #64748b
 # File status tiles (Modified, Added, Deleted); renamed and copied use the accent.
 @file-m   shell   #d39a2b

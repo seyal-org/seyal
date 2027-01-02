@@ -364,12 +364,12 @@ mod window_slow_tests;
 #[cfg(feature = "embedded")]
 #[path = "windows.rs"]
 mod windows;
+#[path = "workflows.rs"]
+mod workflows;
 #[path = "workspaces.rs"]
 mod workspaces;
 #[path = "app/worktree_flow.rs"]
 mod worktree_flow;
-#[path = "workflows.rs"]
-mod workflows;
 use self::accessibility::*;
 use self::appearance::{Appearance, PaneSignals};
 use self::backend::Backend;

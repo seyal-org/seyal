@@ -758,7 +758,7 @@ fn a_results_folder_that_disappears_ends_the_script() {
                 .get(&id)
                 .cloned()
                 .unwrap();
-        let _ = std::fs::remove_dir_all(&path);
+        let _ = remove_own(path.clone());
         let done = wait_for(&f.rt, &run["run_id"], |r| r["active"] == false);
         assert!(
             session_ended(
@@ -1015,7 +1015,7 @@ fn a_failing_save_ends_the_pane_instead_of_leaving_it_waiting() {
     wait_until("step running", || f.dir.join("started").exists());
     let session = live_session(&f.rt, &run);
     // The state folder goes, so the next write of the record fails.
-    let _ = std::fs::remove_dir_all(&f.state);
+    let _ = remove_own(f.state.clone());
     std::fs::write(&f.state, "").unwrap();
     wait_for(&f.rt, &run["run_id"], |r| r["active"] == false);
     assert!(

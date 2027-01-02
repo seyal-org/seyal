@@ -1,0 +1,425 @@
+//! Tests of the card that asks for values: what it reads, what it sends, what it never shows, and
+//! its flow against a real runtime.
+
+use super::{
+    ask::{Form, Kind},
+    ask_draw::{Hit, Layout},
+    list::Purpose,
+    *,
+};
+use crate::app::ui_tests::app_with_real_tabs;
+
+fn body(last: Value) -> Value {
+    json!({
+        "name": "Release", "revision": "rev1", "needs_review": false,
+        "prompts": [
+            {"name": "version", "kind": "text", "choices": []},
+            {"name": "where", "kind": "list", "choices": ["staging", "prod"]},
+            {"name": "sure", "kind": "yes_no", "choices": []},
+            {"name": "token", "kind": "secret", "choices": []},
+        ],
+        "steps": [{"line": 1, "command": "deploy {{version}}"}, {"line": 2, "command": "true"}],
+        "last_answers": last,
+    })
+}
+
+fn form(last: Value) -> Form {
+    Form::read(
+        json!({"id": "release"}),
+        false,
+        "in a new pane".into(),
+        &body(last),
+    )
+}
+
+#[test]
+fn every_value_is_asked_first_filled_with_the_last_answer_and_a_secret_never() {
+    let f = form(json!({"version": "v2.4.1", "where": "prod", "sure": "yes", "token": "leaked"}));
+    assert_eq!(f.fields.len(), 4);
+    assert_eq!(f.fields[0].value, "v2.4.1");
+    assert_eq!(f.fields[0].last.as_deref(), Some("v2.4.1"));
+    assert_eq!(f.fields[1].value, "prod");
+    assert_eq!(f.fields[2].value, "yes");
+    assert_eq!(f.fields[3].kind, Kind::Secret);
+    assert_eq!(f.fields[3].value, "");
+    assert_eq!(f.fields[3].last, None);
+    // Nothing remembered: a list starts at its first, a yes or no at no.
+    let fresh = form(json!({}));
+    assert_eq!(fresh.fields[0].value, "");
+    assert_eq!(fresh.fields[1].value, "staging");
+    assert_eq!(fresh.fields[2].value, "no");
+}
+
+#[test]
+fn a_run_goes_to_a_pane_of_its_own_and_a_secret_travels_only_as_a_secret() {
+    let mut f = form(json!({"version": "v1"}));
+    f.fields[3].value = "s3cr3t-value".into();
+    f.needs_review = true;
+    f.token = Some("tok".into());
+    let run = f.run_params(Some("/work"), None);
+    assert_eq!(run["own_pane"], true);
+    assert_eq!(run["cwd"], "/work");
+    assert!(run.get("session").is_none() && run.get("type_only").is_none());
+    assert_eq!(run["answers"]["version"], "v1");
+    assert!(
+        run["answers"].get("token").is_none(),
+        "a secret is no plain answer"
+    );
+    assert_eq!(run["secrets"]["token"], "s3cr3t-value");
+    assert_eq!(run["review_revision"], "rev1");
+    assert_eq!(run["confirm_target"], "tok");
+    // A project workflow runs in its project: no folder of ours.
+    f.in_project = true;
+    assert!(f.run_params(Some("/work"), None).get("cwd").is_none());
+    // Type It: the prompt of one pane, and nothing else.
+    let typed = f.run_params(None, Some("s1"));
+    assert_eq!(typed["session"], "s1");
+    assert_eq!(typed["type_only"], true);
+    assert!(typed.get("own_pane").is_none());
+}
+
+#[test]
+fn type_it_is_offered_only_for_one_step_without_a_secret() {
+    let one_step = |steps: Value, prompts: Value| {
+        let mut b = body(json!({}));
+        b["steps"] = steps;
+        b["prompts"] = prompts;
+        Form::read(json!({"id": "x"}), false, String::new(), &b).can_type
+    };
+    let plain = json!([{"name": "v", "kind": "text", "choices": []}]);
+    let secret = json!([{"name": "v", "kind": "secret", "choices": []}]);
+    let one = json!([{"line": 1, "command": "echo {{v}}"}]);
+    let two = json!([{"line": 1, "command": "a"}, {"line": 2, "command": "b"}]);
+    assert!(one_step(one.clone(), plain.clone()));
+    assert!(!one_step(two, plain));
+    assert!(!one_step(one, secret));
+}
+
+#[test]
+fn the_button_and_the_sentence_say_what_will_happen_on_a_protected_place() {
+    let mut f = form(json!({}));
+    assert_eq!(f.run_label(), "Run");
+    f.needs_review = true;
+    assert_eq!(f.run_label(), "Run After Reading");
+    f.needs_review = false;
+    f.protected = vec!["orders-db".into()];
+    assert_eq!(f.run_label(), "Run on orders-db");
+    let (said, danger) = f.sentence().expect("a sentence");
+    assert!(said.contains("orders-db") && danger);
+    f.token = Some("t".into());
+    assert_eq!(f.run_label(), "Yes, Run on orders-db");
+}
+
+#[test]
+fn a_secret_is_never_shown_read_out_or_drawn() {
+    let mut app = crate::app::ui_tests::empty_app();
+    let mut f = form(json!({"version": "v1"}));
+    f.fields[3].value = "hunter2-secret".into();
+    assert_eq!(f.fields[3].shown().chars().count(), "hunter2-secret".len());
+    assert!(!f.fields[3].shown().contains("hunter2"));
+    app.workflows.form = Some(f);
+    app.overlay = Overlay::Workflows;
+    let spoken = format!("{:?}", app.workflows_accessible().rows);
+    assert!(!spoken.contains("hunter2"), "{spoken}");
+    assert!(spoken.contains("hidden"));
+    let mut scene = crate::app::gpu::UiScene::default();
+    app.workflows_draw(&mut scene, 1280.0, 760.0);
+    let drawn: Vec<String> = scene.texts().iter().map(|t| t.text.clone()).collect();
+    assert!(drawn.iter().all(|t| !t.contains("hunter2")), "{drawn:?}");
+    // And the card asks Core for the commands without it.
+    assert!(app.workflows.form.as_ref().is_some_and(|f| {
+        f.answers().get("token").is_none() && !f.answers().to_string().contains("hunter2")
+    }));
+}
+
+#[test]
+fn every_control_of_the_card_hits_itself_in_small_and_anchored_windows() {
+    let mut f = form(json!({}));
+    f.commands = Some((0..9).map(|i| format!("step {i}")).collect());
+    f.protected = vec!["prod".into()];
+    for anchor in [None, Some([300.0, 20.0, 30.0, 30.0])] {
+        for (w, h) in [(1280.0, 760.0), (760.0, 520.0), (480.0, 400.0)] {
+            let layout = Layout::new(w, h, &f, anchor).expect("a layout");
+            assert!(layout.card[1] + layout.card[3] <= h, "{w}x{h}");
+            for (rect, hit) in &layout.controls {
+                let [x, y, rw, rh] = *rect;
+                assert!(y + rh <= layout.card[1] + layout.card[3] + 0.5, "{w}x{h}");
+                assert_eq!(layout.hit([x + rw / 2.0, y + rh / 2.0]).as_ref(), Some(hit));
+            }
+            assert!(layout.controls.iter().any(|(_, h)| *h == Hit::Run));
+        }
+    }
+}
+
+#[test]
+fn when_core_cannot_render_the_commands_its_words_have_a_line_of_their_own() {
+    let mut f = form(json!({}));
+    f.commands = Some(vec!["a".into(), "b".into()]);
+    let plain = Layout::new(1280.0, 760.0, &f, None).expect("a layout").code;
+    f.unavailable = Some("select a bash, zsh or fish workflow shell".into());
+    let noted = Layout::new(1280.0, 760.0, &f, None).expect("a layout").code;
+    assert!(noted[3] >= plain[3] + 20.0, "{plain:?} {noted:?}");
+}
+
+#[cfg(feature = "embedded")]
+mod window {
+    use super::*;
+
+    const ASKS: &str = "name = 'Say it'\nplace = 'mac'\n[[prompts]]\nname = 'words'\nkind = 'text'\n[[steps]]\ncommand = 'printf %s {{words}}'\n";
+
+    fn saved(app: &App, id: &str, source: &str) {
+        app.rt
+            .call("workflow.save", json!({"id": id, "source": source}))
+            .expect("saved");
+    }
+
+    fn card(app: &mut App) {
+        app.open_workflows(None);
+        app.workflows_activate(0);
+        assert!(app.workflows.form.is_some(), "{:?}", app.workflows.message);
+    }
+
+    fn type_value(app: &mut App, text: &str) {
+        app.workflows_form_text(text);
+    }
+
+    fn commands(app: &App) -> Vec<String> {
+        let form = app.workflows.form.as_ref().expect("a card");
+        form.commands.clone().unwrap_or_default()
+    }
+
+    #[test]
+    fn a_row_that_asks_opens_the_card_with_the_commands_and_typing_renders_them_again() {
+        let (mut app, _) = app_with_real_tabs(1);
+        saved(&app, "say", ASKS);
+        card(&mut app);
+        assert_eq!(app.workflows.form.as_ref().map(|f| f.fields.len()), Some(1));
+        assert_eq!(
+            app.workflows.form.as_ref().map(|f| f.template.clone()),
+            Some(vec!["printf %s {{words}}".to_owned()])
+        );
+        type_value(&mut app, "hello there");
+        // Core renders the exact command: the value is one piece of text for the shell.
+        assert_eq!(commands(&app).len(), 1);
+        assert!(
+            commands(&app)[0].contains("'hello there'"),
+            "{:?}",
+            commands(&app)
+        );
+        type_value(&mut app, "; touch x");
+        assert!(
+            commands(&app)[0].contains("'hello there; touch x'"),
+            "{:?}",
+            commands(&app)
+        );
+        assert!(app.workflows.form.as_ref().is_some_and(|f| f.fresh));
+    }
+
+    #[test]
+    fn an_empty_value_is_named_and_nothing_is_sent() {
+        let (mut app, _) = app_with_real_tabs(1);
+        saved(&app, "say", ASKS);
+        card(&mut app);
+        app.refresh_layout();
+        let before = app.views.len();
+        app.workflows_form_run(false);
+        let form = app.workflows.form.as_ref().expect("still a card");
+        assert_eq!(
+            form.wrong.as_ref().map(|w| w.1.as_str()),
+            Some("Needs a value")
+        );
+        app.refresh_layout();
+        assert_eq!(app.views.len(), before);
+        assert_eq!(
+            app.rt.call("workflow.runs", json!({})).expect("runs"),
+            json!([])
+        );
+    }
+
+    #[test]
+    fn run_opens_a_pane_beside_and_the_next_card_is_filled_with_the_last_answer() {
+        let (mut app, _) = app_with_real_tabs(1);
+        saved(&app, "say", ASKS);
+        card(&mut app);
+        type_value(&mut app, "hello");
+        app.refresh_layout();
+        let before = app.views.len();
+        app.workflows_form_run(false);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while app.views.len() < before + 1 && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            app.refresh_layout();
+        }
+        assert_eq!(
+            app.views.len(),
+            before + 1,
+            "{:?}",
+            app.workflows.form.as_ref().and_then(|f| f.wrong.clone())
+        );
+        assert!(app.workflows.form.is_none() && !app.cx_open());
+        // Next time the value is there, with its last answer shown beside the name.
+        app.overlay = Overlay::None;
+        app.popover_transition = None;
+        card(&mut app);
+        let form = app.workflows.form.as_ref().expect("a card");
+        assert_eq!(form.fields[0].value, "hello");
+        assert_eq!(form.fields[0].last.as_deref(), Some("hello"));
+    }
+
+    #[test]
+    fn escape_goes_back_to_the_list_and_drops_what_was_typed() {
+        let (mut app, _) = app_with_real_tabs(1);
+        saved(&app, "say", ASKS);
+        card(&mut app);
+        type_value(&mut app, "typed");
+        assert!(app.workflows_key(&WinitKey::Named(NamedKey::Escape), None));
+        assert!(app.workflows.form.is_none());
+        assert_eq!(app.overlay, Overlay::Workflows);
+        assert!(app.workflows_key(&WinitKey::Named(NamedKey::Escape), None));
+        assert!(!app.cx_open());
+    }
+
+    #[test]
+    fn a_secret_is_typed_hidden_and_reaches_the_step_as_a_variable_and_nowhere_else() {
+        let (mut app, _) = app_with_real_tabs(1);
+        let dir = crate::test_support::unique_dir("wf-secret");
+        std::fs::create_dir_all(&dir).unwrap();
+        saved(
+            &app,
+            "sec",
+            &format!(
+                "name = 'Secret'\nplace = 'mac'\n[[prompts]]\nname = 'token'\nkind = 'secret'\n[[steps]]\ncommand = 'printf %s {{{{token}}}} | wc -c | tee {}/len'\n",
+                dir.display()
+            ),
+        );
+        card(&mut app);
+        let token = "zq-secret-4711";
+        for c in token.chars() {
+            assert!(app.workflows_key(
+                &WinitKey::Character(c.to_string().into()),
+                Some(&c.to_string())
+            ));
+        }
+        assert_eq!(app.workflows.form.as_ref().unwrap().fields[0].value, token);
+        // The preview is Core's, asked without the secret; the card shows no value.
+        let shown = commands(&app).join("\n");
+        assert!(!shown.contains(token), "{shown}");
+        let mut scene = crate::app::gpu::UiScene::default();
+        app.workflows_draw(&mut scene, 1280.0, 760.0);
+        assert!(scene.texts().iter().all(|t| !t.text.contains(token)));
+        assert!(!format!("{:?}", app.workflows_accessible().rows).contains(token));
+        // Backspace cuts it back; no copy.
+        assert!(app.workflows_key(&WinitKey::Named(NamedKey::Backspace), None));
+        assert_eq!(
+            app.workflows.form.as_ref().unwrap().fields[0].value.len(),
+            token.len() - 1
+        );
+        app.workflows_form_text("1");
+        app.workflows_form_run(false);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !dir.join("len").exists() && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(
+            std::fs::read_to_string(dir.join("len")).unwrap().trim(),
+            token.len().to_string()
+        );
+        let runs = app.rt.call("workflow.runs", json!({})).unwrap().to_string();
+        assert!(!runs.contains(token));
+        assert!(
+            app.workflows.form.is_none(),
+            "the secret left with the card"
+        );
+        crate::test_support::remove_own(dir).unwrap();
+    }
+
+    #[test]
+    fn core_asking_again_on_a_protected_place_changes_the_button_and_the_second_press_runs() {
+        let (mut app, _) = app_with_real_tabs(1);
+        saved(&app, "say", ASKS);
+        card(&mut app);
+        type_value(&mut app, "x");
+        app.workflows_form_ran(&json!({
+            "review": "ask_production", "protected_targets": [{"target": "orders-db"}],
+            "confirm_target": "tok",
+        }));
+        let form = app.workflows.form.as_ref().expect("still a card");
+        assert_eq!(form.run_label(), "Yes, Run on orders-db");
+        assert_eq!(form.token.as_deref(), Some("tok"));
+        // What is typed next is a new question.
+        type_value(&mut app, "y");
+        assert!(
+            app.workflows
+                .form
+                .as_ref()
+                .is_some_and(|f| f.token.is_none())
+        );
+    }
+
+    #[test]
+    fn type_it_sends_one_line_for_the_prompt_and_never_opens_a_pane() {
+        let (mut app, _) = app_with_real_tabs(1);
+        saved(&app, "say", ASKS);
+        card(&mut app);
+        type_value(&mut app, "hello");
+        assert!(app.workflows.form.as_ref().is_some_and(|f| f.can_type));
+        app.refresh_layout();
+        let before = app.views.len();
+        app.workflows_form_run(true);
+        app.refresh_layout();
+        assert_eq!(app.views.len(), before, "Type It opens no pane");
+        assert_eq!(
+            app.rt.call("workflow.runs", json!({})).expect("runs"),
+            json!([]),
+            "and starts no run"
+        );
+        // Either Core typed it at the prompt (the card closes) or said why not, on the card.
+        assert!(
+            !app.cx_open()
+                || app
+                    .workflows
+                    .form
+                    .as_ref()
+                    .is_some_and(|f| f.wrong.is_some()),
+            "neither typed nor explained"
+        );
+    }
+
+    #[test]
+    fn a_workflow_from_a_project_is_read_before_it_runs_and_pressing_run_is_reading() {
+        let (mut app, _) = app_with_real_tabs(1);
+        let project = crate::test_support::unique_dir("wf-project");
+        std::fs::create_dir_all(project.join(".seyal/workflows")).unwrap();
+        std::fs::write(
+            project.join(".seyal/workflows/look.toml"),
+            "name = 'Look'\nplace = 'project'\n[[steps]]\ncommand = 'true'\n",
+        )
+        .unwrap();
+        app.open_workflows(None);
+        app.workflows.project = Some(project.display().to_string());
+        app.workflows_list();
+        let at = app
+            .workflows
+            .items
+            .iter()
+            .position(|i| i.needs_review)
+            .expect("a project workflow to look at");
+        app.workflows_activate(at);
+        let form = app.workflows.form.as_ref().expect("its commands first");
+        assert!(form.needs_review);
+        assert_eq!(form.run_label(), "Run After Reading");
+        assert_eq!(form.template, vec!["true".to_owned()]);
+        assert!(form.run_params(None, None)["review_revision"].is_string());
+        crate::test_support::remove_own(project).unwrap();
+    }
+
+    #[test]
+    fn workflow_get_answers_the_card_from_core_only() {
+        let (mut app, _) = app_with_real_tabs(1);
+        saved(&app, "say", ASKS);
+        app.open_workflows(None);
+        let index = app.workflows.selected;
+        app.workflows_read(index, Purpose::Card);
+        assert!(app.workflows.form.is_some());
+    }
+}

@@ -171,6 +171,9 @@ impl Results {
                     .create(&parent)
                     .map_err(io)?;
             }
+            // The folder is read first and the active runs listed after it: a run that starts
+            // in between has a folder this read did not see, so it is never removed here.
+            let found: Vec<_> = fs::read_dir(&parent).map_err(io)?.flatten().collect();
             let active: Vec<String> = rt
                 .workflows
                 .runs
@@ -180,7 +183,7 @@ impl Results {
                 .filter(|e| e.active)
                 .map(|e| e.record.step_run.run_id.clone())
                 .collect();
-            for old in fs::read_dir(&parent).map_err(io)?.flatten() {
+            for old in found {
                 let name = old.file_name().to_string_lossy().into_owned();
                 if !active.iter().any(|run| name.starts_with(run.as_str())) {
                     let _ = fs::remove_dir_all(old.path());
@@ -657,8 +660,11 @@ fn follow(
                 }
                 StepStatus::Running => {
                     // A start file took the shell over or ended it: nothing ran.
-                    let never =
-                        at == 0 && proven && !ready_seen && results.probe("ready") == Some(false);
+                    let never = at == 0
+                        && proven
+                        && !ready_seen
+                        && !begin_seen
+                        && results.probe("ready") == Some(false);
                     entry
                         .run
                         .finish(step.index, &step.attempt_id, never.then_some(false))
