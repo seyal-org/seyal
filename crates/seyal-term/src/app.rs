@@ -368,6 +368,8 @@ mod windows;
 mod workspaces;
 #[path = "app/worktree_flow.rs"]
 mod worktree_flow;
+#[path = "workflows.rs"]
+mod workflows;
 use self::accessibility::*;
 use self::appearance::{Appearance, PaneSignals};
 use self::backend::Backend;
@@ -512,6 +514,8 @@ enum Overlay {
     ConnectionsView,
     /// The wide review view over the panes.
     ReviewView,
+    /// The workflows list (`workflows`).
+    Workflows,
 }
 const DEFAULT_WORKSPACE_NAME: &str = "Workspace";
 
@@ -768,6 +772,8 @@ struct App {
     conn: connections::State,
     /// Quick Connect, the Connections view and the pane hooks.
     cx: cx::State,
+    /// The workflows list (`workflows`).
+    workflows: workflows::State,
     /// The scope pills of the palette and Quick Connect.
     scopes: cx::scopes::Active,
     /// Wheel travel over the overflow list not yet worth a whole row.

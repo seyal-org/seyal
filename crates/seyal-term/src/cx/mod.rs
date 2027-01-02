@@ -335,7 +335,7 @@ impl App {
     /// Whether one of these overlays, or a chip menu, takes the input now.
     pub(super) fn cx_open(&self) -> bool {
         match self.overlay {
-            Overlay::QuickConnect => !closing(self),
+            Overlay::QuickConnect | Overlay::Workflows => !closing(self),
             Overlay::ConnectionsView | Overlay::ReviewView => true,
             Overlay::None => self.chip_menu_open(),
             _ => false,
@@ -346,7 +346,10 @@ impl App {
     pub(super) fn cx_draws(&self) -> bool {
         matches!(
             self.overlay,
-            Overlay::QuickConnect | Overlay::ConnectionsView | Overlay::ReviewView
+            Overlay::QuickConnect
+                | Overlay::ConnectionsView
+                | Overlay::ReviewView
+                | Overlay::Workflows
         ) || self.cx_open()
     }
 
@@ -627,7 +630,10 @@ impl App {
         self.cx.under = None;
         if matches!(
             self.overlay,
-            Overlay::QuickConnect | Overlay::ConnectionsView | Overlay::ReviewView
+            Overlay::QuickConnect
+                | Overlay::ConnectionsView
+                | Overlay::ReviewView
+                | Overlay::Workflows
         ) {
             self.set_overlay(Overlay::None);
         }
@@ -711,6 +717,7 @@ impl App {
             Overlay::QuickConnect => quick::key(self, key, text),
             Overlay::ConnectionsView => view::key(self, key, text),
             Overlay::ReviewView => self.review_view_key(key),
+            Overlay::Workflows => self.workflows_key(key, text),
             _ => false,
         };
         if !taken && *key == WinitKey::Named(NamedKey::Escape) {
@@ -724,6 +731,12 @@ impl App {
         // The review view takes no text: an input method or a paste goes nowhere.
         if self.chip_menu_open() || self.overlay == Overlay::ReviewView {
             return;
+        }
+        if self.overlay == Overlay::Workflows {
+            // Its field takes one line, and refuses nothing here: the list decides.
+            self.workflows_text(text);
+            self.force_dirty = true;
+            return self.sync();
         }
         let line = match super::form::connection_line(text) {
             Ok(line) => line,
@@ -776,6 +789,8 @@ impl App {
             self.chip_menu_pick((point[0], point[1]));
         } else if self.overlay == Overlay::QuickConnect {
             quick::click(self);
+        } else if self.overlay == Overlay::Workflows {
+            self.workflows_click();
         } else if self.overlay == Overlay::ReviewView {
             if !contains(self.review_region(), point) {
                 // The sidebar and title bar close the view, and the press goes on.
@@ -808,7 +823,7 @@ impl App {
     /// The press hook of the window: true when the press went here.
     pub(super) fn cx_press(&mut self) -> bool {
         // A press while Quick Connect fades out finds the window without it.
-        if self.overlay == Overlay::QuickConnect && closing(self) {
+        if matches!(self.overlay, Overlay::QuickConnect | Overlay::Workflows) && closing(self) {
             self.overlay = Overlay::None;
             self.popover_transition = None;
         }
@@ -833,6 +848,7 @@ impl App {
         self.clear_hover_link();
         match self.overlay {
             Overlay::QuickConnect => quick::hover(self),
+            Overlay::Workflows => self.workflows_hover(),
             Overlay::ConnectionsView => view::hover(self),
             Overlay::ReviewView => {
                 self.review_view_hover();
@@ -859,6 +875,7 @@ impl App {
             Overlay::QuickConnect => quick::wheel(self, delta),
             Overlay::ConnectionsView => view::wheel(self, delta),
             Overlay::ReviewView => self.review_view_wheel(delta),
+            Overlay::Workflows => self.workflows_wheel(delta),
             _ => {}
         }
         self.force_dirty = true;
@@ -886,6 +903,9 @@ impl App {
     /// An action launched by these parts answered. True when it was theirs alone.
     pub(super) fn cx_answered(&mut self, name: &str, value: &Value) -> bool {
         self.cx.once.end(requests::asked(value));
+        if self.workflows_answered(name, value) {
+            return true;
+        }
         if name == "kube.contexts" {
             // Each surface consumes only the reply to its own current request.
             match requests::asked(value)["owner"].as_str() {
@@ -949,6 +969,7 @@ impl App {
             Overlay::QuickConnect => quick::draw(self, scene, width, height),
             Overlay::ConnectionsView => view::draw(self, scene, width, height),
             Overlay::ReviewView => self.review_view_draw(scene, width, height),
+            Overlay::Workflows => self.workflows_draw(scene, width, height),
             _ => {}
         }
     }
@@ -963,6 +984,7 @@ impl App {
         match self.overlay {
             Overlay::ConnectionsView => view::accessible(self),
             Overlay::ReviewView => self.review_view_accessible(),
+            Overlay::Workflows => self.workflows_accessible(),
             _ => quick::accessible(self),
         }
     }
@@ -987,6 +1009,7 @@ impl App {
             match self.overlay {
                 Overlay::QuickConnect => quick::accessible_click(self, node),
                 Overlay::ReviewView => self.review_view_accessible_click(node.0),
+                Overlay::Workflows => self.workflows_accessible_click(node.0),
                 _ => {
                     if !view::page_accessible_click(self, node) {
                         view::accessible_click(self, node);

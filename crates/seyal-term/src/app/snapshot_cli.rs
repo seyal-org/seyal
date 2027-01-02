@@ -680,6 +680,37 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 "Home" => Some(NamedKey::Home),
                 _ => None,
             };
+            // The workflows list (a capture of it): opened by name, then keys as key presses.
+            if key.eq_ignore_ascii_case("Workflows") {
+                app.open_workflows(None);
+                app.force_dirty = true;
+                app.sync();
+                continue;
+            }
+            if app.overlay == Overlay::Workflows {
+                let pressed = match (named, key) {
+                    (Some(named), _) => Some(WinitKey::Named(named)),
+                    (None, "Cmd+K" | "Ctrl+K") => {
+                        app.modifiers = if cfg!(target_os = "macos") {
+                            ModifiersState::SUPER
+                        } else {
+                            ModifiersState::CONTROL
+                        };
+                        Some(WinitKey::Character("k".into()))
+                    }
+                    (None, single) if single.chars().count() == 1 => {
+                        Some(WinitKey::Character(single.into()))
+                    }
+                    _ => None,
+                };
+                if let Some(pressed) = pressed {
+                    app.cx_key(&pressed, key.chars().count().eq(&1).then_some(key));
+                    app.modifiers = ModifiersState::empty();
+                    app.force_dirty = true;
+                    app.sync();
+                    continue;
+                }
+            }
             if key == "Cmd+K" && app.overlay == Overlay::Palette && app.form.is_none() {
                 // The row-actions key of a list, as the keyboard sends it.
                 app.modifiers = ModifiersState::SUPER;
