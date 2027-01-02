@@ -837,13 +837,59 @@ fn the_text_of_a_message_that_was_not_sent_can_still_be_changed_before_it_is_sen
     assert_eq!(form.fields[0].text, "old words");
 }
 
-/// D1.2: the pane of an agent whose task waits carries the card with Start Now, and Start Now
-/// starts exactly that task (a real Core, two real agents).
+/// Events as the window gets them: what Core's event stream says since `after`.
+fn core_events(app: &App, after: &mut u64) -> Value {
+    let reply = app
+        .rt
+        .call(
+            "events.poll",
+            json!({"after": *after, "timeout_ms": 0, "limit": 128}),
+        )
+        .unwrap();
+    backend::normalize_poll(&reply, after)
+}
+
+fn task_status(app: &App, task: &str) -> Value {
+    app.rt
+        .call("agent.delegation", json!({"task": task}))
+        .unwrap()["status"]
+        .clone()
+}
+
+/// The card's Start Now button, when the pane shows a card.
+fn start_now_at(app: &App, pane: &str) -> Option<[f32; 2]> {
+    let rect = app.waiting.placed.get(pane)?.next?;
+    let (_, queue) = app.waiting_queue(pane)?;
+    let button = queue
+        .next
+        .as_ref()?
+        .choices(rect)
+        .into_iter()
+        .find(|(choice, _)| *choice == panels::failed_task::Choice::Now)?
+        .1;
+    Some([button[0] + button[2] * 0.5, button[1] + button[3] * 0.5])
+}
+
+/// D1.2: an agent already on screen is given a task that waits, and the card appears from what
+/// Core's events and the pane rows say (no hand-made event); a press on Start Now starts exactly
+/// that task; a start from outside (the CLI) takes the card away.
 #[test]
 fn d1_a_waiting_pane_has_the_next_card_and_start_now_starts_exactly_that_task() {
     let (mut app, _) = window();
     start(&mut app, "api", BUSY, "working");
     let pane = start(&mut app, "tests", "sleep 60", "idle");
+    // The agent is known, with nothing waiting, before the task exists.
+    wait_until(&mut app, "the list of the idle agent", |a| {
+        a.waiting.lists.contains_key("tests")
+    });
+    assert!(
+        app.waiting
+            .placed
+            .get(&pane)
+            .is_none_or(|p| p.next.is_none())
+    );
+    let mut after = 0;
+    core_events(&app, &mut after);
     let first = app
         .rt
         .call(
@@ -858,17 +904,21 @@ fn d1_a_waiting_pane_has_the_next_card_and_start_now_starts_exactly_that_task() 
             json!({"to":"tests","task":"Write refund tests","after":[first["task"]],"access":"read"}),
         )
         .unwrap();
-    let task = second["task"].as_str().unwrap().to_owned();
-    assert_eq!(
-        app.rt
-            .call("agent.delegation", json!({"task": task}))
-            .unwrap()["status"],
-        "waiting"
+    let (first, task) = (
+        first["task"].as_str().unwrap().to_owned(),
+        second["task"].as_str().unwrap().to_owned(),
     );
-    app.waiting_events(&json!([{"kind": "agent.queue_changed", "data": {"agent": "tests"}}]));
+    assert_eq!(task_status(&app, &task), "waiting");
+    let api_before = task_status(&app, &first);
+    // Only what the window would receive: Core's events, then the asynchronous panel reads.
+    let events = core_events(&app, &mut after);
+    app.waiting_events(&events);
+    app.apply_events(events);
     app.refresh_panels();
     app.refresh_agent_status();
     wait_until(&mut app, "the card on the waiting pane", |a| {
+        a.refresh_panels();
+        a.refresh_agent_status();
         a.waiting
             .placed
             .get(&pane)
@@ -876,7 +926,10 @@ fn d1_a_waiting_pane_has_the_next_card_and_start_now_starts_exactly_that_task() 
     });
     let (_, queue) = app.waiting_queue(&pane).expect("queue");
     let card = queue.next.clone().expect("the waiting task");
-    assert_eq!(card.title, "Write refund tests");
+    assert_eq!(
+        (card.title.as_str(), card.task.as_str()),
+        ("Write refund tests", task.as_str())
+    );
     assert_eq!(card.waits_for, ["api"]);
     assert_eq!(card.headline(), "Next: Write refund tests");
     // The card lies on free rows: none of the terminal's text is under it.
@@ -885,31 +938,81 @@ fn d1_a_waiting_pane_has_the_next_card_and_start_now_starts_exactly_that_task() 
     let view = app.views.iter().find(|v| v.pane == pane).unwrap();
     let content = geometry.view(view).content;
     assert!(rect[1] > content[1] + 3.0 * (app.cell.1 / app.scale));
-    // Start Now is where the run summary's button would be, and a press on it is this card's.
-    let button = card
-        .choices(rect)
-        .into_iter()
-        .find(|(choice, _)| *choice == panels::failed_task::Choice::Now)
-        .unwrap()
-        .1;
-    let at = [button[0] + button[2] * 0.5, button[1] + button[3] * 0.5];
-    assert_eq!(
-        super::waiting_draw::hit_at(&app, at),
-        Some(super::waiting_draw::Hit::StartNow(pane.clone()))
+    // The press lands on Start Now, twice (the second finds nothing left to start).
+    for _ in 0..2 {
+        let Some(at) = start_now_at(&app, &pane) else {
+            break;
+        };
+        app.pointer = (f64::from(at[0] * app.scale), f64::from(at[1] * app.scale));
+        assert!(app.waiting_press());
+        wait_until(&mut app, "the reading after the press", |a| {
+            a.waiting.asking.is_empty()
+        });
+    }
+    assert_ne!(
+        task_status(&app, &task),
+        "waiting",
+        "Start Now started the task"
     );
-    app.next_start_now(&pane);
-    let status = |task: &str| {
-        app.rt
-            .call("agent.delegation", json!({"task": task}))
-            .unwrap()["status"]
-            .clone()
-    };
-    assert_ne!(status(&task), "waiting", "Start Now started the task");
     assert_eq!(
-        status(first["task"].as_str().unwrap()),
-        status(first["task"].as_str().unwrap())
+        task_status(&app, &first),
+        api_before,
+        "no other task was touched"
     );
+    let events = core_events(&app, &mut after);
+    app.waiting_events(&events);
     wait_until(&mut app, "the card gone once the task runs", |a| {
+        a.refresh_panels();
+        a.waiting.placed.get(&pane).is_none_or(|p| p.next.is_none())
+    });
+}
+
+/// D1.2: the task is started from outside (the CLI): the card does not stay.
+#[test]
+fn d1_a_task_started_from_outside_takes_the_card_away() {
+    let (mut app, _) = window();
+    start(&mut app, "api", BUSY, "working");
+    let pane = start(&mut app, "tests", "sleep 60", "idle");
+    let mut after = 0;
+    core_events(&app, &mut after);
+    let first = app
+        .rt
+        .call(
+            "agent.task",
+            json!({"to":"api","task":"Add endpoint","access":"read"}),
+        )
+        .unwrap();
+    let second = app
+        .rt
+        .call(
+            "agent.task",
+            json!({"to":"tests","task":"Write tests","after":[first["task"]],"access":"read"}),
+        )
+        .unwrap();
+    let task = second["task"].as_str().unwrap().to_owned();
+    let events = core_events(&app, &mut after);
+    app.waiting_events(&events);
+    wait_until(&mut app, "the card", |a| {
+        a.refresh_panels();
+        a.refresh_agent_status();
+        a.waiting
+            .placed
+            .get(&pane)
+            .is_some_and(|p| p.next.is_some())
+    });
+    let run = app
+        .rt
+        .call("agent.delegation", json!({"task": task}))
+        .unwrap()["run_id"]
+        .clone();
+    app.rt
+        .call("agent.task_start_now", json!({"task": task, "run": run}))
+        .unwrap();
+    let events = core_events(&app, &mut after);
+    app.waiting_events(&events);
+    wait_until(&mut app, "the card gone", |a| {
+        a.refresh_panels();
+        a.refresh_agent_status();
         a.waiting.placed.get(&pane).is_none_or(|p| p.next.is_none())
     });
 }

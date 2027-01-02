@@ -195,6 +195,9 @@ pub(super) struct State {
     pub(super) known: HashSet<String>,
     pub(super) stale: HashSet<String>,
     pub(super) asking: HashSet<String>,
+    /// The waiting task the pane said each agent had when its list was last asked for: a
+    /// different one now (a task given or started meanwhile) makes the list stale.
+    seen_task: HashMap<String, Option<String>>,
     worker: Option<dispatch::Dispatch>,
     /// Send Now runs here: a slow refusal never holds up the list or the window.
     sender: Option<dispatch::Dispatch>,
@@ -327,16 +330,33 @@ impl App {
                 self.waiting.gone_stale = true;
                 any = true;
             }
-            let (Some(kind), Some(agent)) =
-                (event["kind"].as_str(), event["data"]["agent"].as_str())
-            else {
+            // A run changed while a card waits: it may be the task the card is about.
+            if event["kind"] == "run.updated" {
+                let carded: Vec<String> = self
+                    .waiting
+                    .lists
+                    .iter()
+                    .filter(|(_, q)| q.next.is_some())
+                    .map(|(a, _)| a.clone())
+                    .collect();
+                any |= !carded.is_empty();
+                self.waiting.stale.extend(carded);
+                continue;
+            }
+            // A task is given "to" an agent; the other events name it as `agent`.
+            let (Some(kind), Some(agent)) = (
+                event["kind"].as_str(),
+                event["data"]["agent"]
+                    .as_str()
+                    .or_else(|| event["data"]["to"].as_str()),
+            ) else {
                 continue;
             };
             let known = self.waiting.lists.get(agent);
             let changes = match kind {
                 "agent.queue_changed" | "agent.reply_delivered" => true,
-                // It changes why they wait; an empty list has nothing to say about it.
-                "agent.state" => known.is_some_and(|q| !q.items.is_empty()),
+                // It changes why messages wait and what the agent waits for (the card).
+                "agent.state" => known.is_some(),
                 other => other.starts_with("agent.") && known.is_some(),
             };
             if changes {
@@ -363,6 +383,13 @@ impl App {
             .filter_map(|(pane, _)| self.waiting_agent(pane))
             .collect();
         for agent in &agents {
+            // A task given to it or started for it since the list was read (the pane's own
+            // row changes whatever the events said).
+            if self.waiting.known.contains(agent)
+                && self.waiting.seen_task.get(agent) != Some(&self.waiting_task_of(agent))
+            {
+                self.waiting.stale.insert(agent.clone());
+            }
             let fresh = !self.waiting.known.contains(agent);
             if (fresh || self.waiting.stale.contains(agent)) && !self.waiting.asking.contains(agent)
             {
@@ -460,6 +487,9 @@ impl App {
 
     fn waiting_ask(&mut self, agent: &str) {
         let waiting_task = self.waiting_task_of(agent);
+        self.waiting
+            .seen_task
+            .insert(agent.to_owned(), waiting_task.clone());
         self.waiting.known.insert(agent.to_owned());
         self.waiting.stale.remove(agent);
         let state = &mut self.waiting;

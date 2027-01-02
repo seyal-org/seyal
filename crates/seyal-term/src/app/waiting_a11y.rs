@@ -9,6 +9,7 @@ use super::*;
 pub(super) const A11Y_WAITING: u64 = 0x7804_0000;
 const OPEN: u64 = 1;
 const UNDO: u64 = 2;
+const NEXT: u64 = 4;
 const FIRST: u64 = 8;
 
 pub(super) fn owns(id: u64) -> bool {
@@ -25,14 +26,41 @@ pub(super) struct Shown {
 pub(super) fn shown(app: &App) -> Option<Shown> {
     let pane = app.focused.clone();
     let content = content(app, &pane)?;
-    if content.items.is_empty() && content.extra.is_none() {
+    let next = app
+        .waiting
+        .lists
+        .get(&content.agent)
+        .and_then(|q| q.next.clone())
+        .filter(|_| {
+            app.waiting
+                .placed
+                .get(&pane)
+                .is_some_and(|p| p.next.is_some())
+        });
+    let listed = !(content.items.is_empty() && content.extra.is_none());
+    if !listed && next.is_none() {
         return None;
     }
-    let mut rows = vec![(
-        A11Y_WAITING + OPEN,
-        format!("Waiting messages, {}. Opens the list", content.items.len()),
-        false,
-    )];
+    let mut rows = Vec::new();
+    if listed {
+        rows.push((
+            A11Y_WAITING + OPEN,
+            format!("Waiting messages, {}. Opens the list", content.items.len()),
+            false,
+        ));
+    }
+    if let Some(card) = &next {
+        // The card on the pane: what comes next, what it waits for, and Start Now.
+        rows.push((
+            A11Y_WAITING + NEXT,
+            format!(
+                "{}. Starts by itself when {} is done. Start Now, button",
+                card.headline(),
+                card.waits_for.join(", ")
+            ),
+            false,
+        ));
+    }
     for (i, msg) in content.items.iter().take(MOST).enumerate() {
         let n = i + 1;
         let said = panels::plain(&msg.text, 200);
@@ -77,8 +105,10 @@ pub(super) fn shown(app: &App) -> Option<Shown> {
         label: format!(
             "Messages waiting for {}. {}",
             panels::plain(&content.agent, 48),
-            if content.items.is_empty() {
+            if content.items.is_empty() && listed {
                 "None left".to_owned()
+            } else if content.items.is_empty() {
+                "Its next task waits".to_owned()
             } else {
                 super::waiting::title_of(content.why, &content.items).to_owned()
             }
@@ -102,6 +132,7 @@ impl App {
                 return true;
             }
             UNDO => self.waiting_undo(),
+            NEXT => self.next_start_now(&pane),
             n if n >= FIRST => {
                 let at = (n - FIRST) as usize;
                 self.waiting_act(&pane, at / 3, Button::ALL[at % 3]);

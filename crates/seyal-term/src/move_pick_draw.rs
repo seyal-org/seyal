@@ -145,10 +145,7 @@ pub(super) fn preview(
 pub(super) fn footer(scene: &mut UiScene, footer: UiRect, chrome_colors: ChromeColors) {
     let mid = footer[1] + footer[3] * 0.5;
     let mut x = footer[0] + 16.0;
-    for (cap, label) in [
-        ("\u{21b5}", "move"),
-        ("\u{2190}\u{2192}", "beside this pane"),
-    ] {
+    for (cap, label) in [("\u{21b5}", "move"), ("\u{2190}\u{2192}", "choose a side")] {
         let cap_w = kit::keycap(scene, x, mid, cap, kit::CapSurface::Plain, chrome_colors);
         let label_w = kit::text_width(label, 12.0) + 4.0;
         scene.text(UiText {
