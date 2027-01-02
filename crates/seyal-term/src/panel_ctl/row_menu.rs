@@ -97,13 +97,7 @@ impl App {
                 if self.agent_run_id(key).is_some() {
                     actions.push(ShowAgentRun);
                 }
-                actions.extend([
-                    PassToAgent,
-                    QuietAlerts,
-                    RenameAgent,
-                    InterruptAgent,
-                    StopAgent,
-                ]);
+                actions.extend([PassToAgent, RenameAgent, InterruptAgent, StopAgent]);
                 actions
             }
             _ => Vec::new(),

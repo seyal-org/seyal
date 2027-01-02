@@ -88,7 +88,6 @@ fn a_layout_and_an_agent_list_what_they_can_do_in_menu_order() {
             "Go to Agent",
             "Show Changes",
             "Pass to Another Agent…",
-            "Quiet Alerts…",
             "Rename Agent…",
             "Interrupt",
             "Stop Agent"
@@ -96,7 +95,7 @@ fn a_layout_and_an_agent_list_what_they_can_do_in_menu_order() {
     );
     assert_eq!(agent[1]["name"], "agent.focus");
     assert_eq!(agent[1]["row"]["preset"], json!({"panel": "changes"}));
-    assert_eq!(agent[6]["row"]["destructive"], true);
+    assert_eq!(agent[5]["row"]["destructive"], true);
 }
 
 #[test]

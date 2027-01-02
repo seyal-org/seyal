@@ -310,14 +310,6 @@ pub(super) fn default_flow(row: &Value) -> bool {
         && row["require"].as_array().is_none_or(Vec::is_empty)
 }
 
-/// A row that asks nothing special: no form of its own, no curated fields; what it has decided
-/// beforehand (a preset) does not matter.
-fn plain_row(row: &Value) -> bool {
-    row["form"].is_null()
-        && row["fields"].as_array().is_none_or(Vec::is_empty)
-        && row["require"].as_array().is_none_or(Vec::is_empty)
-}
-
 fn theme_file_flow(row: &Value) -> bool {
     row["key"] == super::palette_rows::THEME_FILE_ROW && default_flow(row)
 }
@@ -424,9 +416,7 @@ pub(super) mod catalogue {
             return Some(field);
         }
         Some(match (action, name) {
-            // The agent may be decided already (a row menu's own agent): the durations are still
-            // named, never asked for in milliseconds.
-            ("agent.snooze", "for_ms") if super::plain_row(row) => {
+            ("agent.snooze", "for_ms") if super::default_flow(row) => {
                 let mut durations = [
                     ("quarter-hour", "15 minutes", 900_000),
                     ("hour", "1 hour", 3_600_000),

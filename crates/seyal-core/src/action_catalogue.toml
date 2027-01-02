@@ -719,7 +719,6 @@ group = "Agents"
 visibility = "advanced"
 submit = "Quiet Alerts"
 keywords = ["quiet alerts", "mute agent"]
-row = [{ kind = "agent", rank = 5, title = "Quiet Alerts…", description = "Hide this agent's alerts for a while." }]
 
 ["attention.jump"]
 title = "Go to Agent That Needs You"

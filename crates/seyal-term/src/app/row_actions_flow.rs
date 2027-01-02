@@ -158,11 +158,26 @@ impl App {
         }
         self.pick = None;
         self.row_item_words = Some((item.action.clone(), item.title.clone()));
-        let mut row = item.form_row();
+        let row = item.form_row();
         // The agents a form can name are read now: a window whose palette was never opened has
         // none yet.
         if menu.subject.kind == "agent" {
             self.read_palette_agents();
+            // A task is passed to another agent: with none running, say so instead of offering a
+            // list that holds only this agent.
+            if item.action == "agent.handover"
+                && !self
+                    .palette_agents
+                    .iter()
+                    .any(|a| a["agent"].as_str().is_some_and(|n| n != menu.subject.id))
+            {
+                self.set_overlay(Overlay::None);
+                self.failed(
+                    "Couldn\u{2019}t pass this task",
+                    "No other agent is running to pass it to.",
+                );
+                return;
+            }
         }
         let mut context = self.form_context();
         if menu.subject.kind == "pane" && context.pane.as_deref() != Some(menu.subject.id.as_str())
@@ -178,23 +193,6 @@ impl App {
                 .call("agent.presets", json!({}))
                 .unwrap_or(Value::Null);
             form_build::choices::fill(&json!({"kinds": kinds}), &mut context);
-        }
-        // Quiet Alerts is the palette's own list of durations (with the custom one), for this
-        // agent: the same list, opened with the agent already set.
-        if item.action == "agent.snooze" && menu.subject.kind == "agent" {
-            context.agent = Some(menu.subject.id.clone());
-            if let Some(preset) = row["preset"].as_object_mut() {
-                preset.remove("agent");
-            }
-            let form = form_build::generic(&row, &context);
-            if let Some(list) =
-                pick::Pick::for_quiet_alerts(form.clone(), false, pick::Saved::default())
-                    .and_then(|asking| asking.quiet_duration(&form, pick::Saved::default()))
-            {
-                self.enter_pick(list);
-                self.force_dirty = true;
-                return;
-            }
         }
         let mut form = form_build::generic(&row, &context);
         // What Core can put back (`edit.undo`) does not ask: the notice offers Undo. Everything

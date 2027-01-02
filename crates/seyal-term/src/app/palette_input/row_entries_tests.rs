@@ -96,7 +96,18 @@ fn send(app: &mut App) {
                 first = false;
                 match &field.control {
                     form::Control::Pick(o) | form::Control::Choice(o) => {
-                        if let Some(at) = o.iter().position(|c| !c.disabled) {
+                        // Not the thing the form is already about (a hand-over is to another).
+                        let at = o
+                            .iter()
+                            .position(|c| {
+                                !c.disabled
+                                    && !form
+                                        .preset
+                                        .values()
+                                        .any(|v| v.as_str() == Some(c.value.as_str()))
+                            })
+                            .or_else(|| o.iter().position(|c| !c.disabled));
+                        if let Some(at) = at {
                             field.index = at;
                             field.unset = false;
                         }
@@ -113,6 +124,13 @@ fn send(app: &mut App) {
                 app.run_form(form.clone());
             } else if form.validate() {
                 app.run_form(form);
+            } else {
+                let errors: Vec<String> = form
+                    .fields
+                    .iter()
+                    .filter_map(|f| f.error.as_ref().map(|e| format!("{}: {e}", f.key)))
+                    .collect();
+                panic!("the form {} cannot be sent: {errors:?}", form.action);
             }
             continue;
         }
@@ -293,65 +311,6 @@ fn p20_every_entry_of_the_pod_menu_is_sent() {
         app.form.is_some(),
         "Forward Port opens its form with the pod set"
     );
-}
-
-/// Quiet Alerts from the agent menu is the palette's own list of durations with the agent set:
-/// every choice of it, from a fresh window and from the open palette, up to what Core receives.
-#[test]
-fn p20_every_quiet_alerts_choice_reaches_core_from_both_ways_in() {
-    fn snoozed(app: &App) -> bool {
-        app.call("agent.inbox", json!({}))["groups"]["snoozed"]
-            .as_array()
-            .is_some_and(|all| all.iter().any(|a| a["agent"] == "bot"))
-    }
-    let choices = [
-        "15 minutes",
-        "1 hour",
-        "Custom duration\u{2026}",
-        "Resume alerts now",
-    ];
-    for palette_open in [false, true] {
-        for choice in choices {
-            let (mut app, ..) = fresh();
-            if palette_open {
-                app.set_overlay(Overlay::Palette);
-                let menu = menu_of(&mut app, "agent", "bot");
-                let at = menu
-                    .items
-                    .iter()
-                    .position(|i| i.title == "Quiet Alerts\u{2026}")
-                    .unwrap();
-                app.run_row_item(&menu, at);
-            } else {
-                app.run_core_row_item("agent", "bot", "agent.snooze");
-            }
-            let at = app
-                .filtered
-                .iter()
-                .position(|r| r["title"] == choice)
-                .unwrap_or_else(|| panic!("{choice} is offered: {:?}", app.filtered));
-            app.selected = at;
-            app.pick_key(&Key::Named(NamedKey::Enter), false);
-            if choice.starts_with("Custom") {
-                let mut form = app.form.take().expect("the custom duration form");
-                let keys: Vec<&str> = form.fields.iter().map(|f| f.key.as_str()).collect();
-                assert_eq!(keys, ["quiet_duration", "quiet_unit"]);
-                form.fields[0].text = "2".into();
-                form.fields[1].index = 0;
-                form.fields[1].unset = false;
-                assert!(form.validate());
-                app.run_form(form);
-            }
-            if let Some(why) = refused(&app) {
-                panic!("{choice} (palette open: {palette_open}): {why}");
-            }
-            assert_eq!(
-                snoozed(&app),
-                choice != "Resume alerts now",
-                "{choice} (palette open: {palette_open})"
-            );
-        }
-    }
 }
 
 /// Pass to Another Agent offers the other agents, from a window whose palette was never opened.

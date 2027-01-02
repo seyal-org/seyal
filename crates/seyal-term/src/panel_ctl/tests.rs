@@ -749,8 +749,7 @@ fn show_changes_on_an_agent_row_lists_its_repositories_and_escape_goes_back() {
     use crate::app::panels::{
         AgentNode,
         SidebarMenuAction::{
-            GoToAgent, InterruptAgent, PassToAgent, QuietAlerts, RenameAgent, ShowAgentChanges,
-            StopAgent,
+            GoToAgent, InterruptAgent, PassToAgent, RenameAgent, ShowAgentChanges, StopAgent,
         },
     };
     let mut app = sidebar_app();
@@ -792,7 +791,6 @@ fn show_changes_on_an_agent_row_lists_its_repositories_and_escape_goes_back() {
             GoToAgent,
             ShowAgentChanges,
             PassToAgent,
-            QuietAlerts,
             RenameAgent,
             InterruptAgent,
             StopAgent

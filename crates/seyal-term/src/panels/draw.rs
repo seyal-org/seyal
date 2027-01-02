@@ -741,7 +741,6 @@ pub(in crate::app) fn draw_workspace_menu_with(
                 }
                 SidebarMenuAction::RenameAgent => Leading::Glyph(Glyph::Pen),
                 SidebarMenuAction::PassToAgent => Leading::Glyph(Glyph::Arrows),
-                SidebarMenuAction::QuietAlerts => Leading::Glyph(Glyph::Lines),
                 SidebarMenuAction::MovePaneToTab
                 | SidebarMenuAction::MoveTab
                 | SidebarMenuAction::GoToAgent => Leading::Glyph(Glyph::Arrows),

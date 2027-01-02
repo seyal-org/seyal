@@ -69,13 +69,9 @@ impl App {
                     key.strip_prefix("agent:").unwrap_or(&key),
                     "agent.focus",
                 ),
-                (
-                    PassToAgent | QuietAlerts | RenameAgent | InterruptAgent,
-                    NavigationTarget::Agent(key),
-                ) => {
+                (PassToAgent | RenameAgent | InterruptAgent, NavigationTarget::Agent(key)) => {
                     let action = match action {
                         PassToAgent => "agent.handover",
-                        QuietAlerts => "agent.snooze",
                         RenameAgent => "agent.rename",
                         _ => "agent.interrupt",
                     };

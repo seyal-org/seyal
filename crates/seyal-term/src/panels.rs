@@ -597,7 +597,6 @@ pub(super) enum SidebarMenuAction {
     GoToAgent,
     StopAgent,
     PassToAgent,
-    QuietAlerts,
     RenameAgent,
     InterruptAgent,
     /// Copies a file from the pane's saved host (`host.copy_from`, CONN-013).
@@ -671,7 +670,6 @@ impl SidebarMenuAction {
             Self::GoToAgent => "Go to Agent",
             Self::StopAgent => "Stop Agent",
             Self::PassToAgent => "Pass to Another Agent\u{2026}",
-            Self::QuietAlerts => "Quiet Alerts\u{2026}",
             Self::RenameAgent => "Rename Agent\u{2026}",
             Self::InterruptAgent => "Interrupt",
             Self::DownloadFromHost => "Download from Host…",
@@ -711,7 +709,7 @@ impl SidebarMenuAction {
             | Self::GoToAgent
             | Self::PassToAgent
             | Self::RenameAgent => 0,
-            Self::QuietAlerts | Self::InterruptAgent => 1,
+            Self::InterruptAgent => 1,
             Self::ClearStatus | Self::SnoozeStatus | Self::RestoreStatus | Self::ClearObjective => {
                 2
             }

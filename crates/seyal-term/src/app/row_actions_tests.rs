@@ -278,7 +278,6 @@ fn an_agent_menu_lists_show_changes_and_stop_and_show_changes_targets_that_agent
             "Go to Agent",
             "Show Changes",
             "Pass to Another Agent\u{2026}",
-            "Quiet Alerts\u{2026}",
             "Rename Agent\u{2026}",
             "Interrupt",
             "Stop Agent"
@@ -628,10 +627,10 @@ fn asked(app: &App) -> Vec<(String, String)> {
     }
 }
 
-/// P20: the entries that ask something offer what Seyal knows, not a bare field, whether the
-/// menu was reached by Cmd-K from the agent list or by right-click before any palette was open.
+/// P20: Pass to Another Agent offers the other agents, whether the menu was reached by Cmd-K from
+/// the agent list or by right-click before any palette was open, and says so when there are none.
 #[test]
-fn quiet_alerts_and_pass_to_another_agent_offer_choices_from_both_ways_in() {
+fn pass_to_another_agent_offers_the_other_agents_from_both_ways_in() {
     // Cmd-K on `bot` in the agent list.
     let mut app = on_agents();
     app.selected = app
@@ -640,37 +639,48 @@ fn quiet_alerts_and_pass_to_another_agent_offer_choices_from_both_ways_in() {
         .position(|r| r["title"] == "bot")
         .unwrap();
     press_actions_key(&mut app);
-    let at = app
+    app.selected = app
         .filtered
         .iter()
-        .position(|r| r["title"] == "Quiet Alerts\u{2026}")
-        .expect("Quiet Alerts is listed");
-    app.selected = at;
+        .position(|r| r["title"] == "Pass to Another Agent\u{2026}")
+        .expect("Pass to Another Agent is listed");
     named(&mut app, NamedKey::Enter);
-    let quiet = asked(&app);
+    let said = asked(&app);
     assert!(
-        quiet
-            .iter()
-            .any(|(k, c)| k == "for_ms" && c.starts_with("choose:") && c != "choose:0")
-            || quiet.iter().any(|(k, c)| k == "(list)" && c != "choose:0"),
-        "durations are chosen, never typed as milliseconds: {quiet:?}"
+        said.iter().any(|(k, c)| (k == "to" || k == "(list)")
+            && c.starts_with("choose:")
+            && c != "choose:0"),
+        "{said:?}"
     );
     // Right-click: no palette was opened before.
     let mut app = on_agents();
     app.set_overlay(Overlay::None);
     app.pick = None;
     app.form = None;
-    for (action, key) in [("agent.snooze", "for_ms"), ("agent.handover", "to")] {
-        app.run_core_row_item("agent", "bot", action);
-        let said = asked(&app);
-        assert!(
-            said.iter().any(|(k, c)| (k == key || k == "(list)")
-                && c.starts_with("choose:")
-                && c != "choose:0"),
-            "{action}: {said:?}"
-        );
-        app.form = None;
-        app.pick = None;
-        app.set_overlay(Overlay::None);
-    }
+    app.run_core_row_item("agent", "bot", "agent.handover");
+    let said = asked(&app);
+    assert!(
+        said.iter().any(|(k, c)| (k == "to" || k == "(list)")
+            && c.starts_with("choose:")
+            && c != "choose:0"),
+        "{said:?}"
+    );
+}
+
+/// With no other agent running, it says so.
+#[test]
+fn pass_to_another_agent_says_when_no_other_agent_is_running() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.snapshot_mode = true;
+    app.call(
+        "agent.start",
+        json!({"name":"solo","kind":"shell","argv":["/bin/sh","-c","sleep 30"],"placement":"split"}),
+    );
+    app.run_core_row_item("agent", "solo", "agent.handover");
+    assert!(
+        app.form.is_none() && app.pick.is_none(),
+        "no list of only itself"
+    );
+    let latest = app.notices.latest().expect("a notice");
+    assert!(latest.text.contains("No other agent"), "{}", latest.text);
 }
