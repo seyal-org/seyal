@@ -143,9 +143,9 @@ pub(super) fn run(
                     dirty = true;
                 }
                 Msg::Key(mut k, option_as_alt, draft_revision) => {
-                    if engine.modified_return_at_prompt(&k)
-                        && login_shell_is_foreground(&login_shell, shell_pid, pty)
-                    {
+                    if engine.modified_return_at_prompt(&k, || {
+                        login_shell_is_foreground(&login_shell, shell_pid, pty)
+                    }) {
                         k.mods = Default::default();
                         k.text = None;
                     }
