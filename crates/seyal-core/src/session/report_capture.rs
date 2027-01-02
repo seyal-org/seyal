@@ -176,8 +176,9 @@ impl Decoder {
                                 emit(Event::Report("A"));
                             }
                             Some(("T", text)) => {
-                                // Bash's PS0 names the command it is about to run, once, after
-                                // its start mark. Anywhere else the report means nothing.
+                                // Bash names the command it just ran, once, at the next prompt
+                                // and before its completion. Without a start mark the report
+                                // means nothing.
                                 if s.bash_start.as_ref().is_some_and(|b| b.count == 1) {
                                     emit(Event::Report(&format!("T;{text}")));
                                 }
@@ -457,10 +458,16 @@ mod tests {
         let report = format!("\x1b]7503;{key};T;echo%20hi\x07");
         let begin = format!("\x1b]7503;{key};A;bash\x07");
         for (input, expected) in [
-            (format!("{begin}{start}{report}hi"), vec!["A", "C;!history", "T;echo%20hi"]),
+            (
+                format!("{begin}{start}{report}hi"),
+                vec!["A", "C;!history", "T;echo%20hi"],
+            ),
             (format!("{begin}{report}{start}hi"), vec!["A", "C;!history"]),
             (format!("{report}hi"), vec![]),
-            (format!("{begin}{start}{start}{report}"), vec!["A", "C;!history"]),
+            (
+                format!("{begin}{start}{start}{report}"),
+                vec!["A", "C;!history"],
+            ),
         ] {
             for split in 0..=input.len() {
                 let mut seen = Vec::new();

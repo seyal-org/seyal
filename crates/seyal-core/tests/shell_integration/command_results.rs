@@ -315,6 +315,100 @@ PS0='$(__system_ps0)'"${PS0:-}"
     }
 }
 
+/// Two bash shells that share one history file (`history -a; history -n` at every prompt): a
+/// command that one shell kept out of its history, while it read the other's entry, must never
+/// show up as the other shell's command.
+#[test]
+fn command_results_bash_never_report_a_command_of_another_shell_sharing_the_history() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut tested = 0;
+    for shell in shells().into_iter().filter(|p| p.ends_with("bash")) {
+        let modern = Command::new(shell)
+            .args([
+                "--noprofile",
+                "--norc",
+                "-c",
+                "(( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) ))",
+            ])
+            .status()
+            .unwrap()
+            .success();
+        if !modern {
+            continue;
+        }
+        tested += 1;
+        let fx = Fixture::new(shell);
+        append_rc(
+            &fx,
+            ".bash_profile",
+            r#"
+HISTFILE="$HOME/shared_history"
+shopt -s histappend
+HISTCONTROL=ignoreboth
+PROMPT_COMMAND='history -a; history -n'
+"#,
+        );
+        let (_, a) = fx.shell_pane(&fx.base, &[]);
+        let (_, b) = fx.shell_pane(&fx.base, &[]);
+        wait_text(&fx.rt, &a, PROMPT_TEXT.trim_end());
+        wait_text(&fx.rt, &b, PROMPT_TEXT.trim_end());
+        let command_of = |sid: &str| {
+            fx.rt
+                .call(
+                    "session.copy_command",
+                    json!({"session": sid, "part": "command"}),
+                )
+                .map(|r| r["text"].as_str().unwrap_or_default().to_owned())
+        };
+
+        send(&fx.rt, &a, "printf 'a1\\n'");
+        let first = copy_next(&fx.rt, &a, 0);
+        assert_eq!(command_of(&a).unwrap(), "printf 'a1\\n'", "{shell}");
+        send(&fx.rt, &b, "printf 'from-b\\n'");
+        copy_next(&fx.rt, &b, 0);
+        // The other shell's entry is read while this line runs, and the line itself is kept out.
+        send(&fx.rt, &a, " history -n");
+        let hidden = copy_next(&fx.rt, &a, copied_id(&first));
+        assert_eq!(
+            command_of(&a).unwrap_err().code,
+            "command_unavailable",
+            "{shell}: a hidden line took the other shell's command: {hidden}"
+        );
+        // A line that is recorded but reads the other shell's entries too is not reported either.
+        send(&fx.rt, &b, "printf 'from-b-2\\n'");
+        send(&fx.rt, &a, "history -n");
+        copy_next(&fx.rt, &a, copied_id(&hidden));
+        assert_ne!(command_of(&a).ok().as_deref(), Some("printf 'from-b-2\\n'"));
+        // The person's own hook moves in front of ours (the profile sourced again): no text at
+        // all, and never the other shell's command for a repeat that history did not record.
+        let mut last = copied_id(&copy_next(&fx.rt, &a, 0));
+        send(
+            &fx.rt,
+            &a,
+            "PROMPT_COMMAND=\"history -a; history -n; ${PROMPT_COMMAND}\"",
+        );
+        last = copied_id(&copy_next(&fx.rt, &a, last));
+        send(&fx.rt, &a, "printf 'repeat\\n'");
+        last = copied_id(&copy_next(&fx.rt, &a, last));
+        send(&fx.rt, &b, "printf 'secret-of-b\\n'");
+        copy_next(&fx.rt, &b, 0);
+        send(&fx.rt, &a, "printf 'repeat\\n'");
+        last = copied_id(&copy_next(&fx.rt, &a, last));
+        assert_eq!(
+            command_of(&a).unwrap_err().code,
+            "command_unavailable",
+            "{shell}: a repeat after the hook moved took another shell's command"
+        );
+        // A line that adds to the history itself is not reported either.
+        send(&fx.rt, &a, " history -s 'other command'");
+        copy_next(&fx.rt, &a, last);
+        assert!(command_of(&a).is_err());
+    }
+    if tested == 0 {
+        common::skipped("no Bash 4.4 or later (macOS ships 3.2, which has no PS0)");
+    }
+}
+
 #[test]
 fn command_results_zsh_close_before_array_hooks_and_keep_blank_lines() {
     let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
