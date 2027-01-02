@@ -820,3 +820,151 @@ fn opening_an_output_again_goes_to_its_tab_and_nothing_of_it_is_kept_in_the_layo
     let fresh = App::with_runtime(None, Runtime::new());
     assert!(fresh.window_tabs.is_empty() && fresh.commands.output.is_none());
 }
+
+// ---- the menu bar and the pointer in the Output tab
+
+fn output_tab(app: &mut App, text: &str) {
+    let geo = {
+        let view = output_view::OutputView::new(&fixture_item());
+        app.output_geo(&view)
+    };
+    app.commands.output = Some(fixture_view(text, &geo));
+    app.show_window_tab(window_tabs::WindowTabKind::Output);
+    assert!(app.output_front());
+}
+
+fn tab_app() -> App {
+    let (mut app, _) = super::ui_tests::app_with_real_tabs(1);
+    app.viewport_size = (1280, 720);
+    app.scale = 1.0;
+    app.cell = (8.0, 16.0);
+    app.reduced_motion = true;
+    app.window_focused = true;
+    app
+}
+
+/// A drag that began in the page goes on where the pointer goes: beside the page and outside
+/// the window, it extends the selection, scrolls below the text, and ends at the release.
+#[test]
+fn a_drag_in_the_output_tab_goes_on_outside_the_page_and_ends_anywhere() {
+    let mut app = tab_app();
+    let lines: Vec<String> = (0..400).map(|i| format!("line {i} needle")).collect();
+    output_tab(&mut app, &lines.join("\n"));
+    let geo = geo_now(&app);
+    pointer_at(&mut app, [geo.body[0] + 60.0, geo.body[1] + 40.0]);
+    app.left_press();
+    let at = |app: &mut App, p: Point| {
+        app.cursor_moved(winit::dpi::PhysicalPosition::new(
+            f64::from(p[0]),
+            f64::from(p[1]),
+        ))
+    };
+    let view = |app: &App| {
+        let v = app.commands.output.as_ref().unwrap();
+        (v.sel, v.top.get())
+    };
+    at(&mut app, [geo.body[0] + 200.0, geo.body[1] + 100.0]);
+    let (inside, top) = view(&app);
+    // Beside the page (over the sidebar's place) and outside the window to the left.
+    at(&mut app, [5.0, geo.body[1] + 300.0]);
+    assert_ne!(
+        view(&app).0,
+        inside,
+        "the selection follows past the page's edge"
+    );
+    at(&mut app, [-40.0, geo.body[1] + 300.0]);
+    assert!(view(&app).0.is_some());
+    // Under the text: it scrolls.
+    for i in 0..5 {
+        at(&mut app, [geo.body[0] + 200.0, 725.0 + i as f32]);
+    }
+    assert!(view(&app).1 > top, "it scrolls below the text");
+    app.left_release();
+    let (kept, _) = view(&app);
+    at(&mut app, [geo.body[0] + 100.0, geo.body[1] + 60.0]);
+    assert_eq!(
+        view(&app).0,
+        kept,
+        "after the release a move selects nothing"
+    );
+}
+
+#[cfg(target_os = "macos")]
+mod menu {
+    use super::*;
+    use crate::app::menu_model::{Entry, MenuAction, model};
+    use crate::clipboard::Clipboard;
+
+    fn enabled(app: &App, wanted: MenuAction) -> bool {
+        model(&app.menu_state())
+            .into_iter()
+            .flat_map(|m| m.entries)
+            .find_map(|e| match e {
+                Entry::Item(i) if i.action == wanted => Some(i.enabled),
+                _ => None,
+            })
+            .expect("the item is in the menu")
+    }
+
+    #[test]
+    fn edit_copy_copies_the_output_tab_and_never_reaches_the_hidden_pane() {
+        let mut app = tab_app();
+        output_tab(&mut app, "a b c");
+        assert!(
+            enabled(&app, MenuAction::Copy),
+            "Edit > Copy is on in the Output tab"
+        );
+        assert!(
+            !enabled(&app, MenuAction::Paste),
+            "no text field has the keys: Paste is off"
+        );
+        // Through the menu: the selection of the tab goes to the clipboard.
+        app.commands.output.as_mut().unwrap().select_all();
+        app.apply_menu_action(MenuAction::Copy);
+        assert_eq!(RealClipboard::peek().as_deref(), Some("a b c"));
+        RealClipboard::reset();
+        // The commands that belong to the pane stay off.
+        for action in [
+            MenuAction::CopyOutput,
+            MenuAction::OpenOutput,
+            MenuAction::GiveToAgent,
+        ] {
+            let said = format!("{action:?}");
+            assert!(!enabled(&app, action), "{said}");
+        }
+    }
+
+    #[test]
+    fn edit_paste_fills_a_text_field_of_the_page_and_goes_nowhere_else() {
+        let mut app = tab_app();
+        app.cx_show(crate::app::cx::Show {
+            view: crate::app::cx::View::Manage,
+            host_id: None,
+            page: None,
+            tab: None,
+            group: None,
+            new_host: true,
+            text: None,
+            refused: None,
+        });
+        assert!(app.connections_front());
+        assert!(
+            enabled(&app, MenuAction::Paste),
+            "New Host has a field that has the keys"
+        );
+        assert!(
+            !enabled(&app, MenuAction::Copy),
+            "nothing of the page to copy"
+        );
+        RealClipboard.set_text("ops@10.0.4.21").unwrap();
+        app.apply_menu_action(MenuAction::Paste);
+        RealClipboard::reset();
+        let mut scene = crate::app::gpu::UiScene::default();
+        let size = app.geometry().viewport;
+        app.cx_draw_under(&mut scene, size[2], size[3]);
+        assert!(
+            scene.texts().iter().any(|t| t.text.contains("10.0.4.21")),
+            "the address is in the form"
+        );
+    }
+}

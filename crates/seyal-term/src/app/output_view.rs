@@ -701,6 +701,15 @@ impl App {
         true
     }
 
+    /// A drag that began in the page is held: the moves and the release are the page's wherever
+    /// the pointer is, also outside the window.
+    pub(super) fn output_dragging(&self) -> bool {
+        self.commands
+            .output
+            .as_ref()
+            .is_some_and(|view| view.drag.is_some())
+    }
+
     /// The pointer moved: a drag goes on, a cursor shows.
     pub(super) fn output_view_hover(&mut self) {
         let point = self.logical_pointer();

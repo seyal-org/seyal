@@ -6,6 +6,34 @@ use super::*;
 use winit::platform::macos::ActiveEventLoopExtMacOS;
 
 impl App {
+    /// Edit > Copy: the focused pane's selection, or what the page in front can copy. It never
+    /// reaches the pane behind a page.
+    fn menu_can_copy(&self) -> bool {
+        if self.window_tab_front() {
+            return self.output_front()
+                && self
+                    .commands
+                    .output
+                    .as_ref()
+                    .is_some_and(|view| view.doc().is_some());
+        }
+        !self.focused.is_empty()
+    }
+
+    /// Edit > Paste: the focused pane, or the text field that has the keys of the page in front.
+    fn menu_can_paste(&self) -> bool {
+        if self.window_tab_front() {
+            return self.page_has_keys()
+                && (!self.output_front()
+                    || self
+                        .commands
+                        .output
+                        .as_ref()
+                        .is_some_and(|view| view.find.is_some()));
+        }
+        !self.focused.is_empty()
+    }
+
     /// What the menus need to know, cheap enough to compute after every update.
     pub(super) fn menu_state(&self) -> MenuState {
         let workspaces = self.last_layout["model"]["workspaces"]
@@ -14,6 +42,8 @@ impl App {
         let mut state = MenuState {
             edits: macos_menu::edit_labels(self.rt.restarts()),
             has_pane: !self.focused.is_empty() && !self.window_tab_front(),
+            can_copy: self.menu_can_copy(),
+            can_paste: self.menu_can_paste(),
             has_output: self.output_available(),
             tabs: self.shown_tabs().len(),
             workspaces,

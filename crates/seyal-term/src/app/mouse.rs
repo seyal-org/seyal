@@ -892,6 +892,9 @@ impl App {
         if self.form_drag() || self.composer_drag() {
             return;
         }
+        if self.output_front() && self.output_dragging() {
+            return self.output_view_hover();
+        }
         // A drag that began on the tabs, the sidebar or a panel goes on over the page too.
         let dragging = self.tab_drag.is_some()
             || self.sidebar_drag.is_some()
