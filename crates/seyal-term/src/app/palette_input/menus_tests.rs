@@ -104,3 +104,39 @@ fn p20_a_run_menu_lists_show_run_and_go_to_pane_only_when_there_is_a_pane() {
     assert_eq!(titles(true), ["Show Run", "Export Run", "Go to Pane"]);
     assert_eq!(titles(false), ["Show Run", "Export Run"]);
 }
+
+#[test]
+fn p20_a_saved_layout_opens_in_a_new_tab_from_its_menu() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.snapshot_mode = true;
+    let tab = app.tab.clone();
+    app.call(
+        "layout.template.save",
+        json!({"name": "review", "tab": tab}),
+    );
+    let reply = app.call("actions.search", json!({"row": "layout", "limit": 20}));
+    let mut menu = row_actions::Menu::from_reply(
+        row_actions::Subject {
+            kind: "layout".into(),
+            id: "review".into(),
+            label: "review".into(),
+        },
+        &reply,
+    );
+    crate::app::panel_ctl::row_menu::add_layout_items(&mut menu);
+    let titles: Vec<&str> = menu.items.iter().map(|i| i.title.as_str()).collect();
+    assert_eq!(
+        titles,
+        ["Open in a New Tab", "Replace This Tab", "Delete Layout"]
+    );
+    let before = app
+        .call("tab.list", json!({}))
+        .as_array()
+        .map_or(0, Vec::len);
+    app.run_row_item(&menu, 0);
+    let after = app
+        .call("tab.list", json!({}))
+        .as_array()
+        .map_or(0, Vec::len);
+    assert_eq!(after, before + 1, "a tab of its own");
+}

@@ -454,7 +454,7 @@ impl App {
         if name == "host.remove"
             && let Some(revision) = value["undo_revision"].as_u64()
         {
-            self.offer_layout_undo("host", revision);
+            self.offer_layout_undo(value["label"].as_str().unwrap_or("host"), revision);
         }
         if matches!(
             name,

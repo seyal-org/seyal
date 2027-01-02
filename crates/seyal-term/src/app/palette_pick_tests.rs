@@ -427,7 +427,6 @@ fn p20_keeps_each_command_that_needs_its_original_controls() {
     let mut app = with_layouts(&[]);
     for (query, action) in [
         ("split pane automatically", "pane.split_auto"),
-        ("swap panes", "pane.swap"),
         ("send text to all panes", "pane.broadcast_text"),
         ("change pane icon", "pane.icon"),
         ("keep panes balanced", "tab.autobalance"),
@@ -441,7 +440,6 @@ fn p20_keeps_each_command_that_needs_its_original_controls() {
         ("new worktree", "worktree.create"),
         ("open agent browser", "browser.open"),
         ("install bridge", "bridge.install"),
-        ("preview terminal theme", "theme.preview"),
         ("undo theme preview", "theme.revert"),
         ("remove keyboard shortcut", "keys.unbind"),
     ] {
@@ -651,6 +649,10 @@ fn p20_every_search_notice_opens_an_interactive_settings_control() {
         let Some(destination) = p["palette_destination"].as_str() else {
             continue;
         };
+        // A notice that names a menu or a chooser, not a Settings control, has its own test.
+        if !destination.starts_with("Settings") {
+            continue;
+        }
         let id = action["id"].as_str().unwrap();
         let title = p["title"].as_str().unwrap().trim_end_matches('…');
         let at = search_for(&mut app, title, id);
@@ -1174,5 +1176,24 @@ fn p20_forms_that_asked_for_ids_and_words_offer_what_seyal_knows() {
         assert!(count >= minimum, "{action}.{key}: {control}");
         app.form = None;
         app.pick = None;
+    }
+}
+
+#[test]
+fn p20_swap_panes_and_preview_theme_leave_search_and_name_where_to_go() {
+    let mut app = with_layouts(&[]);
+    for (query, action, says) in [
+        ("swap panes", "pane.swap", "Move Pane"),
+        (
+            "preview terminal theme",
+            "theme.preview",
+            "Choose Terminal Theme",
+        ),
+    ] {
+        let at = search_for(&mut app, query, action);
+        let destination = app.filtered[at]["palette_destination"]
+            .as_str()
+            .unwrap_or("");
+        assert!(destination.contains(says), "{action}: {destination}");
     }
 }

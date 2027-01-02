@@ -64,12 +64,32 @@ impl App {
                 (ConfigureRecovery, NavigationTarget::Pane(id)) => {
                     self.run_core_row_item("pane", &id, "resume.recovery")
                 }
-                (GoToAgent, NavigationTarget::Agent(key)) => {
-                    self.run_core_row_item("agent", key.trim_start_matches("agent:"), "agent.focus")
+                (GoToAgent, NavigationTarget::Agent(key)) => self.run_core_row_item(
+                    "agent",
+                    key.strip_prefix("agent:").unwrap_or(&key),
+                    "agent.focus",
+                ),
+                (
+                    PassToAgent | QuietAlerts | RenameAgent | InterruptAgent,
+                    NavigationTarget::Agent(key),
+                ) => {
+                    let action = match action {
+                        PassToAgent => "agent.handover",
+                        QuietAlerts => "agent.snooze",
+                        RenameAgent => "agent.rename",
+                        _ => "agent.interrupt",
+                    };
+                    self.run_core_row_item(
+                        "agent",
+                        key.strip_prefix("agent:").unwrap_or(&key),
+                        action,
+                    )
                 }
-                (StopAgent, NavigationTarget::Agent(key)) => {
-                    self.run_core_row_item("agent", key.trim_start_matches("agent:"), "agent.close")
-                }
+                (StopAgent, NavigationTarget::Agent(key)) => self.run_core_row_item(
+                    "agent",
+                    key.strip_prefix("agent:").unwrap_or(&key),
+                    "agent.close",
+                ),
                 (ShowAgentChanges, NavigationTarget::Agent(key)) => self.open_agent_changes(&key),
                 (ShowAgentRun, NavigationTarget::Agent(_)) => {
                     if let Some(id) = run_id {

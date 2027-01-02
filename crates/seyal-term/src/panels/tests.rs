@@ -1351,3 +1351,19 @@ fn the_right_panel_gives_way_before_the_sidebar_and_both_come_back() {
     let p = plan(1400.0, ask(true, true, false));
     assert_eq!((p.left, p.right, p.rail), (255.0, 310.0, false));
 }
+
+/// What the right panel draws for Changes, Files and Activity with nothing to show, for the table
+/// of list states.
+pub(in crate::app) fn empty_right_panel_words(which: &str) -> Vec<String> {
+    let rect = [700.0, 52.0, 308.0, 560.0];
+    let mut state = PanelsState::new();
+    match which {
+        "changes-no-repository" => {}
+        "changes" => state.changes.repo = "/r".into(),
+        "files" => state.mode = RightMode::Files,
+        _ => state.mode = RightMode::Activity,
+    }
+    let mut scene = UiScene::default();
+    draw_right(&mut scene, rect, &state, [0.0, 0.0], colors(false));
+    texts_of(&scene)
+}

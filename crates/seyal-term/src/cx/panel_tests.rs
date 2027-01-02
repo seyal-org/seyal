@@ -1104,3 +1104,49 @@ mod r17;
 
 #[path = "panel_keep_tests.rs"]
 mod keep;
+
+#[test]
+fn removing_reads_the_host_fresh_at_the_press_not_the_list_drawn_earlier() {
+    let mut app = on(stub_with(fleet_hosts()), "h4");
+    // After the view was drawn, something else connected the host and opened a forward.
+    let mut now = fleet_hosts();
+    now[3]["state"] = json!("connected");
+    now[3]["forwards_open"] = json!(1);
+    app.cx
+        .view
+        .stub
+        .as_mut()
+        .expect("the stand-in")
+        .replies
+        .insert("host.list".to_owned(), Ok(json!(now)));
+    press(&mut app, Stop::Remove);
+    let card = app.confirm.clone().expect("it asks");
+    assert!(card.detail.contains("connection closes"), "{}", card.detail);
+    assert!(sent_named(&app, "host.remove").is_empty());
+    // A connection being made by anybody counts, and so does a list that cannot be read.
+    let mut making = fleet_hosts();
+    making[3]["state"] = json!("connecting");
+    let mut app = on(stub_with(fleet_hosts()), "h4");
+    app.cx
+        .view
+        .stub
+        .as_mut()
+        .unwrap()
+        .replies
+        .insert("host.list".into(), Ok(json!(making)));
+    press(&mut app, Stop::Remove);
+    assert!(
+        app.confirm.is_some(),
+        "a connection being made is cancelled by removal"
+    );
+    let mut app = on(stub_with(fleet_hosts()), "h4");
+    app.cx
+        .view
+        .stub
+        .as_mut()
+        .unwrap()
+        .replies
+        .insert("host.list".into(), Ok(json!("odd")));
+    press(&mut app, Stop::Remove);
+    assert!(app.confirm.is_some(), "an answer that is not a list asks");
+}

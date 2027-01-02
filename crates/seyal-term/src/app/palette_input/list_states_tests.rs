@@ -60,6 +60,8 @@ fn commands() -> App {
 /// (list, state, how to reach it, what it says)
 #[allow(clippy::type_complexity)]
 fn states() -> Vec<(&'static str, &'static str, fn() -> App, &'static str)> {
+    // Lists that are not in the palette are read as words: (list, state, the words it says).
+    // See `other_lists`.
     vec![
         (
             "recently closed",
@@ -198,4 +200,28 @@ fn p20_the_same_keys_work_on_every_list() {
     assert_ne!(app.selected, before, "commands: Down moves");
     app.palette_list_key(&Key::Named(NamedKey::Escape), false);
     assert_eq!(app.overlay, Overlay::None, "commands: Esc closes");
+}
+
+/// The lists outside the palette, and what each says when it has nothing to show.
+#[test]
+fn p20_the_lists_outside_the_palette_say_what_they_are_in_each_state() {
+    use crate::app::cx::kube_page::tests::pods_words;
+    use crate::app::cx::view::tests::empty_hosts_words;
+    use crate::app::panels::tests::empty_right_panel_words;
+    let said = |words: Vec<String>, want: &str| {
+        assert!(
+            words.iter().any(|w| w.contains(want)),
+            "should say {want:?}: {words:?}"
+        );
+    };
+    said(empty_hosts_words(), "No saved hosts");
+    said(pods_words(false), "There are no pods in namespace");
+    said(pods_words(true), "No pod has a problem in namespace");
+    said(
+        empty_right_panel_words("changes-no-repository"),
+        "No repository",
+    );
+    said(empty_right_panel_words("changes"), "No changes");
+    said(empty_right_panel_words("files"), "No folder");
+    said(empty_right_panel_words("activity"), "No agent activity");
 }

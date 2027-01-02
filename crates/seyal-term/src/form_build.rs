@@ -265,6 +265,7 @@ pub(super) fn generic(row: &Value, ctx: &Context) -> Form {
         .filter(|label| !label.eq_ignore_ascii_case("run"))
         .unwrap_or(title);
     let mut form = Form::new(action, title, submit, fields);
+    choices::extend(action, &mut form);
     form.description = row["description"]
         .as_str()
         .filter(|d| !d.is_empty())

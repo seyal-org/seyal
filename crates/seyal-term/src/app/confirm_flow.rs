@@ -47,6 +47,7 @@ impl App {
                 | pick::recently_closed::REOPEN
                 | pick::recently_closed::REOPEN_LAST
                 | "layout.template.delete"
+                | "host.remove"
         ) || (name == "theme.apply" && reply.get("error").is_some())
         {
             self.note_action_result(name, &reply);

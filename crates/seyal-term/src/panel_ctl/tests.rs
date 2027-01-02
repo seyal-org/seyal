@@ -748,7 +748,10 @@ fn a_panel_asked_for_in_a_narrow_window_opens_and_the_other_gives_way() {
 fn show_changes_on_an_agent_row_lists_its_repositories_and_escape_goes_back() {
     use crate::app::panels::{
         AgentNode,
-        SidebarMenuAction::{GoToAgent, ShowAgentChanges, StopAgent},
+        SidebarMenuAction::{
+            GoToAgent, InterruptAgent, PassToAgent, QuietAlerts, RenameAgent, ShowAgentChanges,
+            StopAgent,
+        },
     };
     let mut app = sidebar_app();
     app.panels.activity.agents.push(AgentNode {
@@ -783,7 +786,18 @@ fn show_changes_on_an_agent_row_lists_its_repositories_and_escape_goes_back() {
     let (row, _) = layout.agents.rows[0];
     app.pointer = (f64::from(row[0] + 20.0), f64::from(row[1] + 10.0));
     app.open_workspace_row_menu();
-    assert_eq!(menu_actions(&app), [GoToAgent, ShowAgentChanges, StopAgent]);
+    assert_eq!(
+        menu_actions(&app),
+        [
+            GoToAgent,
+            ShowAgentChanges,
+            PassToAgent,
+            QuietAlerts,
+            RenameAgent,
+            InterruptAgent,
+            StopAgent
+        ]
+    );
     app.finish_workspace_menu(Some(1));
     assert!(
         app.panels.agent_changes.is_some(),

@@ -503,7 +503,9 @@ mod layout_save {
             }
             let saved = self.unique(name);
             let description = if self.has(name) {
-                format!("“{name}” already exists. Use Actions to replace it.")
+                format!(
+                    "“{name}” already exists. Saving keeps it and adds “{saved}”; the actions key replaces it."
+                )
             } else {
                 "Save this tab’s pane positions and sizes for reuse.".into()
             };
@@ -530,6 +532,26 @@ mod layout_save {
                 }
             }
         }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn a_name_that_exists_is_warned_about_before_saving() {
+        let save = SaveLayout {
+            names: ["api review".to_owned()].into(),
+            suggested: String::new(),
+        };
+        let row = save.row("api review");
+        assert_eq!(row["title"], "Save as \u{201c}api review 2\u{201d}");
+        let said = row["description"].as_str().unwrap();
+        assert!(said.contains("already exists"), "{said}");
+        assert!(said.contains("keeps it"), "{said}");
+        assert!(
+            !save.row("new one")["description"]
+                .as_str()
+                .unwrap()
+                .contains("exists")
+        );
     }
 
     impl Pick {

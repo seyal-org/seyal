@@ -80,7 +80,10 @@ fn the_key_on_a_saved_layout_lists_its_actions_and_escape_returns_to_the_row() {
         .expect("menu");
     assert_eq!(menu.subject.kind, "layout");
     assert_eq!(menu.subject.id, "review");
-    assert_eq!(titles(&app), ["Replace This Tab", "Delete Layout"]);
+    assert_eq!(
+        titles(&app),
+        ["Open in a New Tab", "Replace This Tab", "Delete Layout"]
+    );
     assert_eq!(
         app.pick.as_ref().unwrap().announcement(),
         "Actions for review, choosing an action",
@@ -101,7 +104,11 @@ fn delete_layout_does_not_ask_and_the_notice_undoes_it() {
     let mut app = on_layouts(&["dev", "review"]);
     app.selected = 1;
     press_actions_key(&mut app);
-    app.selected = 1;
+    app.selected = app
+        .filtered
+        .iter()
+        .position(|r| r["title"] == "Delete Layout")
+        .expect("Delete Layout is listed");
     named(&mut app, NamedKey::Enter);
     assert_ne!(app.overlay, Overlay::Confirm, "it does not ask");
     assert!(app.confirm.is_none());
@@ -265,7 +272,18 @@ fn an_agent_menu_lists_show_changes_and_stop_and_show_changes_targets_that_agent
         .position(|r| r["title"] == "bot")
         .expect("bot is listed");
     press_actions_key(&mut app);
-    assert_eq!(titles(&app), ["Go to Agent", "Show Changes", "Stop Agent"]);
+    assert_eq!(
+        titles(&app),
+        [
+            "Go to Agent",
+            "Show Changes",
+            "Pass to Another Agent\u{2026}",
+            "Quiet Alerts\u{2026}",
+            "Rename Agent\u{2026}",
+            "Interrupt",
+            "Stop Agent"
+        ]
+    );
     // Another pane has the focus: the menu is about `bot`, not about it.
     let bot_pane = app.call("agent.get", json!({"agent": "bot"}))["pane"]
         .as_str()
@@ -302,7 +320,11 @@ fn stop_agent_from_the_menu_asks_first_and_names_the_chosen_agent() {
         .position(|r| r["title"] == "other")
         .expect("other is listed");
     press_actions_key(&mut app);
-    app.selected = 2;
+    app.selected = app
+        .filtered
+        .iter()
+        .position(|r| r["title"] == "Stop Agent")
+        .expect("Stop Agent is listed");
     named(&mut app, NamedKey::Enter);
     assert_eq!(app.overlay, Overlay::Confirm, "it asks before it stops");
     let card = app.confirm.as_ref().expect("the card");
@@ -537,4 +559,53 @@ fn only_a_service_with_edit_history_lets_delete_layout_skip_the_question() {
     assert!(undo_is_known(&known));
     assert!(!undo_is_known(&json!({"results": [{"id": "pane.split"}]})));
     assert!(!undo_is_known(&Value::Null));
+}
+
+/// P20, with a real runtime: removing a saved server from its row menu shows the Undo notice,
+/// which names it, and that Undo brings the server back.
+#[test]
+fn removing_a_server_from_its_menu_shows_an_undo_notice_that_works() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.snapshot_mode = true;
+    app.animations = false;
+    let id = app.call(
+        "host.add",
+        json!({"label":"orders-db","host":"orders.example","managed_control":false}),
+    )["host_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut context = app.palette_scope();
+    context["host_id"] = json!(id);
+    let reply = app.call(
+        "actions.search",
+        json!({"row":"host","context":context,"limit":20}),
+    );
+    let menu = row_actions::Menu::from_reply(
+        row_actions::Subject {
+            kind: "host".into(),
+            id: id.clone(),
+            label: "orders-db".into(),
+        },
+        &reply,
+    );
+    let at = menu
+        .items
+        .iter()
+        .position(|item| item.action == "host.remove")
+        .expect("Remove Host is in the menu");
+    app.run_row_item(&menu, at);
+    assert!(app.confirm.is_none(), "nothing ends, so it does not ask");
+    let hosts = app.call("host.list", json!({}));
+    assert!(hosts.as_array().unwrap().is_empty(), "the server is gone");
+    let toast = app.undo_toast.as_ref().expect("the Undo notice");
+    assert!(
+        toast.toast.title.contains("orders-db"),
+        "{}",
+        toast.toast.title
+    );
+    app.undo_toast_action();
+    let hosts = app.call("host.list", json!({}));
+    assert_eq!(hosts.as_array().unwrap().len(), 1, "Undo brought it back");
+    assert_eq!(hosts[0]["label"], "orders-db");
 }

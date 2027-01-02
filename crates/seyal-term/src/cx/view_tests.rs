@@ -1423,3 +1423,8 @@ fn a_search_on_the_keys_page_resolves_no_host() {
     app.cx_text("x");
     assert!(read(&app) > before, "a host page still resolves the text");
 }
+
+/// What the view of saved hosts says when there are none, for the table of list states.
+pub(in crate::app) fn empty_hosts_words() -> Vec<String> {
+    spoken_rows(&opened_with(stub_with(Vec::new())))
+}

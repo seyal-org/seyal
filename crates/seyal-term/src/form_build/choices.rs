@@ -114,7 +114,9 @@ pub(in crate::app) fn fill(fetched: &Value, ctx: &mut Context) {
     groups.sort();
     groups.dedup();
     let bindings: Vec<Choice> = items(&fetched["bindings"]["bindings"])
-        .filter(|b| b["source"] == "user")
+        // `keys.unbind` takes a chord and acts on the global context: only those are offered, so
+        // the one chosen is the one removed.
+        .filter(|b| b["source"] == "user" && b["context"].as_str().is_none_or(|c| c == "global"))
         .filter_map(|b| {
             let chord = b["chord"].as_str()?;
             let mut c = Choice::new(chord, chord);
@@ -132,16 +134,30 @@ pub(in crate::app) fn fill(fetched: &Value, ctx: &mut Context) {
             Some(c)
         })
         .collect();
-    // Newest first, as git lists them; the id is what Core takes and the words are Seyal's.
-    let checkpoints: Vec<Choice> = items(&fetched["checkpoints"])
+    // A restore point's id is `label-milliseconds`: its label and when it was made, newest first.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    let mut made: Vec<(u64, Choice)> = items(&fetched["checkpoints"])
         .filter_map(|id| {
             let id = id.as_str().or_else(|| id["id"].as_str())?;
-            let short: String = id.chars().take(12).collect();
-            let mut c = Choice::new(id, short);
-            c.detail = Some("Restore point".into());
-            Some(c)
+            let (label, at) = match id.rsplit_once('-') {
+                Some((label, ms)) if ms.chars().all(|c| c.is_ascii_digit()) && !ms.is_empty() => {
+                    (label, ms.parse::<u64>().ok()?)
+                }
+                _ => (id, 0),
+            };
+            let mut c = Choice::new(id, crate::app::panels::plain(label, 80));
+            c.detail = Some(if at == 0 {
+                "Restore point".to_owned()
+            } else {
+                age(now.saturating_sub(at))
+            });
+            Some((at, c))
         })
         .collect();
+    made.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    let checkpoints: Vec<Choice> = made.into_iter().map(|(_, c)| c).collect();
     let files: Vec<Choice> = items(&fetched["changes"]["files"])
         .filter_map(|f| {
             let path = f["path"].as_str()?;
@@ -178,6 +194,55 @@ pub(in crate::app) fn fill(fetched: &Value, ctx: &mut Context) {
     ] {
         ctx.extra.insert(key.to_owned(), list);
     }
+}
+
+/// How long ago, in words.
+fn age(ms: u64) -> String {
+    let minutes = ms / 60_000;
+    match minutes {
+        0 => "Made just now".into(),
+        1 => "Made 1 minute ago".into(),
+        2..60 => format!("Made {minutes} minutes ago"),
+        60..120 => "Made 1 hour ago".into(),
+        120..1440 => format!("Made {} hours ago", minutes / 60),
+        1440..2880 => "Made yesterday".into(),
+        _ => format!("Made {} days ago", minutes / 1440),
+    }
+}
+
+/// Fields a form gets besides the ones Core declares: the typed way round a list, so what 1.0.0
+/// took by typing (a restore point of another folder) still can be typed.
+pub(in crate::app) fn extend(action: &str, form: &mut super::Form) {
+    let (target, label, help) = match action {
+        "checkpoint.restore" => (
+            "id",
+            "Or type a restore point id",
+            "The list is for the folder above as it was when this opened. For another folder, type the id.",
+        ),
+        "diff.view" => (
+            "file",
+            "Or type a file path",
+            "The list is the changed files of the folder above as it was when this opened.",
+        ),
+        "keys.bind" => (
+            "action",
+            "Or type a command id",
+            "Any command Seyal has, such as pane.zoom, even if it is not in the list.",
+        ),
+        _ => return,
+    };
+    let Some(at) = form
+        .fields
+        .iter()
+        .position(|f| f.key == target && matches!(f.control, Control::Pick(_)))
+    else {
+        return;
+    };
+    let mut typed = Field::new(&format!("{target}_typed"), label, Control::Text);
+    typed.optional = true;
+    typed.typed_into = Some(target.to_owned());
+    typed.help = Some(help.into());
+    form.fields.insert(at + 1, typed);
 }
 
 /// The field for `name` of `action`, when Seyal can offer its answers.
@@ -226,6 +291,57 @@ pub(in crate::app) fn field(action: &str, name: &str, ctx: &Context) -> Option<F
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_global_shortcuts_are_offered_and_restore_points_are_told_apart_newest_first() {
+        let mut ctx = Context::default();
+        fill(
+            &json!({
+                "bindings": {"bindings": [
+                    {"chord": "ctrl+shift+d", "context": "palette", "action": "x", "source": "user"},
+                    {"chord": "ctrl+b d", "context": "global", "action": "y", "source": "user"}]},
+                "checkpoints": ["before-refactor-1000", "before-refactor-9000", "other-5000"]
+            }),
+            &mut ctx,
+        );
+        let unbind = field("keys.unbind", "chord", &ctx).unwrap();
+        let chords: Vec<&str> = unbind.options().iter().map(|c| c.value.as_str()).collect();
+        assert_eq!(chords, ["ctrl+b d"], "the chosen one is the one removed");
+        let points = field("checkpoint.restore", "id", &ctx).unwrap();
+        let labels: Vec<(&str, &str)> = points
+            .options()
+            .iter()
+            .map(|c| (c.label.as_str(), c.value.as_str()))
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                ("before-refactor", "before-refactor-9000"),
+                ("other", "other-5000"),
+                ("before-refactor", "before-refactor-1000"),
+            ],
+            "newest first, the whole label, the full id"
+        );
+    }
+
+    #[test]
+    fn an_id_can_still_be_typed_beside_the_list() {
+        let mut ctx = Context::default();
+        fill(&json!({"checkpoints": ["a-1000"]}), &mut ctx);
+        let mut form = crate::app::form::Form::new(
+            "checkpoint.restore",
+            "Go Back",
+            "Go Back",
+            vec![field("checkpoint.restore", "id", &ctx).unwrap()],
+        );
+        extend("checkpoint.restore", &mut form);
+        assert_eq!(form.fields.len(), 2);
+        assert!(!form.validate(), "nothing chosen and nothing typed");
+        form.fields[1].text = "other-77".into();
+        assert!(form.validate(), "a typed id stands in for the choice");
+        assert_eq!(form.values()["id"], "other-77");
+        assert!(!form.values().contains_key("id_typed"));
+    }
 
     #[test]
     fn a_request_a_group_and_a_shortcut_are_chosen_not_typed() {

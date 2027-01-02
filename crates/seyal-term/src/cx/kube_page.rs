@@ -49,7 +49,7 @@ use namespaces::{open_suggestions, suggest_key};
 use paint::{draw_list, draw_panel};
 #[cfg(test)]
 #[path = "kube_page_tests.rs"]
-mod tests;
+pub(in crate::app) mod tests;
 #[cfg(test)]
 pub(in crate::app) fn wheel_probe() -> (String, Vec<String>) {
     tests::wheel_probe()
@@ -961,7 +961,24 @@ fn open_pod_menu(app: &mut App, index: usize) -> bool {
 }
 
 /// Runs a pod menu's item (`pod.shell`, `pod.logs`, `pod.forward`) on pod `index`.
-pub(in crate::app) fn run_pod_action(app: &mut App, index: usize, item: &str) {
+pub(in crate::app) fn run_pod_action(app: &mut App, index: usize, pod: &str, item: &str) {
+    // The pod the menu was about, by name: the list may have been read again since.
+    let at = selected(app)
+        .and_then(|context| listed(app, &context))
+        .and_then(|read| {
+            read.rows
+                .get(index)
+                .filter(|row| row.name == pod)
+                .map(|_| index)
+                .or_else(|| read.rows.iter().position(|row| row.name == pod))
+        });
+    let Some(index) = at else {
+        app.failed(
+            "Couldn\u{2019}t use that pod",
+            "The list changed. Choose the pod again.",
+        );
+        return;
+    };
     app.cx.kube.0.borrow_mut().pod = index;
     let act = match item {
         "pod.shell" => Act::Shell,

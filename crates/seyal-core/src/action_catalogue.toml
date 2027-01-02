@@ -147,6 +147,7 @@ title = "Swap Panes"
 description = "Exchange this pane with another."
 group = "Panes"
 visibility = "advanced"
+palette_destination = "Move Pane… (pane menu), or drag the pane"
 
 ["pane.move"]
 title = "Move Pane…"
@@ -663,7 +664,7 @@ description = "End an agent and its pane's program."
 group = "Agents"
 visibility = "primary"
 form = "ask"
-row = [{ kind = "agent", rank = 3, title = "Stop Agent", description = "End the agent and its pane's program." }]
+row = [{ kind = "agent", rank = 9, title = "Stop Agent", description = "End the agent and its pane's program." }]
 
 ["agent.focus"]
 title = "Go to Agent"
@@ -689,6 +690,7 @@ group = "Agents"
 visibility = "advanced"
 form = "ask"
 require = ["to"]
+row = [{ kind = "agent", rank = 4, title = "Pass to Another Agent…", description = "Give this agent's task to another agent in the same folder." }]
 
 ["agent.handover.preview"]
 title = "Preview Hand-off"
@@ -701,12 +703,14 @@ title = "Interrupt Agent"
 description = "Stop the agent's current step."
 group = "Agents"
 visibility = "primary"
+row = [{ kind = "agent", rank = 8, title = "Interrupt", description = "Stop the agent's current step." }]
 
 ["agent.rename"]
 title = "Rename Agent…"
 description = "Give an agent a name."
 group = "Agents"
 visibility = "advanced"
+row = [{ kind = "agent", rank = 6, title = "Rename Agent…", description = "Give the agent a name." }]
 
 ["agent.snooze"]
 title = "Snooze Agent Alerts…"
@@ -715,6 +719,7 @@ group = "Agents"
 visibility = "advanced"
 submit = "Quiet Alerts"
 keywords = ["quiet alerts", "mute agent"]
+row = [{ kind = "agent", rank = 5, title = "Quiet Alerts…", description = "Hide this agent's alerts for a while." }]
 
 ["attention.jump"]
 title = "Go to Agent That Needs You"
@@ -1003,6 +1008,7 @@ title = "Preview Terminal Theme…"
 description = "Try a theme without saving it."
 group = "Appearance"
 visibility = "advanced"
+palette_destination = "Choose Terminal Theme… (themes are tried while you move)"
 
 ["theme.revert"]
 title = "Undo Theme Preview"

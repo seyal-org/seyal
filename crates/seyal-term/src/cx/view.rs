@@ -54,7 +54,7 @@ mod reach_tests;
 mod tabs_tests;
 #[cfg(test)]
 #[path = "view_tests.rs"]
-pub(super) mod tests;
+pub(in crate::app) mod tests;
 
 pub(super) use a11y::keys as a11y_keys;
 pub(super) use a11y::{SHEET_ID, accessible, accessible_click};

@@ -95,6 +95,7 @@ impl App {
             };
             let mut menu = row_actions::Menu::from_reply(subject, &reply);
             self.add_window_items(&mut menu);
+            crate::app::panel_ctl::row_menu::add_layout_items(&mut menu);
             menu
         };
         if menu.items.is_empty() {
@@ -112,7 +113,7 @@ impl App {
     }
 
     /// Asks the service once whether it lists `edit.undo` (an older one does not).
-    fn service_keeps_undo(&self) -> bool {
+    pub(in crate::app) fn service_keeps_undo(&self) -> bool {
         self.rt
             .call(
                 "actions.search",

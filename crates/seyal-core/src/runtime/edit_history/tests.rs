@@ -969,7 +969,9 @@ fn undoing_a_removed_saved_host_brings_back_every_saved_field() {
     );
     let mut before = rt.host(&id).unwrap();
     assert_eq!(before.forward_rules.len(), 1);
-    call(&rt, "host.remove", json!({"host_id":id}));
+    let removed = call(&rt, "host.remove", json!({"host_id":id}));
+    assert_eq!(removed["label"], "orders-db", "{removed}");
+    assert!(removed["undo_revision"].as_u64().is_some(), "{removed}");
     call(&rt, "edit.undo", json!({}));
     let mut after = rt.rx().hosts.locked().profiles[0].clone();
     // A new short id keeps grants to the old one inert; recency is Core's own.

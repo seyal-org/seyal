@@ -97,7 +97,13 @@ impl App {
                 if self.agent_run_id(key).is_some() {
                     actions.push(ShowAgentRun);
                 }
-                actions.push(StopAgent);
+                actions.extend([
+                    PassToAgent,
+                    QuietAlerts,
+                    RenameAgent,
+                    InterruptAgent,
+                    StopAgent,
+                ]);
                 actions
             }
             _ => Vec::new(),
@@ -153,7 +159,12 @@ impl App {
             label: id.to_owned(),
         };
         let menu = Menu::from_reply(subject, &reply);
-        if let Some(at) = menu.items.iter().position(|item| item.action == action) {
+        // Only an item that can run opens anything: an unavailable one leaves the window as it is.
+        if let Some(at) = menu
+            .items
+            .iter()
+            .position(|item| item.action == action && item.unavailable.is_none())
+        {
             self.set_overlay(Overlay::Palette);
             self.reset_palette_items();
             self.run_row_item(&menu, at);
@@ -197,6 +208,22 @@ pub(in crate::app) fn closed_menu(subject: Subject, row: &Value) -> Menu {
     }
 }
 
+/// A saved layout can also open in a tab of its own (`tab.create`, then `layout.template.load`
+/// on that tab). Pin, Rename and Open in a Split have no action behind them and are not listed.
+pub(in crate::app) fn add_layout_items(menu: &mut Menu) {
+    if menu.subject.kind == "layout" {
+        menu.items.insert(
+            0,
+            named_item(
+                "layout.newtab",
+                "Open in a New Tab",
+                "Open the layout in a tab of its own.",
+                json!({}),
+            ),
+        );
+    }
+}
+
 /// The menu of a pod row: the three things its buttons do. `index` is the pod's place in the list.
 pub(in crate::app) fn pod_menu(name: &str, index: usize) -> Menu {
     let words = [
@@ -216,7 +243,9 @@ pub(in crate::app) fn pod_menu(name: &str, index: usize) -> Menu {
         },
         items: words
             .into_iter()
-            .map(|(id, title, about)| named_item(id, title, about, json!({"index": index})))
+            .map(|(id, title, about)| {
+                named_item(id, title, about, json!({"index": index, "pod": name}))
+            })
             .collect(),
     }
 }
@@ -283,8 +312,32 @@ impl App {
             }
             "pod.shell" | "pod.logs" | "pod.forward" => {
                 let index = item.core["index"].as_u64().unwrap_or(0) as usize;
+                let pod = item.core["pod"].as_str().unwrap_or("").to_owned();
                 self.set_overlay(Overlay::None);
-                crate::app::cx::run_pod_action(self, index, &name);
+                crate::app::cx::run_pod_action(self, index, &pod, &name);
+            }
+            "layout.newtab" => {
+                self.set_overlay(Overlay::None);
+                let made = self
+                    .rt
+                    .call("tab.create", json!({"workspace": self.workspace}));
+                let tab = made.as_ref().ok().and_then(|reply| {
+                    reply["tab"]
+                        .as_str()
+                        .or_else(|| reply["tab"]["id"].as_str())
+                        .map(str::to_owned)
+                });
+                match tab {
+                    Some(tab) => self.action(
+                        "layout.template.load",
+                        json!({"name": subject.id, "tab": tab}),
+                    ),
+                    None => self.failed(
+                        "Couldn\u{2019}t open a new tab",
+                        made.err().map_or_else(String::new, |e| e.message),
+                    ),
+                }
+                self.refresh_layout();
             }
             "run.show" => {
                 self.set_overlay(Overlay::None);

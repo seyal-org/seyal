@@ -115,7 +115,7 @@ appearance presets are generated from the current window.
 | Zoom Pane (Set) | Agent-only | Hidden | — | `pane.zoom` |
 | Balance Panes | Keep | Default | — | `pane.balance` |
 | Rotate Split | Keep | Default | — | `pane.rotate_split` |
-| Swap Panes | Stays until P11 | Search | — | `pane.swap` |
+| Swap Panes | Settings or menu | Search notice | Move Pane… (pane menu), or drag the pane | `pane.swap` |
 | Move Pane… | Make easy | Search | — | `pane.move` |
 | Move Pane to New Tab | Keep | Default | — | `pane.break_out` |
 | Reorder Pane | Make easy | Search | — | `pane.reorder` |
@@ -250,7 +250,7 @@ appearance presets are generated from the current window.
 | Choose Terminal Theme… | Keep | Default | — | `theme.apply` |
 | Import Terminal Theme… | Keep | Default | — | `theme.import` |
 | Import Terminal Theme File… | Make easy | Default | — | `theme.import#Import Terminal Theme File…` |
-| Preview Terminal Theme… | Stays until P20 stage 2 | Search | — | `theme.preview` |
+| Preview Terminal Theme… | Settings or menu | Search notice | Choose Terminal Theme… (themes are tried while you move) | `theme.preview` |
 | Undo Theme Preview | Stays until P20 stage 2 | Search | — | `theme.revert` |
 | Change Keyboard Shortcut… | Make easy | Default | — | `keys.bind` |
 | Remove Keyboard Shortcut… | Stays until P20 stage 2 | Search | — | `keys.unbind` |

@@ -84,11 +84,19 @@ fn a_layout_and_an_agent_list_what_they_can_do_in_menu_order() {
     let agent = menu(&r, "agent", json!({}));
     assert_eq!(
         titles(&agent),
-        ["Go to Agent", "Show Changes", "Stop Agent"]
+        [
+            "Go to Agent",
+            "Show Changes",
+            "Pass to Another Agent…",
+            "Quiet Alerts…",
+            "Rename Agent…",
+            "Interrupt",
+            "Stop Agent"
+        ]
     );
     assert_eq!(agent[1]["name"], "agent.focus");
     assert_eq!(agent[1]["row"]["preset"], json!({"panel": "changes"}));
-    assert_eq!(agent[2]["row"]["destructive"], true);
+    assert_eq!(agent[6]["row"]["destructive"], true);
 }
 
 #[test]

@@ -57,7 +57,7 @@ pub(super) use agents::{
 };
 #[cfg(test)]
 #[path = "panels/tests.rs"]
-mod tests;
+pub(in crate::app) mod tests;
 #[cfg(test)]
 pub(in crate::app) use self::bell::Tile;
 #[cfg(test)]
@@ -596,6 +596,10 @@ pub(super) enum SidebarMenuAction {
     ConfigureRecovery,
     GoToAgent,
     StopAgent,
+    PassToAgent,
+    QuietAlerts,
+    RenameAgent,
+    InterruptAgent,
     /// Copies a file from the pane's saved host (`host.copy_from`, CONN-013).
     DownloadFromHost,
     /// Clears the pane's failed, exited or finished status (`inbox.dismiss`).
@@ -666,6 +670,10 @@ impl SidebarMenuAction {
             Self::ConfigureRecovery => "Configure Recovery",
             Self::GoToAgent => "Go to Agent",
             Self::StopAgent => "Stop Agent",
+            Self::PassToAgent => "Pass to Another Agent\u{2026}",
+            Self::QuietAlerts => "Quiet Alerts\u{2026}",
+            Self::RenameAgent => "Rename Agent\u{2026}",
+            Self::InterruptAgent => "Interrupt",
             Self::DownloadFromHost => "Download from Host…",
             Self::ClearStatus => "Clear Status",
             Self::SnoozeStatus => "Snooze Status",
@@ -700,7 +708,10 @@ impl SidebarMenuAction {
             | Self::ShowAgentChanges
             | Self::ShowAgentRun
             | Self::ConfigureRecovery
-            | Self::GoToAgent => 0,
+            | Self::GoToAgent
+            | Self::PassToAgent
+            | Self::RenameAgent => 0,
+            Self::QuietAlerts | Self::InterruptAgent => 1,
             Self::ClearStatus | Self::SnoozeStatus | Self::RestoreStatus | Self::ClearObjective => {
                 2
             }
