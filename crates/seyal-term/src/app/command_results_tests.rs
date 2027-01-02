@@ -14,7 +14,8 @@ fn window() -> App {
 /// by design, and Core starts a pane's shell from the login shell alone. On a machine whose login
 /// shell is another, the test is reported as skipped.
 fn reporting_window() -> Option<App> {
-    if !seyal_core::pty::login_shell().ends_with("zsh") {
+    // `SHELL` is what Core asks first.
+    if !std::env::var("SHELL").is_ok_and(|shell| shell.ends_with("zsh")) {
         crate::test_support::skipped("the login shell is not zsh, the shell these tests type for");
         return None;
     }
