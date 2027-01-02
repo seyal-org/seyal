@@ -222,7 +222,7 @@ impl Runtime {
             return Err(err("not_ready", "agent has no settled idle prompt"));
         }
         let force = Self::force_allowed(a.force)?;
-        if !force && s.human_idle().is_some_and(|d| d < HUMAN_GRACE) {
+        if !force && s.human_idle().is_some_and(|d| d < self.human_grace()) {
             return Err(err(
                 "human_active",
                 "a person is typing in this session; retry later or pass force",
@@ -285,7 +285,7 @@ impl Runtime {
                         s.try_submit_prompt_with_epoch(
                             a.text.clone(),
                             evidence.screen_check(&inner.manifest, kind),
-                            !force,
+                            (!force).then(|| self.human_grace()),
                             delay,
                         )
                     })

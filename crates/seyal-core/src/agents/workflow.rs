@@ -15,7 +15,7 @@ mod mail;
 #[cfg(test)]
 use super::team::{Mail, MailWake};
 use super::{
-    HUMAN_GRACE, now_ms, req_str, sanitize,
+    now_ms, req_str, sanitize,
     team::{Attempt, Fan, Queued, TeamSlot, TeamState},
 };
 use crate::{
@@ -431,6 +431,7 @@ impl Runtime {
                     s.try_submit_raw_checked(
                         format!("{}\r", q.text).into_bytes(),
                         evidence.screen_check(profile, kind),
+                        self.human_grace(),
                     )
                 });
                 let Some(sent) = sent else {
