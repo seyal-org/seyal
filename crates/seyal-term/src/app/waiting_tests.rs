@@ -291,6 +291,8 @@ fn a_pane_without_room_shows_a_count_that_opens_the_same_list() {
                 && texts(a, &pane).len() == 3
         })
     });
+    // The text may have come after the last frame was placed: the next one sees it.
+    frame(&mut app);
     let place = app.waiting.placed.get(&pane).cloned().unwrap();
     assert!(place.strip.is_none(), "no strip over text");
     // The count opens the list, whose buttons act.
