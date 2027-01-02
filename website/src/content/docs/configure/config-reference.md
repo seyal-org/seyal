@@ -55,7 +55,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `terminal.shell_integration` | `true` | Let zsh, bash and fish report prompts and command results. Needed for command status. |
 | `terminal.pane_env` | `"TERM_PROGRAM=ghostty"` | (**Not in release 1.0.0**) Variables (`NAME=value`, comma separated) every new pane starts with, unless the pane sets its own. The default (`TERM_PROGRAM=ghostty`) tells agents that go by `TERM_PROGRAM` to use their image support, which some enable only for terminals they know by name. Remove it to turn that off. Each agent profile that is active also adds its own variables to every new pane (the bundled Claude profile adds `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1` so Claude Code shows image previews); an entry here with the same name wins. Empty adds nothing from this setting. Applies to panes started afterwards. |
 | `terminal.image_paste` | `"auto"` | `auto` pastes nonempty text first and uses the saved image’s file path when there is no text. `path` prefers the image path. `ctrl_v` bypasses image-path pasting. |
-| `shell.program` | `""` | Program to start in new panes. Empty uses your login shell. |
+| `shell.program` | `""` | Program to start in new panes: the full path of an executable file, or a name found on `PATH`. Empty uses your login shell. A value that cannot start is ignored, the login shell starts, and the status line names the problem. |
 
 ### Workspaces & tabs
 
