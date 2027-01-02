@@ -36,11 +36,12 @@ impl Session {
         keys: &[KeyPress],
         foreground: i32,
         expected_screen: u64,
+        grace: std::time::Duration,
     ) -> Result<(), crate::proto::ErrorBody> {
         self.try_submit(
             Msg::ApprovalKeys(keys.to_vec(), foreground),
             |generation, _, _| exact_screen(generation, expected_screen),
-            true,
+            Some(grace),
         )
         .map(|_| ())
     }
@@ -49,8 +50,9 @@ impl Session {
         &self,
         bytes: Vec<u8>,
         screen_check: impl FnOnce(u64, Option<u64>, &Screen) -> ScreenMatch,
+        grace: std::time::Duration,
     ) -> Result<(), crate::proto::ErrorBody> {
-        self.try_submit(Msg::Raw(bytes), screen_check, true)
+        self.try_submit(Msg::Raw(bytes), screen_check, Some(grace))
             .map(|_| ())
     }
 

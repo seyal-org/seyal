@@ -59,6 +59,7 @@ impl App {
                         | Overlay::WorkspaceMenu
                         | Overlay::ConnectionsView
                         | Overlay::ReviewView
+                        | Overlay::OutputView
                 )
             {
                 self.popover_transition = Some((Instant::now(), false));
@@ -74,7 +75,12 @@ impl App {
             self.popover_transition = (self.motion_allowed()
                 && !matches!(next, Overlay::WorkspaceMenu))
             .then_some((Instant::now(), true))
-            .filter(|_| !matches!(next, Overlay::ConnectionsView | Overlay::ReviewView));
+            .filter(|_| {
+                !matches!(
+                    next,
+                    Overlay::ConnectionsView | Overlay::ReviewView | Overlay::OutputView
+                )
+            });
         }
         self.force_dirty = true;
     }
@@ -676,7 +682,11 @@ impl App {
         });
         match outcome {
             confirm::Outcome::Pending => self.force_dirty = true,
-            confirm::Outcome::Cancel => self.close_confirm(false),
+            confirm::Outcome::Cancel => {
+                // Esc is "later" for the agent-reports question; No is an answer.
+                self.agent_reports.escaped = matches!(key, WinitKey::Named(NamedKey::Escape));
+                self.close_confirm(false)
+            }
             confirm::Outcome::Accept => self.close_confirm(true),
         }
         self.sync();
@@ -764,6 +774,7 @@ impl App {
         if resume_card {
             self.resume_card_answered(accept);
         }
+        self.agent_reports_answered(accept);
         self.force_dirty = true;
     }
     /// The palette reached a `confirm` parameter: the card asks instead of a text box.

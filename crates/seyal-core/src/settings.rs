@@ -679,7 +679,14 @@ impl Runtime {
                     _ if !cfg.families.is_empty() => (cfg.families.clone(), "terminal-config"),
                     _ => (vec![], "default"),
                 };
-                let fallbacks = list(self_get(&st, "term.font_fallbacks").as_str().unwrap_or(""));
+                let mut fallbacks =
+                    list(self_get(&st, "term.font_fallbacks").as_str().unwrap_or(""));
+                // `term.font_fallback`: one more family, after the chain.
+                for extra in list(self_get(&st, "term.font_fallback").as_str().unwrap_or("")) {
+                    if !fallbacks.contains(&extra) {
+                        fallbacks.push(extra);
+                    }
+                }
                 let (size, size_source) = match explicit("term.font_size").and_then(|v| v.as_f64())
                 {
                     Some(n) => (n, "settings"),

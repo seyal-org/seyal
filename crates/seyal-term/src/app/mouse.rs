@@ -1333,6 +1333,7 @@ impl App {
             return;
         }
         self.form_release();
+        self.output_view_release();
         if self.settings_open() {
             self.settings_release();
             return;

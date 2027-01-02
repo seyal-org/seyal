@@ -151,6 +151,7 @@ impl App {
 
     /// Takes the worker's answers into the list the window draws from.
     pub(super) fn commands_take_replies(&mut self) {
+        self.output_take_reply();
         let replies: Vec<Reply> = self
             .commands
             .refresh

@@ -231,6 +231,8 @@ const STORES: &[&str] = &[
     "workflow-runs.json",
     "workflow-results",
     "workflow-trust.json",
+    // What a person wrote to agents and was not sent yet (`agents/waiting_store.rs`).
+    "waiting.json",
     "keybindings.json",
     "session-hwm",
     "layout-id-hwm",

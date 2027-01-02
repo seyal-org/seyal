@@ -12,6 +12,8 @@ const TERMINAL_INPUT: &[(&str, &str)] = &[
 
 // Exact statements that build display/export strings or paint placeholders.
 const GENERATED_TEXT: &[(&str, &str)] = &[
+    // One drawn piece of a finished command's output.
+    ("app/output_doc.rs", "last.text += &shown;"),
     (
         "connections.rs",
         r#"chip.label.push_str(" \u{b7} last saved");"#,

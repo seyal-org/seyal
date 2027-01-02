@@ -577,6 +577,36 @@ fn a_notice_is_claimed_once_across_restarts_of_the_same_state() {
 }
 
 #[test]
+fn a_notice_that_waits_is_kept_and_an_explicit_answer_ends_it() {
+    let dir = common::unique_dir("notice-later");
+    let file = dir.join("terminal-runtime.json");
+    let rt = Runtime::with_state(Some(file.clone()));
+    let ask = json!({"notice":"agent-reports","later_days":3});
+    assert_eq!(rt.call("notice.claim", ask.clone()).unwrap()["first"], true);
+    // A second window, or a restart, is not asked while the days run.
+    let again = Runtime::with_state(Some(file));
+    assert_eq!(
+        again.call("notice.claim", ask.clone()).unwrap()["first"],
+        false
+    );
+    assert_eq!(
+        again
+            .call(
+                "notice.claim",
+                json!({"notice":"agent-reports","settle":true})
+            )
+            .unwrap()["first"],
+        false
+    );
+    assert_eq!(again.call("notice.claim", ask).unwrap()["first"], false);
+    assert!(
+        again
+            .call("notice.claim", json!({"notice":"x","later_days":"soon"}))
+            .is_err()
+    );
+}
+
+#[test]
 fn only_the_initial_workspace_can_suppress_a_persistent_notice() {
     let dir = common::unique_dir("initial-workspace-notice");
     let rt = Runtime::with_state(Some(dir.join("layout.json")));

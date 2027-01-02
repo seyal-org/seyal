@@ -244,6 +244,21 @@ impl VtEngine {
                     zsh_marker: None,
                 });
             }
+            _ if payload.starts_with("T;") => {
+                // Bash names its command after the start mark. Only a command whose text is
+                // still unreported takes it; a shell that sent its text with the start keeps it.
+                let open = results.pending.as_ref().is_some_and(|p| {
+                    p.sealed.is_none()
+                        && matches!(p.command.text, Err(Omission::HistoryUnavailable))
+                });
+                if open {
+                    let text = command_text(&payload[2..]);
+                    results.reserve_text(text_len(&text));
+                    if let Some(pending) = results.pending.as_mut() {
+                        pending.command.text = text;
+                    }
+                }
+            }
             "E" => {
                 if let Some(pending) = results.pending.as_mut().filter(|p| p.sealed.is_none()) {
                     pending.sealed = pending.seal(&mut self.terminal, received_at);
@@ -1142,6 +1157,31 @@ mod tests {
         assert!(
             matches!(new.command_results(Query::Copy { id: Some(1), part: Part::Output }), Reply::Copy(c) if c.text == "previous")
         );
+    }
+
+    #[test]
+    fn a_later_command_text_fills_an_unreported_one_but_never_replaces_a_reported_one() {
+        let mut engine = VtEngine::new(80, 24).unwrap();
+        engine.enable_command_results("fixture".into());
+        let now = Instant::now();
+        engine.command_report("C;!history", now);
+        engine.command_report("T;echo%20hi", now);
+        engine.command_report("T;other", now);
+        engine.feed(b"hi\r\n");
+        engine.command_report("D;0", now);
+        engine.command_report("C;first", now);
+        engine.command_report("T;second", now);
+        engine.command_report("D;0", now);
+        engine.command_report("T;late", now);
+        let text = |id| match engine.command_results(Query::Copy {
+            id: Some(id),
+            part: Part::Command,
+        }) {
+            Reply::Copy(c) => c.text,
+            _ => String::new(),
+        };
+        assert_eq!(text(1), "echo hi");
+        assert_eq!(text(2), "first");
     }
 
     #[test]
