@@ -441,6 +441,9 @@ impl App {
         if self.overlay == Overlay::OutputView {
             self.commands.output = None;
         }
+        if self.overlay == Overlay::Workflows && next != Overlay::Workflows {
+            self.workflows_left();
+        }
         if matches!(self.overlay, Overlay::ConnectionsView | Overlay::ReviewView) {
             let dialog = matches!(next, Overlay::Confirm | Overlay::Palette | Overlay::Paste);
             if !(self.cx.under == Some(self.overlay) && dialog) {

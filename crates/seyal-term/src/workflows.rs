@@ -14,6 +14,8 @@ mod ask_input;
 #[cfg(test)]
 #[path = "workflows/ask_tests.rs"]
 mod ask_tests;
+#[path = "workflows/lines.rs"]
+mod lines;
 #[path = "workflows/list.rs"]
 mod list;
 #[path = "workflows/list_draw.rs"]

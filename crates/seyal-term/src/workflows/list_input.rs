@@ -21,6 +21,10 @@ impl App {
         if self.workflows.form.is_some() {
             return self.workflows_form_key(key, text);
         }
+        if self.workflows.starting() && named != Some(NamedKey::Escape) {
+            // A run is on its way: nothing is edited, and Return cannot start it twice.
+            return true;
+        }
         if let Some(menu) = &self.workflows.menu {
             let (item, selected) = (menu.item, menu.selected);
             let count = self
@@ -142,7 +146,7 @@ impl App {
         if self.workflows.form.is_some() {
             return self.workflows_form_text(text);
         }
-        if self.workflows.menu.is_some() {
+        if self.workflows.menu.is_some() || self.workflows.starting() {
             return;
         }
         let Ok(line) = form::field_line(text) else {
@@ -246,7 +250,10 @@ impl App {
                 -(p.y / f64::from(kit::ROW_TWO_LINE)).round() as isize
             }
         };
-        if lines == 0 || self.workflows.menu.is_some() || self.workflows.form.is_some() {
+        if self.workflows.form.is_some() {
+            return self.workflows_form_scroll(lines);
+        }
+        if lines == 0 || self.workflows.menu.is_some() {
             return;
         }
         let total = model::lines(&self.workflows.items).len();

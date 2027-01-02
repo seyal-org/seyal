@@ -22,7 +22,10 @@ const LABEL: f32 = 20.0;
 const BLOCK: f32 = LABEL + kit::FIELD_HEIGHT + 10.0;
 const STEP: f32 = 22.0;
 const FOOT: f32 = 56.0;
-const SENTENCE: f32 = 38.0;
+/// How wide one character of the commands is drawn, in points at 13 pt.
+const CELL: f32 = 8.6;
+/// The most lines of the commands the box shows at once; more scroll.
+const MOST_LINES: usize = 12;
 /// Most choices a tray of segments holds; more are stepped through.
 const SEGMENTS_MAX: usize = 4;
 
@@ -43,6 +46,12 @@ pub(super) struct Layout {
     pub(super) code: UiRect,
     /// How many of the commands the box has room for (the last line may say "and n more").
     pub(super) lines: usize,
+    /// How many characters a line of the commands takes.
+    pub(super) cols: usize,
+    /// The first display line shown.
+    pub(super) scroll: usize,
+    /// How many display lines there are in all.
+    pub(super) total: usize,
     pub(super) sentence: Option<UiRect>,
     pub(super) foot: UiRect,
     pub(super) controls: Vec<(UiRect, Hit)>,
@@ -70,10 +79,25 @@ impl Layout {
         let w = (width - 32.0).clamp(0.0, 720.0);
         let (left, top) = super::list_draw::origin(width, height, w, anchor);
         let room = (height - top - 12.0).max(0.0);
-        let shown_commands = form.commands.as_ref().unwrap_or(&form.template).len();
-        let sentence =
-            form.sentence().is_some() || form.wrong.as_ref().is_some_and(|w| w.0.is_none());
-        let sentence_h = if sentence { SENTENCE } else { 0.0 };
+        let inner_w = (w - 2.0 * PAD).max(0.0);
+        // A character of the commands is about this wide (the terminal's face is a little
+        // narrower); a line is cut at the width the box has, so no character is ever hidden.
+        let cols = (((inner_w - 54.0) / CELL).floor().max(8.0)) as usize;
+        let shown_lines = super::lines::display(form.commands_now(), cols).len();
+        let said = match (&form.wrong, form.sentence()) {
+            (Some((None, wrong)), _) => Some(wrong.clone()),
+            (_, Some((text, _))) => Some(text),
+            _ => None,
+        };
+        let sentence = said.is_some();
+        let sentence_lines = said.as_deref().map_or(0, |text| {
+            kit::wrap_lines(text, inner_w, 12.5, 4).len().max(1)
+        });
+        let sentence_h = if sentence {
+            sentence_lines as f32 * 17.0 + 8.0
+        } else {
+            0.0
+        };
         // Core's words on why it cannot show the commands get a line of their own.
         let note_h = if form.unavailable.is_some() {
             STEP
@@ -81,7 +105,7 @@ impl Layout {
             0.0
         };
         let mut fields = form.fields.len();
-        let mut lines = shown_commands.max(1);
+        let mut lines = shown_lines.clamp(1, MOST_LINES);
         let total = |fields: usize, lines: usize| {
             HEAD + fields as f32 * BLOCK
                 + LABEL
@@ -156,7 +180,7 @@ impl Layout {
             lines as f32 * STEP + note_h + 16.0,
         ];
         y = code[1] + code[3] + 4.0;
-        let sentence_rect = sentence.then(|| [card[0] + PAD, y + 2.0, inner, SENTENCE - 4.0]);
+        let sentence_rect = sentence.then(|| [card[0] + PAD, y + 2.0, inner, sentence_h - 4.0]);
         let foot = [card[0], card[1] + card[3] - FOOT, w, FOOT];
         let run_label = form.run_label();
         let run_w = kit::button_width(&run_label, Some("\u{21a9}"), false);
@@ -189,6 +213,9 @@ impl Layout {
             code_label,
             code,
             lines,
+            cols,
+            scroll: form.scroll.min(shown_lines.saturating_sub(lines)),
+            total: shown_lines,
             sentence: sentence_rect,
             foot,
             controls,
@@ -270,7 +297,10 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     for (index, label, control) in &layout.fields {
         draw_field(app, scene, form, *index, *label, *control, &layout, colors);
     }
-    let place = form.place.clone();
+    let place = match (&form.pane_name, form.can_type) {
+        (Some(pane), true) => format!("{}. Type It: the prompt of {pane}", form.place),
+        _ => form.place.clone(),
+    };
     let head = "What will run";
     words(scene, layout.code_label, head, colors.text, 12.5, true);
     words(
@@ -335,7 +365,9 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
         );
     }
     if let Some(rect) = layout.rect(&Hit::Run) {
-        let busy = app.workflows.busy() && !matches!(app.workflows.pending, Some((_, Op::Check)));
+        let busy = (app.workflows.busy() && !matches!(app.workflows.pending, Some((_, Op::Check))))
+            || !form.readable()
+            || form.starting;
         kit::pill_button(
             scene,
             rect,
@@ -500,36 +532,25 @@ fn draw_commands(form: &Form, scene: &mut UiScene, layout: &Layout, colors: Chro
         radii: [11.0; 4],
         ..UiShape::default()
     });
-    let commands = form.commands.as_ref().unwrap_or(&form.template);
     let faint = tokens::text_tertiary(colors.dark);
     let fresh = form.commands.is_some() && form.fresh;
-    for (i, command) in commands.iter().enumerate() {
+    let lines = form.display();
+    let shown = lines.iter().skip(layout.scroll).take(layout.lines);
+    for (i, line) in shown.enumerate() {
         let top = y + 8.0 + i as f32 * STEP;
-        if i + 1 == layout.lines && commands.len() > layout.lines {
+        if line.first {
             words(
                 scene,
-                [x + 14.0, top, w - 28.0, STEP],
-                format!("\u{2026} and {} more", commands.len() - i),
+                [x + 14.0, top, 22.0, STEP],
+                format!("{}", line.step + 1),
                 faint,
                 12.0,
                 false,
             );
-            break;
         }
-        if i >= layout.lines {
-            break;
-        }
-        words(
-            scene,
-            [x + 14.0, top, 22.0, STEP],
-            format!("{}", i + 1),
-            faint,
-            12.0,
-            false,
-        );
         scene.text(crate::app::gpu::UiText {
             rect: [x + 40.0, top, w - 54.0, STEP],
-            text: text_safe::clean(&kit::fit_end(command, 13.0, kit::Weight::Regular, w - 54.0)),
+            text: line.text.clone(),
             color: if fresh {
                 colors.text
             } else {
@@ -539,6 +560,19 @@ fn draw_commands(form: &Form, scene: &mut UiScene, layout: &Layout, colors: Chro
             mono: true,
             must_fit: true,
             ..Default::default()
+        });
+    }
+    // Where the box is in the commands: a bar at its right edge when there is more than it holds.
+    if layout.total > layout.lines && layout.total > 0 {
+        let track = [x + w - 8.0, y + 8.0, 3.0, layout.lines as f32 * STEP];
+        let thumb_h = (track[3] * layout.lines as f32 / layout.total as f32).max(12.0);
+        let span = track[3] - thumb_h;
+        let at = span * layout.scroll as f32 / (layout.total - layout.lines).max(1) as f32;
+        scene.shape(UiShape {
+            rect: [track[0], track[1] + at, track[2], thumb_h],
+            fill: faint,
+            radii: [1.5; 4],
+            ..UiShape::default()
         });
     }
     let _ = h;
@@ -588,11 +622,23 @@ pub(super) fn accessible(form: &Form) -> panels::AccessiblePanel {
             form.focus == i,
         ));
     }
-    let commands = form.commands.as_ref().unwrap_or(&form.template);
-    for (i, command) in commands.iter().enumerate() {
+    for (i, command) in form.commands_now().iter().enumerate() {
+        // Every line of it, with the marks that make the hidden visible.
+        let lines: Vec<String> =
+            super::lines::display(std::slice::from_ref(command), usize::MAX / 2)
+                .into_iter()
+                .map(|l| l.text)
+                .collect();
         rows.push((
             A11Y + 0x100 + i as u64,
-            format!("Step {}: {command}", i + 1),
+            format!("Step {}: {}", i + 1, lines.join(" ")),
+            false,
+        ));
+    }
+    if form.must_read() && !form.readable() {
+        rows.push((
+            A11Y + 6,
+            "Read to the end first. Show more of the commands".to_owned(),
             false,
         ));
     }
@@ -635,6 +681,7 @@ impl App {
         match node.checked_sub(A11Y) {
             Some(3) => self.workflows_form_run(true),
             Some(4) => self.workflows_form_run(false),
+            Some(6) => self.workflows_form_scroll(12),
             Some(n) if (0x10..0x100).contains(&n) => {
                 let at = (n - 0x10) as usize;
                 if let Some(form) = &mut self.workflows.form

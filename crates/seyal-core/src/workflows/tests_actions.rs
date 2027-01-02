@@ -644,3 +644,35 @@ fn workflow_actions_list_names_what_each_workflow_asks_for() {
         json!([{"name":"version","kind":"text"},{"name":"token","kind":"secret"}])
     );
 }
+
+#[test]
+fn pinning_a_workflow_changes_neither_its_revision_nor_its_trust_nor_its_last_answers() {
+    let rt = Runtime::new();
+    let source = "name = 'Pin me'\nplace = 'mac'\n[[prompts]]\nname = 'v'\nkind = 'text'\n[[steps]]\ncommand = 'printf {{v}}'\n";
+    let saved = rt
+        .call("workflow.save", json!({"id":"pin","source":source}))
+        .unwrap();
+    let pinned_source = source.replace("place = 'mac'\n", "place = 'mac'\npinned = true\n");
+    let pinned = rt
+        .call(
+            "workflow.save",
+            json!({"id":"pin","source":pinned_source,"revision":saved["revision"]}),
+        )
+        .unwrap();
+    assert_eq!(
+        pinned["revision"], saved["revision"],
+        "a pin is not a change"
+    );
+    assert_eq!(
+        rt.call("workflow.list", json!({})).unwrap()["items"][0]["pinned"],
+        true
+    );
+    // A change to what it runs is one.
+    let changed = rt
+        .call(
+            "workflow.save",
+            json!({"id":"pin","source":pinned_source.replace("printf", "echo"),"revision":pinned["revision"]}),
+        )
+        .unwrap();
+    assert_ne!(changed["revision"], saved["revision"]);
+}

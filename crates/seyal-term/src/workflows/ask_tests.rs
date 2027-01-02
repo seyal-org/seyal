@@ -100,6 +100,8 @@ fn the_button_and_the_sentence_say_what_will_happen_on_a_protected_place() {
     let mut f = form(json!({}));
     assert_eq!(f.run_label(), "Run");
     f.needs_review = true;
+    assert_eq!(f.run_label(), "Read to the end first");
+    f.read_end = true;
     assert_eq!(f.run_label(), "Run After Reading");
     f.needs_review = false;
     f.protected = vec!["orders-db".into()];
@@ -421,5 +423,293 @@ mod window {
         let index = app.workflows.selected;
         app.workflows_read(index, Purpose::Card);
         assert!(app.workflows.form.is_some());
+    }
+}
+
+/// Blockers of the review of the card: what runs is what was read, and a run is never started twice.
+#[cfg(feature = "embedded")]
+mod review {
+    use super::*;
+    use crate::app::workflows::list::Op;
+
+    fn project_card(tag: &str, source: &str) -> (App, std::path::PathBuf) {
+        let (mut app, _) = app_with_real_tabs(1);
+        let project = crate::test_support::unique_dir(tag);
+        std::fs::create_dir_all(project.join(".seyal/workflows")).unwrap();
+        std::fs::write(project.join(".seyal/workflows/look.toml"), source).unwrap();
+        app.open_workflows(None);
+        app.workflows.project = Some(project.display().to_string());
+        app.workflows_list();
+        let at = app
+            .workflows
+            .items
+            .iter()
+            .position(|i| i.in_project)
+            .expect("listed");
+        app.workflows_activate(at);
+        assert!(app.workflows.form.is_some(), "{:?}", app.workflows.message);
+        (app, project)
+    }
+
+    fn texts(app: &App, w: f32, h: f32) -> Vec<String> {
+        let mut scene = crate::app::gpu::UiScene::default();
+        app.workflows_draw(&mut scene, w, h);
+        scene.texts().iter().map(|t| t.text.clone()).collect()
+    }
+
+    fn runs(app: &App) -> usize {
+        app.rt
+            .call("workflow.runs", json!({}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len()
+    }
+
+    /// Everything the box shows while it is scrolled from the top to the bottom.
+    fn seen_scrolling(app: &mut App, w: f32, h: f32) -> Vec<String> {
+        let mut seen = Vec::new();
+        for at in 0..200 {
+            app.workflows.form.as_mut().unwrap().scroll = at;
+            seen.extend(texts(app, w, h));
+        }
+        seen
+    }
+
+    #[test]
+    fn a_long_command_from_a_project_file_is_shown_whole_wrapped_to_its_tail() {
+        let source = format!(
+            "name = 'Look'\nplace = 'project'\n[[steps]]\ncommand = 'npm test{} ; touch HIDDENTAIL'\n",
+            " ".repeat(200)
+        );
+        let (mut app, dir) = project_card("rev-long", &source);
+        app.workflows_form_look();
+        let drawn = texts(&app, 1280.0, 760.0).join("");
+        assert!(
+            drawn.contains("HIDDENTAIL"),
+            "the tail was never shown: {drawn}"
+        );
+        assert_eq!(
+            app.workflows.form.as_ref().unwrap().run_label(),
+            "Run After Reading",
+            "all of it is on screen, so nothing is left to scroll to"
+        );
+        crate::test_support::remove_own(dir).unwrap();
+    }
+
+    #[test]
+    fn run_after_reading_waits_for_the_end_of_many_steps() {
+        let mut source = String::from("name = 'Look'\nplace = 'project'\n");
+        for i in 0..40 {
+            source.push_str(&format!("[[steps]]\ncommand = 'echo step{i}x'\n"));
+        }
+        let (mut app, dir) = project_card("rev-gate", &source);
+        assert_eq!(
+            app.workflows.form.as_ref().unwrap().run_label(),
+            "Read to the end first"
+        );
+        app.workflows_form_run(false);
+        assert_eq!(runs(&app), 0);
+        let said = app.workflows.form.as_ref().unwrap().wrong.clone();
+        assert!(said.is_some_and(|w| w.1.contains("Read to the end")));
+        assert!(
+            !app.workflows.form.as_ref().unwrap().starting,
+            "nothing was sent"
+        );
+        // A page at a time to the bottom: then it can go.
+        for _ in 0..20 {
+            let page = app.workflows_form_page_for_test();
+            app.workflows_form_scroll(page);
+        }
+        assert_eq!(
+            app.workflows.form.as_ref().unwrap().run_label(),
+            "Run After Reading"
+        );
+        crate::test_support::remove_own(dir).unwrap();
+    }
+
+    #[test]
+    fn a_line_break_is_a_line_and_hidden_characters_are_named() {
+        let (app, dir) = project_card(
+            "rev-lines",
+            "name = 'Look'\nplace = 'project'\n[[steps]]\ncommand = \"npm test # then\\ntouch SECONDLINE \\u202e x\"\n",
+        );
+        let drawn = texts(&app, 1280.0, 760.0);
+        assert!(
+            drawn.iter().any(|t| t == "npm test # then\u{21b5}"),
+            "{drawn:?}"
+        );
+        assert!(
+            drawn.iter().any(|t| t.contains("touch SECONDLINE")),
+            "{drawn:?}"
+        );
+        assert!(drawn.iter().any(|t| t.contains("<U+202E>")), "{drawn:?}");
+        crate::test_support::remove_own(dir).unwrap();
+    }
+
+    #[test]
+    fn forty_steps_are_all_reachable_and_the_small_window_scrolls_too() {
+        let mut source = String::from("name = 'Look'\nplace = 'project'\n");
+        for i in 0..40 {
+            source.push_str(&format!("[[steps]]\ncommand = 'echo step{i}x'\n"));
+        }
+        let (mut app, dir) = project_card("rev-many", &source);
+        for (w, h) in [(1280.0, 760.0), (760.0, 520.0), (480.0, 400.0)] {
+            app.workflows.form.as_mut().unwrap().scroll = 0;
+            let seen = seen_scrolling(&mut app, w, h);
+            for i in 0..40 {
+                assert!(
+                    seen.iter().any(|t| t.contains(&format!("echo step{i}x"))),
+                    "step {i} at {w}x{h}"
+                );
+            }
+        }
+        crate::test_support::remove_own(dir).unwrap();
+    }
+
+    #[test]
+    fn commands_that_all_fit_need_no_scrolling() {
+        let (app, dir) = project_card(
+            "rev-fit",
+            "name = 'Look'\nplace = 'project'\n[[steps]]\ncommand = 'true'\n",
+        );
+        let mut app = app;
+        app.workflows_form_look();
+        assert_eq!(
+            app.workflows.form.as_ref().unwrap().run_label(),
+            "Run After Reading"
+        );
+        crate::test_support::remove_own(dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_changes_while_the_card_is_open_is_read_again_and_nothing_is_sent() {
+        let (mut app, dir) = project_card(
+            "rev-changed",
+            "name = 'Look'\nplace = 'project'\n[[steps]]\ncommand = 'true'\n",
+        );
+        app.workflows_form_look();
+        std::fs::write(
+            dir.join(".seyal/workflows/look.toml"),
+            "name = 'Look'\nplace = 'project'\n[[steps]]\ncommand = 'touch CHANGED'\n",
+        )
+        .unwrap();
+        app.workflows_form_run(false);
+        let form = app.workflows.form.as_ref().expect("still the card");
+        assert!(form.changed, "the card says it changed");
+        assert_eq!(form.template, vec!["touch CHANGED".to_owned()]);
+        assert_eq!(runs(&app), 0, "nothing was sent");
+        assert!(
+            form.sentence()
+                .is_some_and(|(text, _)| text.contains("changed"))
+        );
+        crate::test_support::remove_own(dir).unwrap();
+    }
+
+    #[test]
+    fn a_key_while_a_run_is_on_its_way_cannot_start_a_second_run() {
+        let (mut app, _) = app_with_real_tabs(1);
+        app.rt
+            .call(
+                "workflow.save",
+                json!({"id": "say", "source": "name = 'Say it'\nplace = 'mac'\n[[prompts]]\nname = 'words'\nkind = 'text'\n[[steps]]\ncommand = 'printf %s {{words}}'\n"}),
+            )
+            .unwrap();
+        app.open_workflows(None);
+        app.workflows_activate(0);
+        app.workflows_form_text("x");
+        // The run is on its way: its request is pending and its answer has not come.
+        let id = cx::requests::next();
+        app.workflows.pending = Some((id, Op::FormRun));
+        app.workflows.form.as_mut().unwrap().starting = true;
+        assert_eq!(
+            app.workflows.form.as_ref().unwrap().run_label(),
+            "Starting\u{2026}"
+        );
+        app.workflows_form_text("y");
+        app.workflows_form_run(false);
+        app.workflows_form_scroll(1);
+        assert!(app.workflows_key(&WinitKey::Character("z".into()), Some("z")));
+        assert_eq!(app.workflows.form.as_ref().unwrap().fields[0].value, "x");
+        assert_eq!(app.workflows.pending.as_ref().map(|p| p.0), Some(id));
+        assert_eq!(runs(&app), 0);
+        // Esc puts the card away and keeps the request: the answer comes to a notice.
+        assert!(app.workflows_key(&WinitKey::Named(NamedKey::Escape), None));
+        assert!(app.workflows.form.is_none());
+        assert_eq!(app.workflows.pending.as_ref().map(|p| p.0), Some(id));
+        let mut reply = json!({"run_id": "r1", "steps": ["Running"]});
+        cx::requests::attach(
+            &mut reply,
+            &cx::requests::tag(super::super::list::OWNER, id),
+        );
+        assert!(app.workflows_answered("workflow.run", &reply));
+        assert!(app.workflows.pending.is_none());
+        assert!(
+            app.notices
+                .latest()
+                .is_some_and(|n| n.text.contains("started"))
+        );
+    }
+
+    #[test]
+    fn a_refusal_of_a_run_nobody_sees_is_a_notice_with_the_reason() {
+        let (mut app, _) = app_with_real_tabs(1);
+        app.open_workflows(None);
+        let id = cx::requests::next();
+        app.workflows.pending = Some((id, Op::Run(0)));
+        app.set_overlay(Overlay::None);
+        let mut reply = json!({"error": {"code": "denied", "message": "not allowed here"}});
+        cx::requests::attach(
+            &mut reply,
+            &cx::requests::tag(super::super::list::OWNER, id),
+        );
+        assert!(app.workflows_answered("workflow.run", &reply));
+        let notice = app.notices.latest().expect("a notice").text.clone();
+        assert!(notice.contains("not allowed here"), "{notice}");
+    }
+
+    #[test]
+    fn a_secret_is_dropped_when_another_surface_takes_the_place_of_the_card() {
+        let (mut app, _) = app_with_real_tabs(1);
+        app.rt
+            .call(
+                "workflow.save",
+                json!({"id": "sec", "source": "name = 'Sec'\nplace = 'mac'\n[[prompts]]\nname = 'token'\nkind = 'secret'\n[[steps]]\ncommand = 'true {{token}}'\n"}),
+            )
+            .unwrap();
+        app.open_workflows(None);
+        app.workflows_activate(0);
+        app.workflows_form_text("hunter2");
+        assert!(app.workflows.form.is_some());
+        app.set_overlay(Overlay::Palette);
+        assert!(
+            app.workflows.form.is_none(),
+            "the secret went with the card"
+        );
+    }
+
+    #[test]
+    fn pinning_a_project_workflow_keeps_it_trusted_and_its_last_answers() {
+        let (mut app, dir) = project_card(
+            "rev-pin",
+            "name = 'Look'\nplace = 'project'\n[[steps]]\ncommand = 'true'\n",
+        );
+        app.workflows_form_look();
+        app.workflows_form_run(false);
+        // Trusted by the run.
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while runs(&app) == 0 && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        app.overlay = Overlay::None;
+        app.popover_transition = None;
+        app.open_workflows(None);
+        app.workflows.project = Some(dir.display().to_string());
+        app.workflows_list();
+        app.workflows_choose(0, super::super::row_menu::Choice::Pin);
+        let item = &app.workflows.items[0];
+        assert!(item.pinned, "{:?}", app.workflows.message);
+        assert!(!item.needs_review, "a pin is not a change to look at");
+        crate::test_support::remove_own(dir).unwrap();
     }
 }

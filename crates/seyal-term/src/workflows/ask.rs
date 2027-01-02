@@ -131,6 +131,20 @@ pub(in crate::app) struct Form {
     pub(super) can_type: bool,
     /// The reply of the last `workflow.check` is for what is typed now.
     pub(super) fresh: bool,
+    /// The pane Type It would put the line in, by its name.
+    pub(super) pane_name: Option<String>,
+    /// The run is on its way: nothing changes and nothing is sent again until Core answers.
+    pub(super) starting: bool,
+    /// The first line of the commands that shows, and how wide a line is (set by the layout).
+    pub(super) scroll: usize,
+    pub(super) cols: usize,
+    /// The end of the commands has been on screen, for these commands.
+    pub(super) read_end: bool,
+    read_key: Option<u64>,
+    /// After a look at the file: send the run (`Some(false)`) or Type It (`Some(true)`).
+    pub(super) then: Option<bool>,
+    /// The file changed while the card was open.
+    pub(super) changed: bool,
 }
 
 impl Form {
@@ -195,6 +209,14 @@ impl Form {
             place,
             can_type,
             fresh: false,
+            pane_name: None,
+            starting: false,
+            scroll: 0,
+            cols: 80,
+            read_end: false,
+            read_key: None,
+            then: None,
+            changed: false,
         }
     }
 
@@ -258,12 +280,69 @@ impl Form {
     /// What is typed changed: the commands shown and any question asked are out of date.
     pub(super) fn edited(&mut self) {
         self.fresh = false;
+        self.changed = false;
+        self.then = None;
         self.token = None;
         self.wrong = None;
     }
 
+    /// The commands as they are now: Core's rendering, else as written.
+    pub(super) fn commands_now(&self) -> &[String] {
+        self.commands.as_deref().unwrap_or(&self.template)
+    }
+
+    /// Every line of them, as drawn.
+    pub(super) fn display(&self) -> Vec<super::lines::Line> {
+        super::lines::display(self.commands_now(), self.cols)
+    }
+
+    /// A file nobody has looked at, or a protected place: the commands are read to the end
+    /// before Run can go.
+    pub(super) fn must_read(&self) -> bool {
+        self.needs_review || !self.protected.is_empty()
+    }
+
+    /// Which commands, of which revision, were last on screen.
+    fn commands_key(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        self.revision.hash(&mut hash);
+        self.commands_now().hash(&mut hash);
+        hash.finish()
+    }
+
+    /// New commands (another value, another file): reading starts again.
+    pub(super) fn commands_moved(&mut self) {
+        let key = self.commands_key();
+        if self.read_key != Some(key) {
+            self.read_key = Some(key);
+            self.read_end = false;
+            self.scroll = 0;
+        }
+    }
+
+    /// `visible` lines show from `scroll`: the end is on screen when they reach the last.
+    pub(super) fn looked(&mut self, visible: usize) {
+        let total = self.display().len();
+        self.scroll = self.scroll.min(total.saturating_sub(visible));
+        if self.scroll + visible >= total {
+            self.read_end = true;
+        }
+    }
+
+    /// Run may go: nothing has to be read, or it has been read to the end.
+    pub(super) fn readable(&self) -> bool {
+        !self.must_read() || (self.read_end && !self.changed)
+    }
+
     /// What the button that runs it says will happen.
     pub(super) fn run_label(&self) -> String {
+        if self.starting {
+            return "Starting\u{2026}".to_owned();
+        }
+        if !self.readable() {
+            return "Read to the end first".to_owned();
+        }
         match (
             self.protected.first(),
             self.token.is_some(),
@@ -303,9 +382,15 @@ impl Form {
                 false,
             ));
         }
+        if self.changed {
+            return Some((
+                "The file changed while you looked at it. Read the commands again.".to_owned(),
+                true,
+            ));
+        }
         self.needs_review.then(|| {
             (
-                "This workflow came from a project file that is new or has changed. Read the commands; Run After Reading accepts them."
+                "This workflow came from a project file that is new or has changed. Read every line of it, to the end; Run After Reading accepts them."
                     .to_owned(),
                 false,
             )
@@ -329,23 +414,56 @@ impl App {
                 .then_some(&item.project)
                 .and_then(Option::as_ref),
         );
-        let form = Form::read(item.selector(), item.in_project, place, body);
+        let mut form = Form::read(item.selector(), item.in_project, place, body);
+        form.pane_name = self
+            .workflows
+            .session
+            .as_ref()
+            .and_then(|s| self.views.iter().find(|v| v.session == *s))
+            .map(|v| self.pane_title(&v.pane));
+        form.commands_moved();
         self.workflows.form = Some(form);
         self.workflows.message = None;
+        self.workflows_form_look();
         self.workflows_check();
     }
 
     /// Asks Core what the commands are for what is typed now.
     pub(in crate::app) fn workflows_check(&mut self) {
+        self.workflows_check_for(false);
+    }
+
+    /// `workflow.check`; for Type It it names the pane, so that the commands are quoted for the
+    /// shell that will get them.
+    fn workflows_check_for(&mut self, typing: bool) {
         let Some(form) = &self.workflows.form else {
             return;
         };
         let mut params = form.selector.clone();
         params["answers"] = form.answers();
-        if let Some(cwd) = self.workflows.cwd.as_ref().filter(|_| !form.in_project) {
-            params["cwd"] = json!(cwd);
+        match (&self.workflows.session, typing) {
+            (Some(session), true) => params["session"] = json!(session),
+            _ => {
+                if let Some(cwd) = self.workflows.cwd.as_ref().filter(|_| !form.in_project) {
+                    params["cwd"] = json!(cwd);
+                }
+            }
         }
         self.workflows_send("workflow.check", Op::Check, params);
+    }
+
+    /// The window of lines the commands box shows, read from the layout as it is now.
+    pub(in crate::app) fn workflows_form_look(&mut self) {
+        let Some(layout) = super::ask_draw::Layout::for_app(self) else {
+            return;
+        };
+        if let Some(form) = &mut self.workflows.form {
+            if form.cols != layout.cols {
+                form.cols = layout.cols;
+                form.commands_moved();
+            }
+            form.looked(layout.lines);
+        }
     }
 
     pub(super) fn workflows_checked(&mut self, body: &Value) {
@@ -353,9 +471,10 @@ impl App {
             return;
         };
         let preview = &body["preview"];
+        // Exactly what Core renders: the card makes every character of it visible itself.
         form.commands = preview["commands"].as_array().map(|all| {
             all.iter()
-                .filter_map(|c| c.as_str().map(text_safe::clean))
+                .filter_map(|c| c.as_str().map(str::to_owned))
                 .collect()
         });
         form.unavailable = preview["unavailable"].as_str().map(text_safe::clean);
@@ -367,19 +486,48 @@ impl App {
             .map(text_safe::clean)
             .collect();
         form.needs_review = body["needs_review"] == true;
-        if let Some(revision) = body["revision"].as_str() {
+        let mut moved = false;
+        if let Some(revision) = body["revision"].as_str()
+            && revision != form.revision
+        {
+            // The file changed under the card: what was read is no longer what would run.
             form.revision = revision.to_owned();
+            form.template = body["steps"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|step| step["command"].as_str().map(str::to_owned))
+                .collect();
+            form.changed = true;
+            moved = true;
         }
         form.fresh = true;
+        form.commands_moved();
+        let then = form.then.take();
+        self.workflows_form_look();
+        // A run that waited for this look goes on when nothing moved under it.
+        if let Some(type_only) = then
+            && !moved
+        {
+            self.workflows_form_send(type_only);
+        }
     }
 
     /// Return on the card, or its Run button; `type_only` is Type It, Do Not Run.
     pub(in crate::app) fn workflows_form_run(&mut self, type_only: bool) {
-        if self.workflows.busy() {
+        if self.workflows.starting() {
             return;
         }
-        let session = self.workflows.session.clone();
-        let cwd = self.workflows.cwd.clone();
+        let checking = matches!(self.workflows.pending, Some((_, Op::Check)));
+        self.workflows_form_look();
+        if let Some(form) = &mut self.workflows.form
+            && form.changed
+        {
+            // A press after the card said the file changed: that was read, nothing is sent.
+            form.changed = false;
+            self.force_dirty = true;
+            return;
+        }
         let Some(form) = &mut self.workflows.form else {
             return;
         };
@@ -392,9 +540,37 @@ impl App {
             self.force_dirty = true;
             return;
         }
-        if !form.fresh {
-            // What is shown is not what would run: look again first.
-            self.workflows_check();
+        if checking {
+            // The commands are being looked at again: say so, and do not send anything.
+            form.wrong = Some((None, "Checking the commands\u{2026}".into()));
+            self.force_dirty = true;
+            return;
+        }
+        if !form.readable() {
+            form.wrong = Some((None, "Read to the end of the commands first".into()));
+            self.force_dirty = true;
+            return;
+        }
+        if !form.fresh || form.must_read() || type_only {
+            // What is shown must be what would run: look again (for Type It, with the pane, so
+            // the quoting fits its shell), and for a file to read, look at the file once more.
+            form.then = Some(type_only);
+            form.fresh = false;
+            self.workflows_check_for(type_only);
+            return;
+        }
+        self.workflows_form_send(type_only);
+    }
+
+    /// The run, or Type It, goes to Core: the card is as it was looked at.
+    fn workflows_form_send(&mut self, type_only: bool) {
+        let session = self.workflows.session.clone();
+        let cwd = self.workflows.cwd.clone();
+        let Some(form) = &mut self.workflows.form else {
+            return;
+        };
+        if !form.readable() {
+            form.wrong = Some((None, "Read to the end of the commands first".into()));
             return;
         }
         let params = if type_only {
@@ -406,6 +582,8 @@ impl App {
         } else {
             form.run_params(cwd.as_deref(), None)
         };
+        form.starting = true;
+        form.wrong = None;
         self.workflows_send("workflow.run", Op::FormRun, params);
     }
 
@@ -417,6 +595,7 @@ impl App {
         let Some(form) = &mut self.workflows.form else {
             return;
         };
+        form.starting = false;
         match body["review"].as_str() {
             Some("ask_production") => {
                 form.protected = body["protected_targets"]
@@ -450,6 +629,8 @@ impl App {
                 .filter(|f| about_value && !f.kind.chosen())
                 .map(|_| form.focus);
             form.wrong = Some((beside, error));
+            form.starting = false;
+            form.then = None;
         }
     }
 }

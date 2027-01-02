@@ -74,6 +74,11 @@ pub(in crate::app) struct State {
 }
 
 impl State {
+    /// A run is on its way to Core: nothing else is sent, edits wait, and its answer is kept.
+    pub(super) fn starting(&self) -> bool {
+        matches!(self.pending, Some((_, Op::Run(_) | Op::FormRun)))
+    }
+
     pub(super) fn busy(&self) -> bool {
         self.pending
             .as_ref()
@@ -158,14 +163,25 @@ impl App {
         if self.overlay == Overlay::Workflows {
             self.set_overlay(Overlay::None);
         }
-        self.workflows.pending = None;
+        // A run on its way keeps its request: its answer says, in a notice, that it started.
+        if !self.workflows.starting() {
+            self.workflows.pending = None;
+        }
         self.workflows.menu = None;
-        // What was typed, a secret included, goes with the card.
-        self.workflows.form = None;
         self.force_dirty = true;
     }
 
+    /// The overlay is being left, by whatever way: what was typed, a secret included, goes with
+    /// the card, so no way of closing has to remember to drop it.
+    pub(in crate::app) fn workflows_left(&mut self) {
+        self.workflows.form = None;
+    }
+
     pub(super) fn workflows_send(&mut self, action: &str, op: Op, params: Value) {
+        // A run on its way is the one request that stays; nothing replaces it.
+        if self.workflows.starting() {
+            return;
+        }
         let id = cx::requests::next();
         self.workflows.pending = Some((id, op));
         self.force_dirty = true;
@@ -290,12 +306,26 @@ impl App {
             .pending
             .clone()
             .filter(|(id, _)| cx::requests::answers(reply, OWNER, *id));
-        let (Some((_, op)), true) = (pending, self.overlay == Overlay::Workflows) else {
+        let Some((_, op)) = pending else {
             return true;
         };
+        // A list that is fading out is gone: what it waited for is told in a notice.
+        let live = self.overlay == Overlay::Workflows
+            && !matches!(self.popover_transition, Some((_, false)));
+        let body = cx::requests::body(reply);
+        // The card was put away while the run was on its way: a notice says how it went.
+        let unseen = matches!(op, Op::Run(_)) && !live
+            || matches!(op, Op::FormRun) && (!live || self.workflows.form.is_none());
+        if unseen {
+            self.workflows.pending = None;
+            self.workflows_run_unseen(body);
+            return true;
+        }
+        if !live {
+            return true;
+        }
         self.workflows.pending = None;
         self.force_dirty = true;
-        let body = cx::requests::body(reply);
         if let Some(error) = body["error"]["message"].as_str() {
             let error = text_safe::clean(error);
             match op {
@@ -334,6 +364,35 @@ impl App {
         }
         let _ = name;
         true
+    }
+
+    /// A run that was sent and whose card or list is gone: started, or why not.
+    fn workflows_run_unseen(&mut self, body: &Value) {
+        use crate::app::notices::Level;
+        let (level, text) = if let Some(error) = body["error"]["message"].as_str() {
+            (
+                Level::Error,
+                format!("The workflow did not start: {}", text_safe::clean(error)),
+            )
+        } else if body["review"].is_string() {
+            (
+                Level::Error,
+                "The workflow did not start: it asks first. Open Run a Workflow to go on."
+                    .to_owned(),
+            )
+        } else if body["typed"] == true {
+            (
+                Level::Transient,
+                "The line is at the prompt. Nothing ran.".to_owned(),
+            )
+        } else {
+            (
+                Level::Transient,
+                "The workflow started in a pane of its own.".to_owned(),
+            )
+        };
+        self.notices.push(level, &text, None, Instant::now());
+        self.force_dirty = true;
     }
 
     fn workflows_runs_answered(&mut self, reply: &Value) {

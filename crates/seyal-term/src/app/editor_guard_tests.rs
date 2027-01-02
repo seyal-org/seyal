@@ -22,6 +22,7 @@ const GENERATED_TEXT: &[(&str, &str)] = &[
     ("cx/scopes.rs", r#"row.spoken.push_str(", your default");"#),
     ("agent_ui.rs", r#"text.push_str(&format!(" ({detail})"));"#),
     ("workflows/model.rs", "text.push('\\n');"),
+    ("workflows/lines.rs", "text.push(BREAK);"),
     // A secret is typed with no editor on purpose: no selection, no undo history, no copy.
     ("workflows/ask_input.rs", "field.value.push_str(&line);"),
     ("workflows/ask_input.rs", "field.value.pop();"),

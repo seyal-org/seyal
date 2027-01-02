@@ -21,12 +21,35 @@ impl App {
             _ => None,
         };
         let count = self.workflows.form.as_ref().map_or(0, |f| f.fields.len());
+        let starting = self.workflows.starting();
         match named {
             Some(NamedKey::Escape) => {
-                // Back to the list; what was typed, a secret included, is dropped.
+                // Back to the list; what was typed, a secret included, is dropped. A run that
+                // is on its way is not: its answer comes to a notice.
                 self.workflows.form = None;
-                self.workflows.pending = None;
+                if !starting {
+                    self.workflows.pending = None;
+                }
                 self.force_dirty = true;
+                return true;
+            }
+            _ if starting => return true,
+            Some(NamedKey::PageDown) => {
+                let page = self.workflows_form_page();
+                self.workflows_form_scroll(page);
+                return true;
+            }
+            Some(NamedKey::PageUp) => {
+                let page = self.workflows_form_page();
+                self.workflows_form_scroll(-page);
+                return true;
+            }
+            Some(NamedKey::ArrowDown) if self.modifiers.alt_key() => {
+                self.workflows_form_scroll(1);
+                return true;
+            }
+            Some(NamedKey::ArrowUp) if self.modifiers.alt_key() => {
+                self.workflows_form_scroll(-1);
                 return true;
             }
             Some(NamedKey::Enter) => {
@@ -128,6 +151,9 @@ impl App {
 
     /// Typed or pasted text, into the field that has focus, as one line.
     pub(in crate::app) fn workflows_form_text(&mut self, text: &str) {
+        if self.workflows.starting() {
+            return;
+        }
         let Ok(line) = form::field_line(text) else {
             return;
         };
@@ -178,10 +204,42 @@ impl App {
 
     /// What is typed changed: the commands are rendered again.
     fn workflows_form_changed(&mut self) {
+        if self.workflows.starting() {
+            return;
+        }
         if let Some(form) = &mut self.workflows.form {
             form.edited();
         }
         self.workflows_check();
+        self.force_dirty = true;
+    }
+
+    /// How many lines a page of the commands box is.
+    fn workflows_form_page(&self) -> isize {
+        Layout::for_app(self).map_or(1, |l| l.lines.max(2) as isize - 1)
+    }
+
+    #[cfg(test)]
+    pub(super) fn workflows_form_page_for_test(&self) -> isize {
+        self.workflows_form_page()
+    }
+
+    /// Scrolls the commands box by `by` lines: wheel, keys, or a screen reader's press.
+    pub(in crate::app) fn workflows_form_scroll(&mut self, by: isize) {
+        let Some(layout) = Layout::for_app(self) else {
+            return;
+        };
+        if let Some(form) = &mut self.workflows.form {
+            if form.cols != layout.cols {
+                form.cols = layout.cols;
+                form.commands_moved();
+            }
+            let most = layout.total.saturating_sub(layout.lines) as isize;
+            form.scroll = (form.scroll as isize + by).clamp(0, most) as usize;
+            // The person moved: a file that changed has been looked at.
+            form.changed = false;
+            form.looked(layout.lines);
+        }
         self.force_dirty = true;
     }
 
@@ -202,6 +260,9 @@ impl App {
 
     /// A press while the card is up.
     pub(in crate::app) fn workflows_form_click(&mut self) {
+        if self.workflows.starting() {
+            return;
+        }
         let point = self.logical_pointer();
         let Some(layout) = Layout::for_app(self) else {
             return;

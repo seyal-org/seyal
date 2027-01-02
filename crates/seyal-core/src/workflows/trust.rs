@@ -11,6 +11,26 @@ pub(crate) enum TrustDecision {
     AskProduction,
     Ready,
 }
+/// The source without its top-level `pinned` line: pinning a workflow is not a change of what it
+/// runs, so it neither asks for a new look at a project file nor forgets the last answers.
+fn without_pin(source: &str) -> String {
+    let mut in_table = false;
+    let mut out = String::with_capacity(source.len());
+    for line in source.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with('[') {
+            in_table = true;
+        }
+        let pin = !in_table
+            && trimmed.starts_with("pinned")
+            && trimmed["pinned".len()..].trim_start().starts_with('=');
+        if !pin {
+            out.push_str(line);
+        }
+    }
+    out
+}
+
 impl Trust {
     /// The caller must pass the canonical project identity, not a display label or file basename.
     pub(crate) fn identity(workflow: &Workflow, project: &str) -> String {
@@ -21,7 +41,7 @@ impl Trust {
             Place::Mac => b"mac".as_slice(),
             Place::Project => b"project".as_slice(),
         });
-        hash.update(workflow.source().as_bytes());
+        hash.update(without_pin(workflow.source()).as_bytes());
         for step in workflow.steps() {
             hash.update((step.command.len() as u64).to_be_bytes());
             hash.update(step.command.as_bytes());
