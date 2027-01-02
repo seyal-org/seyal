@@ -152,6 +152,8 @@ workflows/actions.rs agents
 workflows/child.rs agents
 workflows/execute.rs agents
 workflows/library.rs agents
+workflows/pane_run.rs agents
+workflows/pane_tests.rs agents
 workflows/records.rs agents
 workflows/save_approval.rs agents
 workflows/target.rs agents

@@ -166,6 +166,19 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
             "live handoff is unavailable while a Kubernetes pane is live; use a cold restart",
         ));
     }
+    // A workflow run in its pane is followed by a worker of this process and its reports are
+    // read from a private directory; neither can cross to a successor.
+    if rt
+        .workflows
+        .pane_sessions()
+        .iter()
+        .any(|session| rt.session(session).is_some_and(|s| !s.snapshot().exited))
+    {
+        return Err(err(
+            "busy",
+            "live handoff is unavailable while a workflow run is live in a pane; use a cold restart",
+        ));
+    }
     if rt.state_lock_status() != "held" {
         return Err(err(
             "busy",
