@@ -1445,3 +1445,36 @@ fn the_selected_pod_keeps_its_whole_name_and_its_buttons_sit_below_it() {
         "the name is drawn whole"
     );
 }
+
+#[test]
+fn cmd_k_on_a_pod_lists_its_actions_and_a_choice_runs_on_that_pod() {
+    use winit::keyboard::ModifiersState;
+    let mut app = app();
+    pick_context(&mut app, "staging-eu");
+    load(&mut app);
+    answered(&mut app, "kube.pods", &pods_reply());
+    focus_on(&app, Focus::Pods(0));
+    press(&mut app, NamedKey::ArrowDown);
+    app.palette_actions_key = "cmd+k".into();
+    app.modifiers = ModifiersState::SUPER;
+    assert!(super::key(
+        &mut app,
+        Page::Kubernetes,
+        &WinitKey::Character("k".into())
+    ));
+    app.modifiers = ModifiersState::empty();
+    let menu = app
+        .pick
+        .as_ref()
+        .and_then(|p| p.menu.clone())
+        .expect("a menu");
+    let titles: Vec<&str> = menu.items.iter().map(|i| i.title.as_str()).collect();
+    assert_eq!(titles, ["Open Shell", "Show Logs", "Forward Port\u{2026}"]);
+    assert_eq!(menu.subject.id, "cache-0");
+    app.run_row_item(&menu, 1);
+    assert_eq!(launched(&app).last().unwrap().0, "kube.logs_pane");
+    assert_eq!(launched(&app).last().unwrap().1["pod"], "cache-0");
+}
+
+#[path = "kube_page_for_tests.rs"]
+pub(in crate::app) mod for_tests;

@@ -55,7 +55,7 @@ fn prod() -> Value {
 
 pub(in crate::app::cx) fn host(id: &str, label: &str, group: Option<&str>, extra: Value) -> Value {
     let mut host = json!({"host_id": id, "label": label, "host": format!("{label}.example"),
-        "user": "ops", "state": "disconnected", "forwards_open": 0, "favorite": false,
+        "user": "ops", "state": "disconnected", "connecting": false, "forwards_open": 0, "favorite": false,
         "group": group, "tags": [], "environment": null, "environment_label": null});
     for (key, value) in extra.as_object().into_iter().flatten() {
         host[key] = value.clone();
@@ -1422,4 +1422,9 @@ fn a_search_on_the_keys_page_resolves_no_host() {
     set_page(&mut app, Page::All);
     app.cx_text("x");
     assert!(read(&app) > before, "a host page still resolves the text");
+}
+
+/// What the view of saved hosts says when there are none, for the table of list states.
+pub(in crate::app) fn empty_hosts_words() -> Vec<String> {
+    spoken_rows(&opened_with(stub_with(Vec::new())))
 }

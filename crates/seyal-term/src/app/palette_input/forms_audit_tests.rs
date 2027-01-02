@@ -98,3 +98,91 @@ fn p20_swap_panes_offers_panes_not_ids() {
         "{swap:?}"
     );
 }
+
+/// P20 K1.2: the only actions that ask before they run, each with why. A new one that asks must
+/// be added here on purpose; deleting things Core can put back (`edit.undo`) is never on it.
+const MAY_ASK: &[(&str, &str)] = &[
+    // Ends a program that is running, or everything.
+    ("agent.close", "ends the agent's program"),
+    ("pane.terminate", "ends the pane's process"),
+    ("pane.close", "ends what runs in the pane"),
+    ("pane.close_others", "ends what runs in the other panes"),
+    ("tab.close", "ends what runs in the tab"),
+    ("tab.close_others", "ends what runs in the other tabs"),
+    ("workspace.close", "ends what runs in the workspace"),
+    ("core.stop", "quit and end all"),
+    ("resume.run", "starts a saved program again"),
+    // Resets or bulk deletes.
+    ("settings.reset", "reset all"),
+    ("history.clear", "bulk delete"),
+    ("session.clear", "bulk delete"),
+    ("session.reset", "reset the terminal"),
+    ("pane.timeline_clear", "bulk delete"),
+    ("capture.prune", "bulk delete"),
+    ("privacy.delete", "bulk delete"),
+    ("plugin.cleanup", "bulk delete"),
+    ("diagnostics.bundle", "collects private data"),
+    // Writes outside Seyal's own state, or gives access.
+    ("bridge.install", "changes another program's files"),
+    ("bridge.uninstall", "changes another program's files"),
+    ("hooks.install", "changes an agent's files"),
+    ("hooks.uninstall", "changes an agent's files"),
+    ("integration.hook_install", "changes an agent's files"),
+    ("integration.unregister", "removes an integration"),
+    ("skill.install", "changes an agent's files"),
+    ("host.import_ssh_config", "adds many hosts"),
+    ("host.install_key", "changes a server"),
+    ("git.trust", "gives an agent access"),
+    ("token.issue", "gives access"),
+    ("dispatch.policy", "lets tasks start by themselves"),
+    ("ship.commit", "changes the repository"),
+    ("ship.push", "sends work out"),
+    ("ship.pr", "sends work out"),
+    ("ship.merge", "sends work out"),
+    // Sends text to several panes, or opens a remote address.
+    ("pane.broadcast_text", "types into many panes"),
+    ("tab.broadcast", "types into many panes"),
+    ("pane.multifocus", "types into many panes"),
+    ("remote.open_url", "opens a remote address"),
+    ("remote.fetch_open", "opens a remote address"),
+    // These ask to confirm the value, not to protect something.
+    ("settings.set", "a setting that needs care"),
+    ("resume.recovery", "changes what reopens"),
+    ("buffer.paste", "pastes text"),
+    ("closed.reopen", "reconnects a host"),
+    ("closed.reopen_last", "reconnects a host"),
+    ("edit.undo", "an edit that needs confirming"),
+    ("edit.redo", "an edit that needs confirming"),
+];
+
+#[test]
+fn p20_only_the_listed_actions_ask_before_they_run() {
+    let (mut app, _) = app_with_real_tabs(2);
+    app.snapshot_mode = true;
+    let mut asking = Vec::new();
+    for offset in [0, 100, 200, 300] {
+        let reply = app.call(
+            "actions.search",
+            json!({"query":"","visibility":["primary","advanced","automation"],"catalogued":false,
+                "limit":100,"offset":offset}),
+        );
+        for r in reply["results"].as_array().into_iter().flatten() {
+            if form_build::asks_confirmation(r) || r["row"]["destructive"] == true {
+                asking.push(r["name"].as_str().unwrap_or("?").to_owned());
+            }
+        }
+    }
+    let allowed: Vec<&str> = MAY_ASK.iter().map(|(name, _)| *name).collect();
+    let extra: Vec<_> = asking
+        .iter()
+        .filter(|n| !allowed.contains(&n.as_str()))
+        .collect();
+    assert!(
+        extra.is_empty(),
+        "these ask but are not on the list: {extra:?}"
+    );
+    // Deleting what Core can put back again never asks.
+    for undoable in ["layout.template.delete", "host.remove", "workflow.delete"] {
+        assert!(!asking.iter().any(|n| n == undoable), "{undoable} asks");
+    }
+}

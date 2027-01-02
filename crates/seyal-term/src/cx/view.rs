@@ -54,7 +54,7 @@ mod reach_tests;
 mod tabs_tests;
 #[cfg(test)]
 #[path = "view_tests.rs"]
-pub(super) mod tests;
+pub(in crate::app) mod tests;
 
 pub(super) use a11y::keys as a11y_keys;
 pub(super) use a11y::{SHEET_ID, accessible, accessible_click};
@@ -1259,7 +1259,9 @@ pub(super) fn right_click(app: &mut App) {
                 panel::open_host_menu(app, &id, Some(point));
             }
         }
-        _ => {}
+        _ => {
+            super::kube_page::right_click(app, point);
+        }
     }
     unlit(app);
     panel::sync(app);

@@ -606,14 +606,103 @@ fn remove(app: &mut App, host: &Host) {
         app.announce(CLOSE_FIRST.to_owned());
         return;
     }
-    card(
-        app,
-        format!("Remove {}?", host.label),
-        "Its saved forwards are removed too. Nothing on the host changes.",
-        "host.remove",
-        json!({"host_id": host.id}),
-        "Remove Host",
-    );
+    // Undo puts the saved host back whole. What a removal ends for good (a connection, a
+    // running forward, a grant that names the host, the protection of a production server) is
+    // not silent: the question stays, and says what ends.
+    let ends = removal_ends(app, &host.id);
+    if !ends.is_empty() {
+        let mut detail =
+            String::from("Its saved forwards are removed too. Nothing on the host changes.");
+        for line in &ends {
+            detail.push(' ');
+            detail.push_str(line);
+        }
+        card(
+            app,
+            format!("Remove {}?", host.label),
+            &detail,
+            "host.remove",
+            json!({"host_id": host.id}),
+            "Remove Host",
+        );
+        return;
+    }
+    match view::panel_call(app, "host.remove", json!({"host_id": host.id})) {
+        Ok(reply) => {
+            if let Some(revision) = reply["undo_revision"].as_u64() {
+                app.offer_layout_undo(&host.label, revision);
+            }
+            view::reload(app);
+            app.force_dirty = true;
+        }
+        Err(e) => app.failed("Couldn\u{2019}t remove the host", e.message),
+    }
+}
+
+/// What removing saved host `id` ends for good, read fresh at the press (never from the list the
+/// window drew earlier, which another window, an agent or the command line may have changed).
+/// When anything cannot be read, or is not what is expected, the removal asks.
+pub(in crate::app) fn removal_ends(app: &mut App, id: &str) -> Vec<String> {
+    let mut ends = Vec::new();
+    let unknown = "Seyal could not check what the server is doing.";
+    let row = match view::panel_call(app, "host.list", json!({})) {
+        Ok(list) => list
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["host_id"] == id))
+            .cloned(),
+        Err(_) => None,
+    };
+    let Some(row) = row else {
+        return vec![unknown.to_owned()];
+    };
+    if row["environment_label"]["protected"] == true {
+        ends.push("This is a protected server.".to_owned());
+    }
+    match row["state"].as_str() {
+        Some("connected") => ends.push("Its connection closes.".to_owned()),
+        // Nothing is open. A failed one only has a record of failing.
+        Some("disconnected" | "failed" | "auth_failed") => {}
+        _ => ends.push(unknown.to_owned()),
+    }
+    // An attempt being made, by this window or by anybody, is cancelled by removal.
+    if row["connecting"] != false || app.conn.connecting.contains(id) {
+        ends.push("A connection being made is cancelled.".to_owned());
+    }
+    if row["forwards_open"].as_u64() != Some(0) {
+        ends.push("Its open forwards stop.".to_owned());
+    }
+    if app
+        .panels
+        .rows
+        .iter()
+        .any(|pane| pane.saved_host.as_ref().is_some_and(|host| host.id == id))
+    {
+        ends.push("Its open panes lose their connection.".to_owned());
+    }
+    match view::panel_call(app, "token.list", json!({})) {
+        Ok(grants) => match grants.as_array() {
+            Some(grants) => {
+                let named = grants.iter().any(|g| {
+                    g["hosts"]
+                        .as_array()
+                        .is_some_and(|hosts| hosts.iter().any(|h| h == id))
+                });
+                if named {
+                    ends.push(
+                        "An agent\u{2019}s access that names it ends, and Undo does not give it back."
+                            .to_owned(),
+                    );
+                }
+            }
+            None => ends.push(unknown.to_owned()),
+        },
+        Err(_) => ends.push(unknown.to_owned()),
+    }
+    // A service that keeps no edit history cannot bring it back.
+    if !app.service_keeps_undo() {
+        ends.push("Undo is not available, so it cannot be brought back.".to_owned());
+    }
+    ends
 }
 
 fn forward_agent(app: &mut App, host: &Host, record: &Record) {

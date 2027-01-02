@@ -29,6 +29,7 @@ pub(super) mod forward_form;
 pub(super) mod hosts;
 #[path = "kube_page.rs"]
 pub(super) mod kube_page;
+pub(super) use kube_page::run_pod_action;
 #[path = "pages.rs"]
 pub(super) mod pages;
 #[path = "panel.rs"]

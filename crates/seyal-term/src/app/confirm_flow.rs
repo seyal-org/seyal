@@ -27,6 +27,11 @@ impl App {
         let mut reply =
             result.unwrap_or_else(|e| json!({"error":{"code":e.code,"message":e.message}}));
         cx::requests::attach(&mut reply, asked);
+        #[cfg(test)]
+        if let Some(code) = reply["error"]["code"].as_str() {
+            super::app_commands::REFUSED
+                .with(|log| log.borrow_mut().push((name.to_owned(), code.to_owned())));
+        }
         if self.cx_answered(name, &reply) || self.worktree_form_complete(name, &reply) {
             return;
         }
@@ -47,6 +52,7 @@ impl App {
                 | pick::recently_closed::REOPEN
                 | pick::recently_closed::REOPEN_LAST
                 | "layout.template.delete"
+                | "host.remove"
         ) || (name == "theme.apply" && reply.get("error").is_some())
         {
             self.note_action_result(name, &reply);

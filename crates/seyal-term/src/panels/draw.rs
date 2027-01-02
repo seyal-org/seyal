@@ -733,12 +733,17 @@ pub(in crate::app) fn draw_workspace_menu_with(
                 | SidebarMenuAction::RenameTab
                 | SidebarMenuAction::CustomColor
                 | SidebarMenuAction::RenamePane => Leading::Glyph(Glyph::Pen),
-                SidebarMenuAction::ShowAgentChanges | SidebarMenuAction::ShowAgentRun => {
-                    Leading::Glyph(Glyph::Lines)
+                SidebarMenuAction::ShowAgentChanges
+                | SidebarMenuAction::ShowAgentRun
+                | SidebarMenuAction::ConfigureRecovery => Leading::Glyph(Glyph::Lines),
+                SidebarMenuAction::StopAgent | SidebarMenuAction::InterruptAgent => {
+                    Leading::Icon(Icon::Close)
                 }
-                SidebarMenuAction::MovePaneToTab | SidebarMenuAction::MoveTab => {
-                    Leading::Glyph(Glyph::Arrows)
-                }
+                SidebarMenuAction::RenameAgent => Leading::Glyph(Glyph::Pen),
+                SidebarMenuAction::PassToAgent => Leading::Glyph(Glyph::Arrows),
+                SidebarMenuAction::MovePaneToTab
+                | SidebarMenuAction::MoveTab
+                | SidebarMenuAction::GoToAgent => Leading::Glyph(Glyph::Arrows),
                 SidebarMenuAction::CopySelection
                 | SidebarMenuAction::PasteText
                 | SidebarMenuAction::FindInPane

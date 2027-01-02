@@ -244,6 +244,7 @@ impl Runtime {
             }
             "host.remove" => {
                 let prof = self.host(need(&p, "host_id")?)?;
+                let (removed_id, removed_label) = (prof.id.clone(), prof.label.clone());
                 self.apply_saved_host_history(Some(&prof), None)?;
                 let mut h = self.rx().edit_hosts()?;
                 h.profiles.retain(|x| x.id != prof.id);
@@ -260,7 +261,8 @@ impl Runtime {
                         json!({"host_id":prof.id,"state":"disconnected"}),
                     );
                 });
-                Ok(Value::Null)
+                // Says what was removed, so a client can name it in its Undo notice.
+                Ok(json!({"host_id": removed_id, "label": removed_label}))
             }
             "connections.environments" => Ok(self.environments_view()),
             "host.list" => {

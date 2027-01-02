@@ -18,7 +18,7 @@ use crate::sync::LockExt;
 #[derive(Default)]
 pub(crate) struct Connects {
     generation: HashMap<String, u64>,
-    running: HashMap<String, Vec<u64>>,
+    pub(crate) running: HashMap<String, Vec<u64>>,
 }
 
 impl Hosts {

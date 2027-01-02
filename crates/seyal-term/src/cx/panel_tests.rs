@@ -307,26 +307,51 @@ fn turning_agent_forwarding_on_asks_first_and_cancel_is_default() {
 }
 
 #[test]
-fn remove_is_disabled_while_panes_are_open_and_asks_otherwise() {
+fn remove_is_disabled_while_panes_are_open_and_a_protected_server_asks() {
     let mut app = on(stub(), "h1");
     give_pane(&mut app, "h1", "orders-db");
     press(&mut app, Stop::Remove);
     assert!(app.overlay == Overlay::ConnectionsView);
     assert!(app.confirm.is_none());
     assert!(spoken_rows(&app).contains(&"Remove\u{2026}, dimmed, Close panes first".to_owned()));
+    // A protected server keeps its question, and it says so.
     let mut app = on(stub(), "h1");
     press(&mut app, Stop::Remove);
-    let card = app.confirm.clone().expect("card");
+    let card = app.confirm.clone().expect("a protected server asks");
     assert_eq!(card.title, "Remove orders-db?");
-    assert_eq!(
-        card.detail,
-        "Its saved forwards are removed too. Nothing on the host changes."
-    );
-    assert_eq!(
-        (card.action.as_str(), card.label.as_str(), card.focus),
-        ("host.remove", "Remove Host", 0)
-    );
+    assert!(card.detail.contains("protected server"), "{}", card.detail);
     assert!(sent_named(&app, "host.remove").is_empty());
+    // One that nothing ends is removed at once; the notice offers Undo.
+    let mut app = on(stub(), "h4");
+    press(&mut app, Stop::Remove);
+    assert!(app.confirm.is_none(), "nothing ends, so it does not ask");
+    assert_eq!(sent_named(&app, "host.remove").len(), 1);
+}
+
+#[test]
+fn removing_asks_again_when_it_ends_a_forward_or_an_agents_access() {
+    let mut open = fleet_hosts();
+    open[3]["forwards_open"] = json!(1);
+    let mut app = on(stub_with(open), "h4");
+    press(&mut app, Stop::Remove);
+    let card = app.confirm.clone().expect("an open forward asks");
+    assert!(
+        card.detail.contains("open forwards stop"),
+        "{}",
+        card.detail
+    );
+    let stub = stub().with(
+        "token.list",
+        json!([{"token_id": "t1", "label": "bot", "hosts": ["h4"]}]),
+    );
+    let mut app = on(stub, "h4");
+    press(&mut app, Stop::Remove);
+    let card = app.confirm.clone().expect("a named grant asks");
+    assert!(
+        card.detail.contains("access that names it ends"),
+        "{}",
+        card.detail
+    );
 }
 
 #[test]
@@ -1106,3 +1131,49 @@ mod r17;
 
 #[path = "panel_keep_tests.rs"]
 mod keep;
+
+#[test]
+fn removing_reads_the_host_fresh_at_the_press_not_the_list_drawn_earlier() {
+    let mut app = on(stub_with(fleet_hosts()), "h4");
+    // After the view was drawn, something else connected the host and opened a forward.
+    let mut now = fleet_hosts();
+    now[3]["state"] = json!("connected");
+    now[3]["forwards_open"] = json!(1);
+    app.cx
+        .view
+        .stub
+        .as_mut()
+        .expect("the stand-in")
+        .replies
+        .insert("host.list".to_owned(), Ok(json!(now)));
+    press(&mut app, Stop::Remove);
+    let card = app.confirm.clone().expect("it asks");
+    assert!(card.detail.contains("connection closes"), "{}", card.detail);
+    assert!(sent_named(&app, "host.remove").is_empty());
+    // A connection being made by anybody counts, and so does a list that cannot be read.
+    let mut making = fleet_hosts();
+    making[3]["connecting"] = json!(true);
+    let mut app = on(stub_with(fleet_hosts()), "h4");
+    app.cx
+        .view
+        .stub
+        .as_mut()
+        .unwrap()
+        .replies
+        .insert("host.list".into(), Ok(json!(making)));
+    press(&mut app, Stop::Remove);
+    assert!(
+        app.confirm.is_some(),
+        "a connection being made is cancelled by removal"
+    );
+    let mut app = on(stub_with(fleet_hosts()), "h4");
+    app.cx
+        .view
+        .stub
+        .as_mut()
+        .unwrap()
+        .replies
+        .insert("host.list".into(), Ok(json!("odd")));
+    press(&mut app, Stop::Remove);
+    assert!(app.confirm.is_some(), "an answer that is not a list asks");
+}

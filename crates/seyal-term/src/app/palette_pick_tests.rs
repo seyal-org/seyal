@@ -2,6 +2,7 @@
 //! token, filters as you type, and runs the chosen one. The model's own rules are in `pick.rs`.
 
 use super::*;
+use crate::app::form::Control;
 use crate::app::keyboard::KeyInput;
 use crate::app::ui_tests::app_with_real_tabs;
 
@@ -426,7 +427,6 @@ fn p20_keeps_each_command_that_needs_its_original_controls() {
     let mut app = with_layouts(&[]);
     for (query, action) in [
         ("split pane automatically", "pane.split_auto"),
-        ("swap panes", "pane.swap"),
         ("send text to all panes", "pane.broadcast_text"),
         ("change pane icon", "pane.icon"),
         ("keep panes balanced", "tab.autobalance"),
@@ -440,7 +440,6 @@ fn p20_keeps_each_command_that_needs_its_original_controls() {
         ("new worktree", "worktree.create"),
         ("open agent browser", "browser.open"),
         ("install bridge", "bridge.install"),
-        ("preview terminal theme", "theme.preview"),
         ("undo theme preview", "theme.revert"),
         ("remove keyboard shortcut", "keys.unbind"),
     ] {
@@ -460,16 +459,10 @@ fn p20_keeps_each_command_that_needs_its_original_controls() {
     let at = search_for(&mut app, "remove keyboard shortcut", "keys.unbind");
     app.run_palette_entry(at);
     app.settle_palette();
-    let mut form = app.form.take().expect("shortcut removal form");
-    let chord = form
-        .fields
-        .iter_mut()
-        .find(|field| field.key == "chord")
-        .unwrap();
-    chord.text = "ctrl+b d".into();
-    assert!(form.validate());
-    assert_eq!(form.values()["chord"], "ctrl+b d");
-    app.run_form(form);
+    // The shortcuts you assigned are listed to choose from, not typed.
+    assert!(app.pick.is_some(), "a list of your shortcuts");
+    assert_eq!(titles(&app), ["ctrl+b d"]);
+    app.pick_key(&winit::keyboard::Key::Named(NamedKey::Enter), false);
     let keys = app.call("keys.list", json!({}));
     assert!(
         keys["bindings"]
@@ -656,6 +649,10 @@ fn p20_every_search_notice_opens_an_interactive_settings_control() {
         let Some(destination) = p["palette_destination"].as_str() else {
             continue;
         };
+        // A notice that names a menu or a chooser, not a Settings control, has its own test.
+        if !destination.starts_with("Settings") {
+            continue;
+        }
         let id = action["id"].as_str().unwrap();
         let title = p["title"].as_str().unwrap().trim_end_matches('…');
         let at = search_for(&mut app, title, id);
@@ -895,11 +892,18 @@ fn p20c_shortcut_editor_keeps_search_and_saved_palette_paths() {
     app.settle_palette();
     let mut form = app.form.take().expect("palette shortcut editor");
     assert_eq!(form.action, "keys.bind");
-    form.fields
+    // The command is chosen from the commands Seyal has, not typed as an id.
+    let command = form
+        .fields
         .iter_mut()
         .find(|field| field.key == "action")
-        .unwrap()
-        .text = "pane.swap".into();
+        .unwrap();
+    command.index = command
+        .options()
+        .iter()
+        .position(|choice| choice.value == "pane.swap")
+        .expect("Swap Panes is offered");
+    command.unset = false;
     form.fields
         .iter_mut()
         .find(|field| field.key == "chord")
@@ -1127,4 +1131,90 @@ fn a_theme_left_by_a_window_that_crashed_is_put_back_when_a_window_starts() {
     assert!(!rt.call("theme.list", json!({})).unwrap()["preview"].is_null());
     let _window = App::with_runtime(None, rt.clone());
     assert!(rt.call("theme.list", json!({})).unwrap()["preview"].is_null());
+}
+
+/// The control of field `key` of the form the command opened (alone in a pick list or with others).
+fn control_of(app: &App, key: &str) -> String {
+    // A form of one choice is shown as the list itself.
+    let Some(form) = app.form.as_ref() else {
+        assert!(app.pick.is_some(), "a form or a list");
+        return format!("pick:{}", app.filtered.len());
+    };
+    let field = form
+        .fields
+        .iter()
+        .find(|f| f.key == key)
+        .unwrap_or_else(|| panic!("no field {key}"));
+    match &field.control {
+        Control::Pick(options) => format!("pick:{}", options.len()),
+        Control::Choice(options) => format!("choice:{}", options.len()),
+        other => format!("{other:?}"),
+    }
+}
+
+#[test]
+fn p20_forms_that_asked_for_ids_and_words_offer_what_seyal_knows() {
+    let mut app = with_layouts(&[]);
+    app.call(
+        "host.add",
+        json!({"label":"orders-db","host":"orders.example","group":"Production","managed_control":false}),
+    );
+    for (query, action, key, minimum) in [
+        ("rename group", "host.rename_group", "from", 1),
+        ("let an agent tell seyal", "hooks.install", "agent", 1),
+        ("change keyboard shortcut", "keys.bind", "action", 20),
+    ] {
+        let at = search_for(&mut app, query, action);
+        app.run_palette_entry(at);
+        app.settle_palette();
+        let control = control_of(&app, key);
+        let count: usize = control
+            .strip_prefix("pick:")
+            .unwrap_or_else(|| panic!("{action}.{key} is {control}"))
+            .parse()
+            .unwrap();
+        assert!(count >= minimum, "{action}.{key}: {control}");
+        app.form = None;
+        app.pick = None;
+    }
+}
+
+#[test]
+fn p20_swap_panes_and_preview_theme_leave_search_and_name_where_to_go() {
+    let mut app = with_layouts(&[]);
+    // Every notice row leads somewhere: a Settings page, a command or the key list.
+    for action in app
+        .call("actions.list", json!({"presentation": true}))
+        .as_array()
+        .unwrap()
+        .clone()
+    {
+        let p = &action["presentation"];
+        if p["palette_destination"].is_null() {
+            continue;
+        }
+        let id = action["id"].as_str().unwrap();
+        let title = p["title"].as_str().unwrap().trim_end_matches('…');
+        let at = search_for(&mut app, title, id);
+        let row = app.filtered[at].clone();
+        assert!(
+            row["available"] == true
+                && (row["leads_to"].is_string() || row["settings_home"].is_string()),
+            "{id}: the notice leads nowhere: {row}"
+        );
+    }
+    for (query, action, says) in [
+        ("swap panes", "pane.swap", "Drag a pane"),
+        (
+            "preview terminal theme",
+            "theme.preview",
+            "Choose Terminal Theme",
+        ),
+    ] {
+        let at = search_for(&mut app, query, action);
+        let destination = app.filtered[at]["palette_destination"]
+            .as_str()
+            .unwrap_or("");
+        assert!(destination.contains(says), "{action}: {destination}");
+    }
 }

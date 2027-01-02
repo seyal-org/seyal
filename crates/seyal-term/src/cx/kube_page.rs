@@ -49,7 +49,7 @@ use namespaces::{open_suggestions, suggest_key};
 use paint::{draw_list, draw_panel};
 #[cfg(test)]
 #[path = "kube_page_tests.rs"]
-mod tests;
+pub(in crate::app) mod tests;
 #[cfg(test)]
 pub(in crate::app) fn wheel_probe() -> (String, Vec<String>) {
     tests::wheel_probe()
@@ -942,6 +942,65 @@ fn namespace_key(app: &mut App, key: &WinitKey) -> bool {
     true
 }
 
+/// ⌘K and a right press on pod `index`: its menu, the same list for both (`row_menu.rs`).
+fn open_pod_menu(app: &mut App, index: usize) -> bool {
+    let Some(context) = selected(app) else {
+        return false;
+    };
+    let Some(read) = listed(app, &context) else {
+        return false;
+    };
+    let Some(row) = read.rows.get(index).filter(|row| row.usable) else {
+        return false;
+    };
+    let menu = crate::app::panel_ctl::row_menu::pod_menu(&row.name, index);
+    app.cx.kube.0.borrow_mut().pod = index;
+    app.cx_keep_under();
+    app.open_window_menu(menu);
+    true
+}
+
+/// Runs a pod menu's item (`pod.shell`, `pod.logs`, `pod.forward`) on pod `index`.
+pub(in crate::app) fn run_pod_action(app: &mut App, index: usize, pod: &str, item: &str) {
+    // The pod the menu was about, by name: the list may have been read again since.
+    let at = selected(app)
+        .and_then(|context| listed(app, &context))
+        .and_then(|read| {
+            read.rows
+                .get(index)
+                .filter(|row| row.name == pod)
+                .map(|_| index)
+                .or_else(|| read.rows.iter().position(|row| row.name == pod))
+        });
+    let Some(index) = at else {
+        app.failed(
+            "Couldn\u{2019}t use that pod",
+            "The list changed. Choose the pod again.",
+        );
+        return;
+    };
+    app.cx.kube.0.borrow_mut().pod = index;
+    let act = match item {
+        "pod.shell" => Act::Shell,
+        "pod.logs" => Act::Logs,
+        _ => Act::Forward,
+    };
+    run(app, act, false);
+}
+
+/// A right press at `point`: on a pod row, its menu.
+pub(super) fn right_click(app: &mut App, point: [f32; 2]) -> bool {
+    let area = app.cx.kube.0.borrow().area;
+    let at = places(app, area);
+    match at.pod_at(point) {
+        Some(index) => {
+            focus_on(app, Focus::Pods(0));
+            open_pod_menu(app, index)
+        }
+        None => false,
+    }
+}
+
 pub(super) fn key(app: &mut App, _page: Page, key: &WinitKey) -> bool {
     follow_search(app);
     if suggest_key(app, key) {
@@ -1016,6 +1075,10 @@ pub(super) fn key(app: &mut App, _page: Page, key: &WinitKey) -> bool {
                 "f" => run(app, Act::Forward, false),
                 _ => return false,
             }
+        }
+        _ if app.is_actions_key(key) && matches!(focus, Focus::Pods(_)) => {
+            let pod = app.cx.kube.0.borrow().pod;
+            return pod != NO_POD && open_pod_menu(app, pod);
         }
         WinitKey::Named(NamedKey::Escape) if focus != Focus::List => {
             focus_on(app, Focus::List);

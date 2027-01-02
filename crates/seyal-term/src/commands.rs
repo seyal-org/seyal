@@ -242,6 +242,9 @@ impl App {
     /// A failed call: the catalogue title of the action, Core's message as the headline, the
     /// code behind a disclosure.
     pub(super) fn fail(&mut self, action: &str, code: &str, message: &str) {
+        #[cfg(test)]
+        super::app_commands::REFUSED
+            .with(|log| log.borrow_mut().push((action.to_owned(), code.to_owned())));
         // A service older than this window says so in words a person can act on.
         let message = super::cx::older_words(action, code).unwrap_or(message);
         if super::notices::is_no_neighbour(action, code, message) {
@@ -457,6 +460,11 @@ impl App {
             )
         {
             self.offer_layout_undo(name, revision);
+        }
+        if name == "host.remove"
+            && let Some(revision) = value["undo_revision"].as_u64()
+        {
+            self.offer_layout_undo(value["label"].as_str().unwrap_or("host"), revision);
         }
         if matches!(
             name,

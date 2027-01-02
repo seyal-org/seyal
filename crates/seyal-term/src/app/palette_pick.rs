@@ -35,6 +35,7 @@ pub(super) fn fetch_choices(
     worker: &mut super::dispatch::ServiceWorker,
     ask: &str,
     known_layout: bool,
+    cwd: Option<&str>,
     out: &mut Value,
 ) {
     if known_layout || ask == "layout.template.save" {
@@ -50,6 +51,7 @@ pub(super) fn fetch_choices(
             out[key] = worker.call(lookup, json!({})).unwrap_or(Value::Null);
         }
     }
+    super::form_build::choices::fetch(worker, ask, cwd, out);
     if ask == "settings.set" {
         out["settings"] = worker
             .call("settings.list", json!({"presentation":true, "limit":400}))

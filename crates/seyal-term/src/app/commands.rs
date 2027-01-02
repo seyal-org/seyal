@@ -5,6 +5,8 @@ use serde_json::json;
 thread_local! {
     /// The actions this thread's window launched, for tests that Return never acts at once.
     pub(in crate::app) static LAUNCHED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The actions Core refused this window's call for, with the code (tests only).
+    pub(in crate::app) static REFUSED: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 impl App {

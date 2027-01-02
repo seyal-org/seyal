@@ -1090,7 +1090,11 @@ impl GpuPainter {
 }
 
 pub(crate) async fn create_headless() -> Result<(GpuPainter, wgpu::AdapterInfo, bool), String> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let mut wanted = wgpu::InstanceDescriptor::new_without_display_handle();
+    // Debug names of objects (on in debug builds only) crash some versions of the system's Vulkan
+    // loader when several devices come and go at once, as they do in the tests.
+    wanted.flags.remove(wgpu::InstanceFlags::DEBUG);
+    let instance = wgpu::Instance::new(wanted);
     let adapter = instance
         .request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,

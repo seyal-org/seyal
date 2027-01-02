@@ -316,6 +316,9 @@ frozen-dirs
 # seyal-term/src/chrome/status.rs terminal
 # seyal-term/src/panel_ctl/agent_keys.rs terminal
 # seyal-term/src/panel_ctl/sidebar_size.rs terminal
+# seyal-term/src/panel_ctl/row_menu.rs terminal
+# seyal-term/src/panel_ctl/sidebar_actions.rs terminal
+# seyal-term/src/form_build/choices.rs terminal
 # seyal-term/src/panels/pane_rows.rs terminal
 # seyal-term/src/panels/right/activity_draw.rs terminal
 # seyal-term/src/panels/right/activity_groups.rs terminal

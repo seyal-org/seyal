@@ -41,6 +41,8 @@ pub(super) struct Item {
     pub destructive: bool,
     /// Why it cannot run now, when it cannot.
     pub unavailable: Option<String>,
+    /// The window's own item (`panel_ctl/row_menu.rs`): the same one the right-click menu lists.
+    pub own: Option<super::panels::SidebarMenuAction>,
 }
 
 /// The menu: the row and what it can do, in menu order.
@@ -82,6 +84,7 @@ impl Menu {
                     preset,
                     destructive: row.get("destructive") == Some(&json!(true)),
                     unavailable,
+                    own: None,
                 })
             })
             .filter(|i| !i.title.is_empty())
@@ -115,6 +118,7 @@ impl Menu {
                     preset: Map::new(),
                     destructive: false,
                     unavailable: None,
+                    own: None,
                 },
             );
         }

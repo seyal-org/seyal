@@ -945,3 +945,77 @@ fn a_saved_host_edit_that_changed_nothing_reports_no_undo_revision() {
     let again = call(&rt, "host.edit", json!({"host_id":a,"port":2222}));
     assert!(again.get("undo_revision").is_none(), "{again}");
 }
+
+#[test]
+fn undoing_a_removed_saved_host_brings_back_every_saved_field() {
+    let rt = Runtime::new();
+    let id = call(
+        &rt,
+        "host.add",
+        json!({"label":"orders-db","host":"orders.example","user":"ops","port":2200,
+            "identity_file":"/home/ops/.ssh/id_orders","identities_only":true,
+            "proxy_jump":"bastion","keepalive_secs":30,"managed_control":false,
+            "group":"Production","tags":["db","eu"],"favorite":true,
+            "environment":"prod","upload_dir":"~/drop"}),
+    )["host_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    call(
+        &rt,
+        "forward.rule_add",
+        json!({"host_id":id,"kind":"local","listen_port":5432,"target_host":"db",
+            "target_port":5432,"label":"db","auto_start":true}),
+    );
+    let mut before = rt.host(&id).unwrap();
+    assert_eq!(before.forward_rules.len(), 1);
+    let removed = call(&rt, "host.remove", json!({"host_id":id}));
+    assert_eq!(removed["label"], "orders-db", "{removed}");
+    assert!(removed["undo_revision"].as_u64().is_some(), "{removed}");
+    call(&rt, "edit.undo", json!({}));
+    let mut after = rt.rx().hosts.locked().profiles[0].clone();
+    // A new short id keeps grants to the old one inert; recency is Core's own.
+    before.id = String::new();
+    after.id = String::new();
+    before.last_opened_ms = None;
+    after.last_opened_ms = None;
+    assert_eq!(after, before, "every saved field comes back");
+    assert_eq!(
+        after.forward_rules[0].auto_start,
+        before.forward_rules[0].auto_start
+    );
+}
+
+#[test]
+fn host_list_says_when_a_connection_is_being_made() {
+    let rt = Runtime::new();
+    let id = call(
+        &rt,
+        "host.add",
+        json!({"label":"orders-db","host":"orders.example","managed_control":false}),
+    )["host_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let row = |rt: &Arc<Runtime>| call(rt, "host.list", json!({}))[0].clone();
+    assert_eq!(row(&rt)["connecting"], false);
+    assert_eq!(row(&rt)["state"], "disconnected");
+    rt.rx()
+        .hosts
+        .locked()
+        .connects
+        .running
+        .entry(id)
+        .or_default()
+        .push(1);
+    assert_eq!(
+        row(&rt)["connecting"],
+        true,
+        "a running attempt is reported"
+    );
+    assert_eq!(
+        row(&rt)["state"],
+        "disconnected",
+        "it is not a state of its own"
+    );
+}
