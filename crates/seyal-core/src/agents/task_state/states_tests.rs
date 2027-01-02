@@ -510,3 +510,42 @@ fn p04c_wait_view_names_all_verified_dependencies_including_a_long_name() {
     assert_eq!(pane["agent"]["state_word"], expected);
     rt.shutdown(std::time::Duration::from_secs(2));
 }
+
+#[test]
+fn the_seven_state_words_say_needs_you_never_needs_input() {
+    let mut words: Vec<&str> = [WAITING, WORKING, NEEDS_YOU, FAILED, ON_HOLD, DONE, LOST]
+        .iter()
+        .map(|state| state.word)
+        .collect();
+    assert_eq!(
+        words,
+        [
+            "Waiting",
+            "Working",
+            "Needs you",
+            "Failed",
+            "On hold",
+            "Done",
+            "Lost"
+        ]
+    );
+    // Every raw status the table maps lands on one of those words.
+    for (status, mapped) in STATE_TABLE {
+        if let Some(mapped) = mapped {
+            assert!(words.contains(&mapped.word), "{status} -> {}", mapped.word);
+        }
+    }
+    words.retain(|word| word.to_lowercase().contains("input"));
+    assert!(words.is_empty(), "no state word may say input: {words:?}");
+    // A blocked agent and an agent waiting on input both read "Needs you" in agent.list rows.
+    let rt = Runtime::new();
+    for view in [
+        json!({"state":"blocked","lifecycle_state":"blocked"}),
+        json!({"state":"working","lifecycle_state":"working","wait":{"kind":"input"}}),
+    ] {
+        let mut view = view;
+        rt.add_agent_state_projection(&mut view);
+        assert_eq!(view["state_word"], "Needs you", "{view}");
+        assert_eq!(view["state_id"], "needs_you");
+    }
+}
