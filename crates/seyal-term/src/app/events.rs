@@ -81,6 +81,7 @@ impl ApplicationHandler<UserEvent> for App {
             i.name, i.backend, i.device_type, g.hardware_adapter
         );
         trace::mark("gpu_ready");
+        gpu::text_measure::prewarm();
         self.window = Some(w);
         self.gpu = Some(g);
         #[cfg(feature = "embedded")]
