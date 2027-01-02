@@ -1182,8 +1182,29 @@ fn p20_forms_that_asked_for_ids_and_words_offer_what_seyal_knows() {
 #[test]
 fn p20_swap_panes_and_preview_theme_leave_search_and_name_where_to_go() {
     let mut app = with_layouts(&[]);
+    // Every notice row leads somewhere: a Settings page, a command or the key list.
+    for action in app
+        .call("actions.list", json!({"presentation": true}))
+        .as_array()
+        .unwrap()
+        .clone()
+    {
+        let p = &action["presentation"];
+        if p["palette_destination"].is_null() {
+            continue;
+        }
+        let id = action["id"].as_str().unwrap();
+        let title = p["title"].as_str().unwrap().trim_end_matches('…');
+        let at = search_for(&mut app, title, id);
+        let row = app.filtered[at].clone();
+        assert!(
+            row["available"] == true
+                && (row["leads_to"].is_string() || row["settings_home"].is_string()),
+            "{id}: the notice leads nowhere: {row}"
+        );
+    }
     for (query, action, says) in [
-        ("swap panes", "pane.swap", "Move Pane"),
+        ("swap panes", "pane.swap", "Drag a pane"),
         (
             "preview terminal theme",
             "theme.preview",

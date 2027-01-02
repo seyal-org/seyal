@@ -338,9 +338,19 @@ mod tests {
         assert_eq!(form.fields.len(), 2);
         assert!(!form.validate(), "nothing chosen and nothing typed");
         form.fields[1].text = "other-77".into();
+        form.field_changed(1);
         assert!(form.validate(), "a typed id stands in for the choice");
         assert_eq!(form.values()["id"], "other-77");
         assert!(!form.values().contains_key("id_typed"));
+        // Typing cleared the choice; choosing again clears what was typed.
+        assert!(form.fields[0].picked().is_none());
+        assert!(form.select(0, 0));
+        assert!(form.fields[1].text.is_empty());
+        assert_eq!(form.values()["id"], "a-1000");
+        // Typing once more: only the typed id is sent.
+        form.fields[1].text = "x-1".into();
+        form.field_changed(1);
+        assert_eq!(form.values()["id"], "x-1");
     }
 
     #[test]

@@ -1125,7 +1125,7 @@ fn removing_reads_the_host_fresh_at_the_press_not_the_list_drawn_earlier() {
     assert!(sent_named(&app, "host.remove").is_empty());
     // A connection being made by anybody counts, and so does a list that cannot be read.
     let mut making = fleet_hosts();
-    making[3]["state"] = json!("connecting");
+    making[3]["connecting"] = json!(true);
     let mut app = on(stub_with(fleet_hosts()), "h4");
     app.cx
         .view

@@ -318,24 +318,40 @@ impl App {
             }
             "layout.newtab" => {
                 self.set_overlay(Overlay::None);
-                let made = self
-                    .rt
-                    .call("tab.create", json!({"workspace": self.workspace}));
-                let tab = made.as_ref().ok().and_then(|reply| {
-                    reply["tab"]
-                        .as_str()
-                        .or_else(|| reply["tab"]["id"].as_str())
-                        .map(str::to_owned)
-                });
-                match tab {
-                    Some(tab) => self.action(
-                        "layout.template.load",
-                        json!({"name": subject.id, "tab": tab}),
-                    ),
-                    None => self.failed(
-                        "Couldn\u{2019}t open a new tab",
-                        made.err().map_or_else(String::new, |e| e.message),
-                    ),
+                // The layout chooser's own way (`layout.choose`: open a session, apply with
+                // `new_tab`), which checks the layout fits and leaves no empty tab behind.
+                let width = self.geometry().workspace[2] * self.scale;
+                let metrics = self.appearance.metrics;
+                let padding = (metrics.pane_padding * 2.0 + metrics.pane_gap) * self.scale;
+                let opened = self.rt.call(
+                    "layout.choose",
+                    json!({
+                        "operation": "open", "tab": self.tab,
+                        "columns": (width / self.cell.0).floor() as u16,
+                        "padding_columns": (padding / self.cell.0).ceil() as u16,
+                    }),
+                );
+                let lease = opened
+                    .as_ref()
+                    .ok()
+                    .and_then(|reply| reply["lease"].as_str().map(str::to_owned));
+                let Some(lease) = lease else {
+                    self.failed(
+                        "Couldn\u{2019}t open the layout",
+                        opened.err().map_or_else(String::new, |e| e.message),
+                    );
+                    return;
+                };
+                let applied = self.rt.call(
+                    "layout.choose",
+                    json!({"operation": "apply", "lease": lease, "new_tab": true, "saved": subject.id}),
+                );
+                if let Err(error) = applied {
+                    let _ = self.rt.call(
+                        "layout.choose",
+                        json!({"operation": "cancel", "lease": lease}),
+                    );
+                    self.failed("Couldn\u{2019}t open the layout", error.message);
                 }
                 self.refresh_layout();
             }

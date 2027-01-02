@@ -151,7 +151,7 @@ Press **Cmd+Shift+P** or click **Jump to anything** when shown in the title bar.
 
 **Not in release 1.0.0.** Removing a saved server does not ask and can be undone from the notice or with **Cmd+Z**; the server comes back with its group, tags, star, protection, keys, jump host and saved forwards. It still asks when removing ends something that Undo cannot bring back: an open connection, a running forward, an agent's access that names the server, or a protected server, and the question says which.
 
-**Not in release 1.0.0.** **Swap Panes** and **Preview Terminal Theme…** no longer run from search; searching for them names where to go (**Move Pane…**, or drag the pane, and **Choose Terminal Theme…**, which tries themes while you move). The commands stay for the command line and for agents. **Save Layout** says when a layout of that name exists and saves under a new name unless you choose to replace it.
+**Not in release 1.0.0.** **Swap Panes** and **Preview Terminal Theme…** no longer run from search; searching for them names where to go: for **Swap Panes** drag a pane onto the middle of another, or press the prefix key and **X** (Return on the notice opens the key list); for **Preview Terminal Theme…** **Choose Terminal Theme…**, which tries themes while you move (Return opens it). The commands stay for the command line and for agents. **Save Layout** says when a layout of that name exists and saves under a new name unless you choose to replace it.
 
 Search for **Sidebar**, **Appearance**, **Palette**, or **Pane Headers** to change the corresponding [layout](/terminal/layout/) or [appearance](/configure/configuration/#change-the-theme) setting.
 

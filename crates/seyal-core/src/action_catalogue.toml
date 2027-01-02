@@ -147,7 +147,7 @@ title = "Swap Panes"
 description = "Exchange this pane with another."
 group = "Panes"
 visibility = "advanced"
-palette_destination = "Move Pane… (pane menu), or drag the pane"
+palette_destination = "Drag a pane onto the middle of another, or press the prefix key, then X"
 
 ["pane.move"]
 title = "Move Pane…"

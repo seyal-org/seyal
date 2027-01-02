@@ -609,3 +609,68 @@ fn removing_a_server_from_its_menu_shows_an_undo_notice_that_works() {
     assert_eq!(hosts.as_array().unwrap().len(), 1, "Undo brought it back");
     assert_eq!(hosts[0]["label"], "orders-db");
 }
+
+/// What the form or list a menu entry opened asks for, by field key: the kind of control and how
+/// many choices it offers.
+fn asked(app: &App) -> Vec<(String, String)> {
+    let describe = |control: &form::Control| match control {
+        form::Control::Pick(o) | form::Control::Choice(o) => format!("choose:{}", o.len()),
+        other => format!("{other:?}"),
+    };
+    match (&app.form, &app.pick) {
+        (Some(form), _) => form
+            .fields
+            .iter()
+            .map(|f| (f.key.clone(), describe(&f.control)))
+            .collect(),
+        (None, Some(_)) => vec![("(list)".into(), format!("choose:{}", app.filtered.len()))],
+        _ => Vec::new(),
+    }
+}
+
+/// P20: the entries that ask something offer what Seyal knows, not a bare field, whether the
+/// menu was reached by Cmd-K from the agent list or by right-click before any palette was open.
+#[test]
+fn quiet_alerts_and_pass_to_another_agent_offer_choices_from_both_ways_in() {
+    // Cmd-K on `bot` in the agent list.
+    let mut app = on_agents();
+    app.selected = app
+        .filtered
+        .iter()
+        .position(|r| r["title"] == "bot")
+        .unwrap();
+    press_actions_key(&mut app);
+    let at = app
+        .filtered
+        .iter()
+        .position(|r| r["title"] == "Quiet Alerts\u{2026}")
+        .expect("Quiet Alerts is listed");
+    app.selected = at;
+    named(&mut app, NamedKey::Enter);
+    let quiet = asked(&app);
+    assert!(
+        quiet
+            .iter()
+            .any(|(k, c)| k == "for_ms" && c.starts_with("choose:") && c != "choose:0")
+            || quiet.iter().any(|(k, c)| k == "(list)" && c != "choose:0"),
+        "durations are chosen, never typed as milliseconds: {quiet:?}"
+    );
+    // Right-click: no palette was opened before.
+    let mut app = on_agents();
+    app.set_overlay(Overlay::None);
+    app.pick = None;
+    app.form = None;
+    for (action, key) in [("agent.snooze", "for_ms"), ("agent.handover", "to")] {
+        app.run_core_row_item("agent", "bot", action);
+        let said = asked(&app);
+        assert!(
+            said.iter().any(|(k, c)| (k == key || k == "(list)")
+                && c.starts_with("choose:")
+                && c != "choose:0"),
+            "{action}: {said:?}"
+        );
+        app.form = None;
+        app.pick = None;
+        app.set_overlay(Overlay::None);
+    }
+}

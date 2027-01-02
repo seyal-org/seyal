@@ -658,9 +658,15 @@ pub(in crate::app) fn removal_ends(app: &mut App, id: &str) -> Vec<String> {
     if row["environment_label"]["protected"] == true {
         ends.push("This is a protected server.".to_owned());
     }
-    // Anything but "disconnected" is a connection open, being made or just lost, by whoever.
-    if row["state"].as_str() != Some("disconnected") {
-        ends.push("Its connection closes, or the one being made is cancelled.".to_owned());
+    match row["state"].as_str() {
+        Some("connected") => ends.push("Its connection closes.".to_owned()),
+        // Nothing is open. A failed one only has a record of failing.
+        Some("disconnected" | "failed" | "auth_failed") => {}
+        _ => ends.push(unknown.to_owned()),
+    }
+    // An attempt being made, by this window or by anybody, is cancelled by removal.
+    if row["connecting"] != false || app.conn.connecting.contains(id) {
+        ends.push("A connection being made is cancelled.".to_owned());
     }
     if row["forwards_open"].as_u64() != Some(0) {
         ends.push("Its open forwards stop.".to_owned());

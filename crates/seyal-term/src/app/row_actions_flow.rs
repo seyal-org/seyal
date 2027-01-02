@@ -165,6 +165,15 @@ impl App {
             // The visible folder belongs to the focused pane. Let Core default to the target's.
             context.cwd = None;
         }
+        // The kinds of agent a recovery choice can name are read here, as the palette's own form
+        // reads them, so the choice is offered, not typed.
+        if item.action == "resume.recovery" {
+            let kinds = self
+                .rt
+                .call("agent.presets", json!({}))
+                .unwrap_or(Value::Null);
+            form_build::choices::fill(&json!({"kinds": kinds}), &mut context);
+        }
         let mut form = form_build::generic(&row, &context);
         // What Core can put back (`edit.undo`) does not ask: the notice offers Undo. Everything
         // else that destroys asks first, as before.

@@ -938,6 +938,30 @@ impl Form {
 
     /// Fields that depend on another one follow it.
     pub(super) fn field_changed(&mut self, at: usize) {
+        // A typed way round a list and the list exclude each other: what is seen is what is sent.
+        if let Some(changed) = self.fields.get(at) {
+            if let Some(target) = changed.typed_into.clone() {
+                if !is_blank(&changed.text)
+                    && let Some(list) = self.fields.iter_mut().find(|f| f.key == target)
+                {
+                    list.unset = true;
+                    list.error = None;
+                }
+            } else {
+                let key = changed.key.clone();
+                if let Some(typed) = self
+                    .fields
+                    .iter_mut()
+                    .find(|f| f.typed_into.as_deref() == Some(key.as_str()))
+                    && !typed.text.is_empty()
+                {
+                    typed.text.clear();
+                    typed.caret = None;
+                    typed.anchor = None;
+                    typed.error = None;
+                }
+            }
+        }
         if let Kind::RemoveWorktree { by_repo } = &self.kind
             && self.fields.get(at).is_some_and(|f| f.key == "repo")
         {

@@ -844,6 +844,14 @@ impl App {
             return;
         }
         if row["palette_destination"].is_string() {
+            match row["leads_to"].as_str() {
+                Some("shortcuts") => {
+                    self.set_overlay(Overlay::None);
+                    return self.open_settings_page("shortcuts");
+                }
+                Some(action) => return self.open_palette_for(action),
+                None => {}
+            }
             if let Some(title) = row["title"].as_str() {
                 return self.open_settings(Some(title.trim_end_matches('…')));
             }

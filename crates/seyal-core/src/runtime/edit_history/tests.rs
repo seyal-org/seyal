@@ -982,3 +982,29 @@ fn undoing_a_removed_saved_host_brings_back_every_saved_field() {
     assert_eq!(after, before, "every saved field comes back");
     assert_eq!(after.forward_rules[0].auto_start, before.forward_rules[0].auto_start);
 }
+
+#[test]
+fn host_list_says_when_a_connection_is_being_made() {
+    let rt = Runtime::new();
+    let id = call(
+        &rt,
+        "host.add",
+        json!({"label":"orders-db","host":"orders.example","managed_control":false}),
+    )["host_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let row = |rt: &Arc<Runtime>| call(rt, "host.list", json!({}))[0].clone();
+    assert_eq!(row(&rt)["connecting"], false);
+    assert_eq!(row(&rt)["state"], "disconnected");
+    rt.rx()
+        .hosts
+        .locked()
+        .connects
+        .running
+        .entry(id)
+        .or_default()
+        .push(1);
+    assert_eq!(row(&rt)["connecting"], true, "a running attempt is reported");
+    assert_eq!(row(&rt)["state"], "disconnected", "it is not a state of its own");
+}

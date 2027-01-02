@@ -509,6 +509,16 @@ impl Caller {
         )
     }
 
+    /// The way to ask, said only to a caller that may use it (`approval.request`): a limited
+    /// agent cannot ask, so it is told only of the grant.
+    fn approval_hint(&self) -> &'static str {
+        if self.allows_action("approval.request") {
+            "approve this one call (approval.request) or "
+        } else {
+            ""
+        }
+    }
+
     /// CONN-012: the grant does not name this host or context. Typed so a client can ask a person
     /// for exactly that target (`approval.request` with the same action and params).
     fn missing_target(&self, method: &str, kind: Kind, target: Option<&str>) -> ErrorBody {
@@ -519,9 +529,10 @@ impl Caller {
         err(
             "missing_scope",
             format!(
-                "{method}: this grant does not include {what} {}; it reaches {:?}. A person can issue a grant that names it",
+                "{method}: this grant does not include {what} {}; it reaches {:?}. A person can {}issue a grant that names it",
                 target.unwrap_or("(none given)"),
-                list.as_deref().unwrap_or(&[])
+                list.as_deref().unwrap_or(&[]),
+                self.approval_hint()
             ),
         )
     }
@@ -552,7 +563,8 @@ impl Caller {
         Err(err(
             "missing_scope",
             format!(
-                "{method}: this grant's families are {families:?}; it needs {needs}. A person can issue a grant with that family"
+                "{method}: this grant's families are {families:?}; it needs {needs}. A person can {}issue a grant with that family",
+                self.approval_hint()
             ),
         ))
     }

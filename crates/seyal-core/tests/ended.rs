@@ -557,6 +557,32 @@ fn a_host_limited_caller_cannot_reopen_another_host() {
     assert_eq!(runs("mine.example").len(), 1);
 }
 
+/// The refusal names the way to ask (`approval.request`) only to a caller that may use it.
+#[test]
+fn the_refusal_names_approval_only_to_a_caller_that_can_ask() {
+    let (r, _d) = runtime("hint");
+    script("mine.example", &ends(&[], 255));
+    let host = add(&r, "mine.example");
+    let other = add(&r, "theirs.example");
+    let (pane, session) = open(&r, &host);
+    settled(&r, &session);
+    let refused = |actions: Option<Vec<String>>| {
+        let mut caller = Caller::full();
+        caller.hosts = Some(vec![other.clone()]);
+        caller.panes = Some(vec![pane.clone()]);
+        caller.actions = actions;
+        access::with_caller(Some(caller), || {
+            r.call("host.connect", json!({"host_id": host}))
+        })
+        .unwrap_err()
+        .message
+    };
+    assert!(refused(None).contains("approval.request"));
+    let limited = refused(Some(vec!["host.connect".into()]));
+    assert!(!limited.contains("approval.request"), "{limited}");
+    assert!(limited.contains("issue a grant"), "{limited}");
+}
+
 fn states(v: &Value) -> Vec<(String, String, Value)> {
     v["checks"]
         .as_array()

@@ -106,37 +106,62 @@ fn p20_a_run_menu_lists_show_run_and_go_to_pane_only_when_there_is_a_pane() {
 }
 
 #[test]
-fn p20_a_saved_layout_opens_in_a_new_tab_from_its_menu() {
-    let (mut app, _) = app_with_real_tabs(1);
-    app.snapshot_mode = true;
-    let tab = app.tab.clone();
-    app.call(
-        "layout.template.save",
-        json!({"name": "review", "tab": tab}),
-    );
-    let reply = app.call("actions.search", json!({"row": "layout", "limit": 20}));
-    let mut menu = row_actions::Menu::from_reply(
-        row_actions::Subject {
-            kind: "layout".into(),
-            id: "review".into(),
-            label: "review".into(),
-        },
-        &reply,
-    );
-    crate::app::panel_ctl::row_menu::add_layout_items(&mut menu);
-    let titles: Vec<&str> = menu.items.iter().map(|i| i.title.as_str()).collect();
-    assert_eq!(
-        titles,
-        ["Open in a New Tab", "Replace This Tab", "Delete Layout"]
-    );
-    let before = app
-        .call("tab.list", json!({}))
-        .as_array()
-        .map_or(0, Vec::len);
-    app.run_row_item(&menu, 0);
-    let after = app
-        .call("tab.list", json!({}))
-        .as_array()
-        .map_or(0, Vec::len);
-    assert_eq!(after, before + 1, "a tab of its own");
+fn p20_a_saved_layout_opens_in_a_new_tab_from_its_menu_with_one_two_or_three_panes() {
+    for panes in [1usize, 2, 3] {
+        let (mut app, _) = app_with_real_tabs(1);
+        app.snapshot_mode = true;
+        for _ in 1..panes {
+            let focused = app.focused.clone();
+            app.call("pane.split", json!({"pane": focused, "dir": "right"}));
+        }
+        app.refresh_layout();
+        let tab = app.tab.clone();
+        app.call(
+            "layout.template.save",
+            json!({"name": "review", "tab": tab}),
+        );
+        let reply = app.call("actions.search", json!({"row": "layout", "limit": 20}));
+        let mut menu = row_actions::Menu::from_reply(
+            row_actions::Subject {
+                kind: "layout".into(),
+                id: "review".into(),
+                label: "review".into(),
+            },
+            &reply,
+        );
+        crate::app::panel_ctl::row_menu::add_layout_items(&mut menu);
+        let titles: Vec<&str> = menu.items.iter().map(|i| i.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            ["Open in a New Tab", "Replace This Tab", "Delete Layout"]
+        );
+        let count = |app: &App| {
+            app.call("tab.list", json!({}))
+                .as_array()
+                .map_or(0, Vec::len)
+        };
+        let before = count(&app);
+        app.run_row_item(&menu, 0);
+        assert_eq!(
+            count(&app),
+            before + 1,
+            "{panes} panes: one tab more, none left over"
+        );
+        fn leaves(node: &Value) -> usize {
+            if node["pane"].is_string() {
+                1
+            } else {
+                leaves(&node["a"]) + leaves(&node["b"])
+            }
+        }
+        let layout = app.call("layout.get", json!({}));
+        let workspace = app.workspace.clone();
+        let panes_in_newest = layout["model"]["workspaces"]
+            .as_array()
+            .and_then(|all| all.iter().find(|w| w["id"] == workspace.as_str()))
+            .and_then(|w| w["tabs"].as_array())
+            .and_then(|tabs| tabs.last())
+            .map(|tab| leaves(&tab["root"]));
+        assert_eq!(panes_in_newest, Some(panes), "the whole layout opened");
+    }
 }

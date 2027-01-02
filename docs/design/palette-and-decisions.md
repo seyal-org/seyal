@@ -115,7 +115,7 @@ appearance presets are generated from the current window.
 | Zoom Pane (Set) | Agent-only | Hidden | — | `pane.zoom` |
 | Balance Panes | Keep | Default | — | `pane.balance` |
 | Rotate Split | Keep | Default | — | `pane.rotate_split` |
-| Swap Panes | Settings or menu | Search notice | Move Pane… (pane menu), or drag the pane | `pane.swap` |
+| Swap Panes | Settings or menu | Search notice | Drag a pane onto the middle of another, or press the prefix key, then X | `pane.swap` |
 | Move Pane… | Make easy | Search | — | `pane.move` |
 | Move Pane to New Tab | Keep | Default | — | `pane.break_out` |
 | Reorder Pane | Make easy | Search | — | `pane.reorder` |

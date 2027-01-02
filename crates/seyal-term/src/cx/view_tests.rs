@@ -55,7 +55,7 @@ fn prod() -> Value {
 
 pub(in crate::app::cx) fn host(id: &str, label: &str, group: Option<&str>, extra: Value) -> Value {
     let mut host = json!({"host_id": id, "label": label, "host": format!("{label}.example"),
-        "user": "ops", "state": "disconnected", "forwards_open": 0, "favorite": false,
+        "user": "ops", "state": "disconnected", "connecting": false, "forwards_open": 0, "favorite": false,
         "group": group, "tags": [], "environment": null, "environment_label": null});
     for (key, value) in extra.as_object().into_iter().flatten() {
         host[key] = value.clone();
