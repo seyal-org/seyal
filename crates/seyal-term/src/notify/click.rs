@@ -15,6 +15,11 @@ const ID_MAX: usize = 64;
 pub(crate) struct Target {
     pub agent: Option<String>,
     pub request: Option<String>,
+    /// The agent's Core session and pane when the notice was made: a reused name is refused.
+    pub sid: Option<String>,
+    pub pane: Option<String>,
+    /// The service session the agent lives in (None: the default one).
+    pub svc: Option<String>,
 }
 
 /// Whether `id` looks like an id Core hands out (letters, digits, `-`, `_`, `.`, `:`).
@@ -30,9 +35,19 @@ fn checked(id: Option<&str>) -> Option<String> {
 }
 
 impl Target {
-    /// The ids of an `alert.new` payload.
-    pub(crate) fn of_alert(alert: &serde_json::Value) -> Self {
-        Self::of_ids(alert["agent"].as_str(), alert["request"].as_str())
+    /// The ids of an `alert.new` payload, for the service session `svc`.
+    pub(crate) fn of_alert(alert: &serde_json::Value, svc: Option<&str>) -> Self {
+        let target = &alert["target"];
+        Self {
+            sid: checked(target["session"].as_str()),
+            pane: checked(
+                target["pane"]
+                    .as_str()
+                    .or_else(|| target["held_pane"].as_str()),
+            ),
+            svc: svc.and_then(|s| checked(Some(s))),
+            ..Self::of_ids(alert["agent"].as_str(), alert["request"].as_str())
+        }
     }
 
     /// The ids that came back with a click; anything that is not an id is dropped.
@@ -40,14 +55,26 @@ impl Target {
         Self {
             agent: checked(agent),
             request: checked(request),
+            ..Self::default()
         }
+    }
+
+    fn fields(&self) -> [(&'static str, &Option<String>); 5] {
+        [
+            ("agent", &self.agent),
+            ("request", &self.request),
+            ("sid", &self.sid),
+            ("pane", &self.pane),
+            ("svc", &self.svc),
+        ]
     }
 }
 
-/// The ids of a target as the one string a notification carries: `agent=<id>;request=<id>`.
+/// The ids of a target as the one string a notification carries: `agent=<id>;request=<id>;...`.
 /// None when there is nothing to point at.
 pub(crate) fn encode(target: &Target) -> Option<String> {
-    let parts: Vec<String> = [("agent", &target.agent), ("request", &target.request)]
+    let parts: Vec<String> = target
+        .fields()
         .into_iter()
         .filter_map(|(key, id)| id.as_ref().map(|id| format!("{key}={id}")))
         .collect();
@@ -57,15 +84,22 @@ pub(crate) fn encode(target: &Target) -> Option<String> {
 /// The target of a string that came back with a click. Anything that is not exactly an id is
 /// dropped, so a forged string can only name an agent Core is then asked about.
 pub(crate) fn decode(text: &str) -> Target {
-    let (mut agent, mut request) = (None, None);
+    let mut target = Target::default();
     for part in text.split(';') {
-        match part.split_once('=') {
-            Some(("agent", id)) => agent = Some(id),
-            Some(("request", id)) => request = Some(id),
-            _ => {}
-        }
+        let Some((key, id)) = part.split_once('=') else {
+            continue;
+        };
+        let slot = match key {
+            "agent" => &mut target.agent,
+            "request" => &mut target.request,
+            "sid" => &mut target.sid,
+            "pane" => &mut target.pane,
+            "svc" => &mut target.svc,
+            _ => continue,
+        };
+        *slot = checked(Some(id));
     }
-    Target::of_ids(agent, request)
+    target
 }
 
 /// The buttons a notification offers. A question offers Review and nothing else: a server
@@ -78,7 +112,7 @@ pub(crate) fn buttons(question: bool) -> &'static [&'static str] {
 pub(crate) struct Effects<'a> {
     /// Asks Core to show the agent (its workspace, tab and pane, where the question is).
     /// False when there is no such agent any more.
-    pub focus: &'a dyn Fn(&str) -> bool,
+    pub focus: &'a dyn Fn(&Target) -> bool,
     /// Brings the app forward, starting it when it is not running.
     pub open_app: &'a dyn Fn(),
     /// Whether a window is attached to the service.
@@ -102,18 +136,18 @@ pub(crate) enum Outcome {
 
 /// Follows a click: the window opens first when none is attached, then the agent is shown in it.
 pub(crate) fn follow(target: &Target, fx: &Effects) -> Outcome {
-    let Some(agent) = target.agent.as_deref() else {
+    if target.agent.is_none() {
         (fx.open_app)();
         return Outcome::Opened;
-    };
+    }
     // Core's selection is what every window follows: set it now so an open window moves at once.
-    let mut shown = (fx.focus)(agent);
+    let mut shown = (fx.focus)(target);
     if !(fx.attached)() {
         (fx.open_app)();
         // A window that starts later shows what Core has selected; say it again once it is there
         // in case it restored its own last view.
         if (fx.wait_for_window)() && shown {
-            shown = (fx.focus)(agent);
+            shown = (fx.focus)(target);
         }
     } else {
         (fx.open_app)();
@@ -143,8 +177,10 @@ mod tests {
             attached: Cell::new(attached),
             log: RefCell::default(),
         };
-        let focus = |a: &str| {
-            rig.log.borrow_mut().push(format!("focus {a}"));
+        let focus = |t: &Target| {
+            rig.log
+                .borrow_mut()
+                .push(format!("focus {}", t.agent.as_deref().unwrap_or("")));
             rig.known
         };
         let open = || {
@@ -223,7 +259,7 @@ mod tests {
         assert_eq!(t.agent.as_deref(), Some("agent-1"));
         assert_eq!(t.request.as_deref(), Some("req_2"));
         let alert = serde_json::json!({"agent": "a1", "request": null, "reason": "run it now"});
-        assert_eq!(Target::of_alert(&alert).request, None);
+        assert_eq!(Target::of_alert(&alert, None).request, None);
     }
 
     #[test]
@@ -233,6 +269,13 @@ mod tests {
         assert_eq!(encode(&Target::default()), None);
         assert_eq!(decode("agent=run it now;request=$(x)"), Target::default());
         assert_eq!(decode("agent=a1;agent=b2").agent.as_deref(), Some("b2"));
+        let full = Target {
+            sid: Some("s1".into()),
+            pane: Some("p1".into()),
+            svc: Some("work".into()),
+            ..t
+        };
+        assert_eq!(decode(&encode(&full).unwrap()), full);
         assert_eq!(decode(""), Target::default());
     }
 

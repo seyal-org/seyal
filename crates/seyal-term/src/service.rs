@@ -85,11 +85,12 @@ pub(crate) fn dispatch_bundle_role(args: &[String]) -> Result<(), ServiceError> 
             return Err(format!("could not start {}: {error}", helper.display()).into());
         }
     } else if exe.ends_with(BUNDLED_SERVICE) {
-        // Launch Services starts the helper bare when a notification it sent is clicked after
-        // the service has gone: open the app, which starts its own service.
-        if args.is_empty() {
-            crate::app::notify::open_app();
-            std::process::exit(0);
+        // The helper app's other job: notifications. `--notify` takes what the service handed
+        // over; a bare start is macOS opening it for a click on one of its notices.
+        match args.first().map(String::as_str) {
+            None => crate::app::notify::run_helper(None, true),
+            Some("--notify") => crate::app::notify::run_helper(notify_dir(), false),
+            Some(_) => {}
         }
         return Err("the bundled service helper requires --service or --adopt".into());
     }
@@ -257,7 +258,13 @@ fn run_on_socket(
     let windows = windows::install(&rt).map_err(|e| ServiceError(e.message))?;
     quit_all_action(&rt).map_err(|e| ServiceError(e.message))?;
     diagnostics::install(&rt, windows.clone()).map_err(|e| ServiceError(e.message))?;
-    notify::start(rt.clone(), windows, notify::system());
+    notify::start(
+        rt.clone(),
+        windows,
+        notify::system(),
+        name.clone(),
+        notify_dir(),
+    );
     let mut args = vec!["--service".to_owned()];
     if let Some(name) = &name {
         args.extend(["--session".to_owned(), name.clone()]);
@@ -271,6 +278,12 @@ fn run_on_socket(
     };
     seyal_core::daemon::run(rt, socket, args, adoption, &others)
         .map_err(|e| ServiceError(format!("{e:#}")))
+}
+
+/// Where the service hands notifications to the helper app: one folder for the channel.
+#[cfg(feature = "embedded")]
+fn notify_dir() -> Option<PathBuf> {
+    Some(Runtime::default_state_path().parent()?.join("notify"))
 }
 
 /// Outlives the terminal or window that started it: its own session, and no hangup.

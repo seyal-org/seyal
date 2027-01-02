@@ -82,9 +82,11 @@ impl Ledger {
     }
 
     /// The agent went on working: its next wait is a new question.
-    pub(crate) fn forget_wait(&mut self, agent: &str) {
+    pub(crate) fn forget_wait(&mut self, agent: &str) -> bool {
+        let before = self.live.len();
         self.live
             .retain(|l| !(l.request.is_none() && l.agent.as_deref() == Some(agent)));
+        self.live.len() != before
     }
 
     /// Records the question `alert` and returns what to show, or `None` when it is already on
@@ -160,7 +162,7 @@ impl Ledger {
                 .collect(),
             sound: super::alert_note(&newest.alert).2,
             // A click goes to the newest question.
-            target: Target::of_alert(&newest.alert),
+            target: Target::of_alert(&newest.alert, None),
             question: true,
         }
     }
@@ -170,7 +172,7 @@ impl Ledger {
 /// workspace.
 pub(crate) fn news(alert: &Value, workspace: &str, words: bool) -> Note {
     let (title, body, sound) = super::alert_note(alert);
-    let target = Target::of_alert(alert);
+    let target = Target::of_alert(alert, None);
     let question = alert["kind"] == "request";
     if words {
         return Note {

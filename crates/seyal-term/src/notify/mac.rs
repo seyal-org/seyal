@@ -1,26 +1,32 @@
-//! System notifications that can be clicked, through UserNotifications (macOS). Used only inside
-//! a signed app bundle that the person allowed notifications for; in any other case `install`
-//! returns nothing, or `post` says no, and the notice goes out the way it always did.
+//! The macOS half of system notifications: a short-lived run of the helper app (`--notify`, or
+//! started bare by macOS when a notice is clicked). It is the only process that talks to
+//! UserNotifications, because the click callback is queued on the main dispatch queue and the
+//! service's main thread serves shells. The service hands it jobs through `handoff`.
 //!
-//! The payload of a notification is ids only (agent, request). A click hands those ids to the
-//! handler, which checks them like any other input (`click::Target`).
+//! An accessory `NSApplication` runs on the main thread (no Dock entry, no window) with the
+//! delegate set before it starts. A worker thread takes jobs, posts, recounts or withdraws, and
+//! after a few idle seconds the process exits. A click hands the payload's ids to the service of
+//! the payload's session (`agent.focus`, which refuses a reused agent name) and opens the app.
+//! An Objective-C exception here ends this helper only, never the service.
 
 use std::{
     path::{Path, PathBuf},
+    process::Command,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicUsize, Ordering},
         mpsc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use block2::{DynBlock, RcBlock};
 use objc2::{
-    AnyThread, DefinedClass, define_class,
+    AnyThread, DefinedClass, MainThreadMarker, define_class,
     rc::Retained,
     runtime::{Bool, ProtocolObject},
 };
+use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
 use objc2_foundation::{NSArray, NSBundle, NSError, NSObject, NSObjectProtocol, NSSet, NSString};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationAction,
@@ -30,17 +36,74 @@ use objc2_user_notifications::{
     UNUserNotificationCenterDelegate,
 };
 
-use super::{Center, click, plan::Note};
+use super::{
+    click,
+    handoff::{Dirs, Launch},
+};
 
-/// The category of a question: one button, Review.
 const QUESTION_CATEGORY: &str = "seyal.question";
 const REVIEW_ID: &str = "seyal.review";
 const DEFAULT_ACTION: &str = "com.apple.UNNotificationDefaultActionIdentifier";
-/// How long to wait for the system to take a notification.
-const POST_WAIT: Duration = Duration::from_secs(5);
+/// How long the helper waits for the person's answer to the permission prompt.
+const ASK_WAIT: Duration = Duration::from_secs(6);
+/// How long it waits for the system to take a notification.
+const ADD_WAIT: Duration = Duration::from_secs(5);
+/// How long an idle helper stays, so notices in a row share one run.
+const IDLE: Duration = Duration::from_secs(6);
+/// How long a helper that macOS started for a click waits for the response before it gives up.
+const CLICK_WAIT: Duration = Duration::from_secs(6);
+/// How long a click waits for a window that is being opened, before it asks again.
+const WINDOW_WAIT: Duration = Duration::from_secs(4);
 
-/// What runs when a notification is clicked.
-pub(super) type OnClick = Arc<dyn Fn(click::Target) + Send + Sync>;
+/// The app bundle of the service helper: `X.app/Contents/Helpers/Y.app/Contents/MacOS/z`.
+pub(super) fn helper_app(exe: &Path) -> Option<PathBuf> {
+    let app = exe.ancestors().nth(3)?;
+    (app.extension()? == "app" && exe.ancestors().nth(4)?.ends_with("Helpers"))
+        .then(|| app.to_path_buf())
+}
+
+/// The app that holds the helper.
+pub(super) fn outer_app(exe: &Path) -> Option<PathBuf> {
+    let app = exe.ancestors().nth(6)?;
+    helper_app(exe).and_then(|_| (app.extension()? == "app").then(|| app.to_path_buf()))
+}
+
+/// Starts the helper through Launch Services, so macOS knows it as an app (a plain spawn would
+/// not register it, and a click could not find it). The command line says `--notify` only.
+pub(super) struct Launcher {
+    pub helper: PathBuf,
+}
+
+impl Launch for Launcher {
+    fn start(&self) {
+        let _ = Command::new("open")
+            .args(["-g", "-j"])
+            .arg(&self.helper)
+            .args(["--args", "--notify"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+}
+
+/// Brings Seyal forward, opening it when it is not running.
+pub(super) fn open_app() {
+    let Some(app) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.canonicalize().ok())
+        .and_then(|exe| outer_app(&exe))
+    else {
+        return;
+    };
+    let _ = Command::new("open")
+        .arg(app)
+        .stdin(std::process::Stdio::null())
+        .status();
+}
+
+/// What a click does in this process.
+type OnClick = Arc<dyn Fn(click::Target) + Send + Sync>;
 
 struct Ivars {
     on_click: OnClick,
@@ -66,7 +129,6 @@ define_class!(
             _notification: &UNNotification,
             done: &DynBlock<dyn Fn(UNNotificationPresentationOptions)>,
         ) {
-            // Seyal's helper is never "in front", but say so anyway: show the banner.
             done.call((UNNotificationPresentationOptions::Banner
                 | UNNotificationPresentationOptions::List
                 | UNNotificationPresentationOptions::Sound,));
@@ -87,32 +149,13 @@ define_class!(
                     .targetContentIdentifier()
                     .map_or_else(click::Target::default, |id| click::decode(&id.to_string()));
                 let on_click = self.ivars().on_click.clone();
-                // Not on the system's queue: following a click waits for a window.
+                // Not on the main queue: following a click waits for a window.
                 std::thread::spawn(move || on_click(target));
             }
             done.call(());
         }
     }
 );
-
-/// What the worker thread is asked. Every UserNotifications object lives on that one thread, so
-/// nothing here needs to be shared across threads.
-enum Job {
-    Post {
-        id: String,
-        note: Box<Note>,
-        quiet: bool,
-        done: mpsc::Sender<bool>,
-    },
-    Withdraw(String),
-}
-
-/// The clickable centre of a signed bundle: a handle to its worker thread.
-pub(super) struct Mac {
-    jobs: mpsc::Sender<Job>,
-    /// The person allowed notifications for this app.
-    allowed: Arc<AtomicBool>,
-}
 
 /// Whether this process is an app bundle, the one thing UserNotifications refuses to run
 /// without (it raises an exception otherwise).
@@ -121,31 +164,78 @@ fn in_bundle() -> bool {
     bundle.bundleIdentifier().is_some() && bundle.bundlePath().to_string().ends_with(".app")
 }
 
-/// Sets up the centre and asks for permission. Nothing when this is not an app bundle.
-pub(super) fn install(on_click: OnClick) -> Option<Arc<dyn Center>> {
+/// Runs the helper until it is done, then exits the process. `jobs` is the hand-over folder for
+/// a `--notify` run; None for a bare start by macOS (a click: listen, then give up).
+pub(super) fn run_helper(jobs: Option<Dirs>) -> ! {
+    let Some(mtm) = MainThreadMarker::new() else {
+        std::process::exit(0);
+    };
     if !in_bundle() {
-        return None;
+        std::process::exit(0);
     }
-    let allowed = Arc::new(AtomicBool::new(false));
-    let (jobs, inbox) = mpsc::channel();
-    let flag = allowed.clone();
-    std::thread::Builder::new()
-        .name("notification-centre".into())
-        .spawn(move || worker(on_click, &flag, &inbox))
-        .ok()?;
-    Some(Arc::new(Mac { jobs, allowed }))
-}
-
-/// The worker: sets the centre up, then does what it is asked until the service ends.
-fn worker(on_click: OnClick, allowed: &Arc<AtomicBool>, inbox: &mpsc::Receiver<Job>) {
+    // One helper at a time: the lock is held for the whole run.
+    let lock = jobs.as_ref().map(|dirs| {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dirs.lock());
+        file.ok().filter(|f| f.try_lock().is_ok())
+    });
+    if matches!(lock, Some(None)) {
+        std::process::exit(0); // another helper runs, or the lock is unusable
+    }
+    let busy = Arc::new(AtomicUsize::new(0));
+    let listening = jobs.is_none();
+    let on_click: OnClick = {
+        let busy = busy.clone();
+        Arc::new(move |target| {
+            busy.fetch_add(1, Ordering::SeqCst);
+            follow_click(&target);
+            busy.fetch_sub(1, Ordering::SeqCst);
+            if listening {
+                std::process::exit(0);
+            }
+        })
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     let center = UNUserNotificationCenter::currentNotificationCenter();
     let delegate: Retained<Delegate> = {
         let this = Delegate::alloc().set_ivars(Ivars { on_click });
         // SAFETY: `init` on an NSObject subclass allocated and initialised above.
         unsafe { objc2::msg_send![super(this), init] }
     };
+    // Before the application finishes launching: a click that started this helper is delivered
+    // as soon as the delegate exists.
     center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+    set_categories(&center);
+    // UN objects are used from a worker thread; the centre is thread-safe and this thread only
+    // runs the application loop that drains the main queue.
+    std::thread::spawn(move || {
+        match jobs {
+            Some(dirs) => work(&center_handle(), &dirs, &busy),
+            None => {
+                std::thread::sleep(CLICK_WAIT);
+                // macOS started us and no click arrived: do what a bare helper always did.
+                if busy.load(Ordering::SeqCst) == 0 {
+                    open_app();
+                    std::process::exit(0);
+                }
+            }
+        }
+        std::process::exit(0);
+    });
+    app.run();
+    drop(delegate);
+    std::process::exit(0)
+}
 
+fn center_handle() -> Retained<UNUserNotificationCenter> {
+    UNUserNotificationCenter::currentNotificationCenter()
+}
+
+fn set_categories(center: &UNUserNotificationCenter) {
     let review = UNNotificationAction::actionWithIdentifier_title_options(
         &NSString::from_str(REVIEW_ID),
         &NSString::from_str(click::buttons(true)[0]),
@@ -158,60 +248,144 @@ fn worker(on_click: OnClick, allowed: &Arc<AtomicBool>, inbox: &mpsc::Receiver<J
         UNNotificationCategoryOptions::empty(),
     );
     center.setNotificationCategories(&NSSet::from_retained_slice(&[category]));
+}
 
-    // An unsigned or ad-hoc signed bundle, or a "no", ends in an error here: not allowed.
-    let flag = allowed.clone();
+/// Asks for permission once per run, at the first notice. True when allowed.
+fn allowed(center: &UNUserNotificationCenter, cache: &mut Option<bool>) -> Option<bool> {
+    if let Some(known) = *cache {
+        return Some(known);
+    }
+    let (tx, rx) = mpsc::channel();
     let done = RcBlock::new(move |granted: Bool, _error: *mut NSError| {
-        flag.store(granted.as_bool(), Ordering::Release);
+        let _ = tx.send(granted.as_bool());
     });
     center.requestAuthorizationWithOptions_completionHandler(
         UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
         &done,
     );
-    while let Ok(job) = inbox.recv() {
-        match job {
-            Job::Post {
-                id,
-                note,
-                quiet,
-                done,
-            } => {
-                let _ = done.send(post(&center, &id, &note, quiet));
-            }
-            Job::Withdraw(id) => {
-                let ids = NSArray::from_retained_slice(&[NSString::from_str(&id)]);
-                center.removeDeliveredNotificationsWithIdentifiers(&ids);
-                center.removePendingNotificationRequestsWithIdentifiers(&ids);
+    let answer = rx.recv_timeout(ASK_WAIT).ok();
+    *cache = answer;
+    answer
+}
+
+/// Takes jobs until nothing has come for `IDLE`.
+fn work(center: &UNUserNotificationCenter, dirs: &Dirs, busy: &AtomicUsize) {
+    let mut permission = None;
+    let mut last = Instant::now();
+    loop {
+        let waiting = dirs.waiting();
+        for id in &waiting {
+            let Some(job) = dirs.claim(id) else {
+                continue;
+            };
+            last = Instant::now();
+            match job["op"].as_str() {
+                Some("post") => {
+                    let said = if dirs.cancelled(id) {
+                        dirs.tidy(id);
+                        continue;
+                    } else {
+                        match allowed(center, &mut permission) {
+                            Some(true) if !dirs.cancelled(id) => {
+                                if post(center, &job) {
+                                    "ok"
+                                } else {
+                                    "error"
+                                }
+                            }
+                            Some(false) => "denied",
+                            _ => "error",
+                        }
+                    };
+                    dirs.answer(id, said);
+                }
+                Some("withdraw") => {
+                    if let Some(notice) = job["notice"].as_str() {
+                        let ids = NSArray::from_retained_slice(&[NSString::from_str(notice)]);
+                        center.removeDeliveredNotificationsWithIdentifiers(&ids);
+                        center.removePendingNotificationRequestsWithIdentifiers(&ids);
+                    }
+                }
+                Some("clear") => {
+                    if let Some(prefix) = job["prefix"].as_str() {
+                        clear(center, prefix);
+                    }
+                }
+                _ => {}
             }
         }
+        if waiting.is_empty() {
+            if last.elapsed() > IDLE
+                && busy.load(Ordering::SeqCst) == 0
+                && dirs.waiting().is_empty()
+            {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
-    // Keep the delegate alive as long as the worker: the centre holds it weakly.
-    drop(delegate);
+}
+
+/// Removes every delivered notice whose id starts with `prefix` (what an earlier service left).
+fn clear(center: &UNUserNotificationCenter, prefix: &str) {
+    let (tx, rx) = mpsc::channel();
+    let done = RcBlock::new(move |list: std::ptr::NonNull<NSArray<UNNotification>>| {
+        // SAFETY: the system passes a valid array for the duration of the callback.
+        let list = unsafe { list.as_ref() };
+        let ids: Vec<String> = list
+            .iter()
+            .map(|n| n.request().identifier().to_string())
+            .collect();
+        let _ = tx.send(ids);
+    });
+    center.getDeliveredNotificationsWithCompletionHandler(&done);
+    let Ok(ids) = rx.recv_timeout(ADD_WAIT) else {
+        return;
+    };
+    let mine: Vec<Retained<NSString>> = ids
+        .iter()
+        .filter(|id| id.starts_with(prefix))
+        .map(|id| NSString::from_str(id))
+        .collect();
+    if !mine.is_empty() {
+        center.removeDeliveredNotificationsWithIdentifiers(&NSArray::from_retained_slice(&mine));
+    }
 }
 
 /// Adds the notification and waits for the system to take it.
-fn post(center: &UNUserNotificationCenter, id: &str, note: &Note, quiet: bool) -> bool {
+fn post(center: &UNUserNotificationCenter, job: &serde_json::Value) -> bool {
+    let (Some(notice), Some(title), Some(body)) = (
+        job["notice"].as_str(),
+        job["title"].as_str(),
+        job["body"].as_str(),
+    ) else {
+        return false;
+    };
     let content = UNMutableNotificationContent::new();
-    content.setTitle(&NSString::from_str(&note.title));
-    content.setBody(&NSString::from_str(&note.body));
-    if note.question {
+    content.setTitle(&NSString::from_str(title));
+    content.setBody(&NSString::from_str(body));
+    if job["question"] == true {
         content.setCategoryIdentifier(&NSString::from_str(QUESTION_CATEGORY));
     }
-    if quiet {
+    let sound = job["sound"].as_str().unwrap_or("");
+    if job["quiet"] == true {
         content.setInterruptionLevel(UNNotificationInterruptionLevel::Passive);
-    } else if !note.sound.is_empty() {
-        content.setSound(Some(&UNNotificationSound::soundNamed(&NSString::from_str(
-            &note.sound,
-        ))));
-    } else {
+    } else if sound.is_empty() {
         content.setSound(Some(&UNNotificationSound::defaultSound()));
+    } else {
+        content.setSound(Some(&UNNotificationSound::soundNamed(&NSString::from_str(
+            sound,
+        ))));
     }
-    // Ids only: never the words of the agent, a command or a token.
-    if let Some(ids) = click::encode(&note.target) {
-        content.setTargetContentIdentifier(Some(&NSString::from_str(&ids)));
+    // Ids only. They come from the service's own file and are checked again on the way back.
+    if let Some(ids) = job["ids"].as_str() {
+        let checked = click::encode(&click::decode(ids));
+        if let Some(ids) = checked {
+            content.setTargetContentIdentifier(Some(&NSString::from_str(&ids)));
+        }
     }
     let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
-        &NSString::from_str(id),
+        &NSString::from_str(notice),
         &content,
         None,
     );
@@ -220,76 +394,86 @@ fn post(center: &UNUserNotificationCenter, id: &str, note: &Note, quiet: bool) -
         let _ = tx.send(error.is_null());
     });
     center.addNotificationRequest_withCompletionHandler(&request, Some(&done));
-    rx.recv_timeout(POST_WAIT).unwrap_or(false)
+    rx.recv_timeout(ADD_WAIT).unwrap_or(false)
 }
 
-impl Center for Mac {
-    fn post(&self, id: &str, note: &Note, quiet: bool) -> bool {
-        if !self.allowed.load(Ordering::Acquire) {
+/// Follows a click: shows the agent in the service of the payload's session and brings Seyal
+/// forward (starting it when no window exists).
+fn follow_click(target: &click::Target) {
+    use super::super::service;
+    let socket = service::socket_for(target.svc.as_deref(), service::SERVICE_PROTOCOL);
+    let focus = |t: &click::Target| {
+        let Some(agent) = t.agent.as_deref() else {
             return false;
-        }
-        let (done, answer) = mpsc::channel();
-        let job = Job::Post {
-            id: id.to_owned(),
-            note: Box::new(note.clone()),
-            quiet,
-            done,
         };
-        self.jobs.send(job).is_ok() && answer.recv_timeout(POST_WAIT * 2).unwrap_or(false)
-    }
-
-    fn withdraw(&self, id: &str) {
-        let _ = self.jobs.send(Job::Withdraw(id.to_owned()));
-    }
-}
-/// The app bundle that holds the service helper: `X.app/Contents/Helpers/Y.app/Contents/MacOS/z`.
-pub(super) fn outer_app(exe: &Path) -> Option<PathBuf> {
-    let app = exe.ancestors().nth(6)?;
-    (app.extension()? == "app" && exe.ancestors().nth(4)?.ends_with("Helpers"))
-        .then(|| app.to_path_buf())
-}
-
-/// Brings Seyal forward, opening it when it is not running.
-pub(super) fn open_app() {
-    let Some(app) = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.canonicalize().ok())
-        .and_then(|exe| outer_app(&exe))
-    else {
-        return;
+        let mut params = serde_json::json!({"agent": agent});
+        // Core refuses a session that is not the one the notice was made for.
+        if let (Some(sid), Some(pane)) = (&t.sid, &t.pane) {
+            params["session"] = serde_json::json!(sid);
+            params["pane"] = serde_json::json!(pane);
+        }
+        seyal_client::Client::connect_local(&socket)
+            .and_then(|mut c| c.call("agent.focus", params))
+            .is_ok()
     };
-    let _ = std::process::Command::new("open")
-        .arg(app)
-        .stdin(std::process::Stdio::null())
-        .status();
+    let attached = || false;
+    let wait = || {
+        std::thread::sleep(WINDOW_WAIT);
+        true
+    };
+    let say = |title: &str, body: &str| {
+        // The helper has the centre; a plain notice with no payload.
+        let note = UNMutableNotificationContent::new();
+        note.setTitle(&NSString::from_str(title));
+        note.setBody(&NSString::from_str(body));
+        let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
+            &NSString::from_str("seyal.ended"),
+            &note,
+            None,
+        );
+        UNUserNotificationCenter::currentNotificationCenter()
+            .addNotificationRequest_withCompletionHandler(&request, None);
+        std::thread::sleep(Duration::from_millis(500));
+    };
+    click::follow(
+        target,
+        &click::Effects {
+            focus: &focus,
+            open_app: &open_app,
+            attached: &attached,
+            wait_for_window: &wait,
+            say: &say,
+        },
+    );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    const HELPER: &str = "/Applications/Seyal.app/Contents/Helpers/SeyalService.app/Contents/MacOS/seyal-term-service";
+
     #[test]
-    fn the_app_that_holds_the_helper_is_found_from_the_helper_executable() {
-        let exe = Path::new(
-            "/Applications/Seyal.app/Contents/Helpers/SeyalService.app/Contents/MacOS/seyal-term-service",
+    fn the_apps_are_found_from_the_helper_executable() {
+        let exe = Path::new(HELPER);
+        assert_eq!(
+            helper_app(exe),
+            Some(PathBuf::from(
+                "/Applications/Seyal.app/Contents/Helpers/SeyalService.app"
+            ))
         );
         assert_eq!(
             outer_app(exe),
             Some(PathBuf::from("/Applications/Seyal.app"))
         );
         // Not the helper: nothing to open.
-        assert_eq!(
-            outer_app(Path::new(
-                "/Applications/Seyal.app/Contents/MacOS/seyal-term"
-            )),
-            None
-        );
+        let window = Path::new("/Applications/Seyal.app/Contents/MacOS/seyal-term");
+        assert_eq!((helper_app(window), outer_app(window)), (None, None));
         assert_eq!(outer_app(Path::new("/x/target/debug/seyal-term")), None);
     }
 
     #[test]
-    fn a_test_binary_is_not_in_a_bundle_so_there_is_no_clickable_centre() {
+    fn a_test_binary_is_not_in_a_bundle() {
         assert!(!in_bundle());
-        assert!(install(Arc::new(|_| {})).is_none());
     }
 }

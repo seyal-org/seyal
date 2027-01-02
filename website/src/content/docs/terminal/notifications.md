@@ -39,7 +39,7 @@ When an open Seyal window is behind another app or minimized, a new alert asking
 - Click a notification, or **Review**, and Seyal opens the agent, its tab and the question. It works with the window open, hidden or closed. If the agent has ended, Seyal opens and says so. A click carries only which agent and request it means, never what was typed or a command.
 - Turn off **Show the words in notifications** in Settings (`notify.show_words`) before you share your screen. A notification then says only “An agent needs you” and the workspace. It never carries what you typed, secrets or a command line either way.
 
-Clicking and withdrawing work on macOS in the signed Seyal app, once you allow notifications for Seyal. Seyal asks macOS for that permission the first time. If you decline, or the app is not signed (a build you made yourself), or you are on Linux, notifications arrive as before: a click only brings Seyal forward and an answered question’s notification stays until you dismiss it.
+Clicking and withdrawing work on macOS in the Seyal app, once you allow notifications for Seyal. Seyal asks macOS for that permission when the first notification is about to appear, and the notification is named and drawn as Seyal. A small helper built into the app posts and clicks them, then quits a few seconds later. If you decline, if macOS does not take a notification, or you are on Linux, that notification arrives as before: a click only brings Seyal forward and an answered question’s notification stays until you dismiss it. Each `--session` service keeps its own notifications, and a click opens the agent in the session it came from.
 
 ## Answer a request or approval
 

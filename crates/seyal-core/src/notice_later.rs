@@ -74,11 +74,19 @@ pub(crate) fn claim(dir: &Path, name: &str, now: u64, later_days: Option<u64>) -
             Ok(true)
         }
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => match read(&path)? {
-            Record::Waiting { asks: 1, again_at } if again_at <= now => second_ask(dir, name),
+            Record::Waiting { asks: 1, again_at } if is_due(again_at, now) => {
+                second_ask(dir, name, now)
+            }
             _ => Ok(false),
         },
         Err(e) => Err(e),
     }
+}
+
+/// Whether the second ask is due. A time further ahead than any wait allows (the clock was wrong
+/// at the first ask) counts as due, so the question is not lost.
+fn is_due(again_at: u64, now: u64) -> bool {
+    again_at <= now || again_at > now.saturating_add((MAX_LATER_DAYS + 1) * DAY)
 }
 
 /// The plain claim: the first to create the file is first.
@@ -95,7 +103,7 @@ fn plain(path: &Path) -> io::Result<bool> {
 }
 
 /// The one repeat: whoever creates the lock file writes the final record and is first.
-fn second_ask(dir: &Path, name: &str) -> io::Result<bool> {
+fn second_ask(dir: &Path, name: &str, now: u64) -> io::Result<bool> {
     let lock = dir.join(format!("{name}.lock"));
     match fs::OpenOptions::new()
         .write(true)
@@ -103,9 +111,19 @@ fn second_ask(dir: &Path, name: &str) -> io::Result<bool> {
         .open(&lock)
     {
         Ok(_) => {
-            let done = fs::write(dir.join(name), "asks=2\n");
+            // Read again under the lock: another window may have finished between our read and
+            // our lock, and it must not be told "first" a second time.
+            let still_due = matches!(
+                read(&dir.join(name)),
+                Ok(Record::Waiting { asks: 1, again_at }) if is_due(again_at, now)
+            );
+            let done = if still_due {
+                fs::write(dir.join(name), "asks=2\n").map(|()| true)
+            } else {
+                Ok(false)
+            };
             let _ = fs::remove_file(&lock);
-            done.map(|()| true)
+            done
         }
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
             let stale = fs::metadata(&lock)
@@ -202,6 +220,23 @@ mod tests {
         assert!(!claim(&dir, "p", 99 * DAY, None).unwrap());
         // A notice recorded by an older version is an empty file: it never comes back.
         assert!(!claim(&dir, "p", 99 * DAY, Some(1)).unwrap());
+    }
+
+    #[test]
+    fn a_window_that_read_before_the_other_finished_is_not_told_first_twice() {
+        let dir = folder("reread");
+        assert!(claim(&dir, "n", 0, Some(1)).unwrap());
+        assert!(second_ask(&dir, "n", 2 * DAY).unwrap());
+        // It read the record earlier, then took the lock after the other was done.
+        assert!(!second_ask(&dir, "n", 2 * DAY).unwrap());
+        assert!(!dir.join("n.lock").exists());
+    }
+
+    #[test]
+    fn a_second_ask_set_far_in_the_future_by_a_wrong_clock_is_still_asked() {
+        let dir = folder("clock");
+        assert!(claim(&dir, "n", 10 * 365 * DAY, Some(3)).unwrap());
+        assert!(claim(&dir, "n", 1_000, Some(3)).unwrap());
     }
 
     #[test]
