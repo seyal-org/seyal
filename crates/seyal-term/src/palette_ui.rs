@@ -330,7 +330,7 @@ pub(super) fn hit(
 }
 
 /// The tile a row leads with: the tab's program, or the action tile.
-fn tile<'a>(row: &'a Value, app: &'a App) -> TileKind<'a> {
+fn tile<'a>(row: &'a Value, app: &'a App, scratch: &'a mut String) -> TileKind<'a> {
     if is_jump(row) {
         // The tab's tile as the sidebar resolves it (an agent running an unlisted program shows
         // the agent glyph), else its program.
@@ -340,6 +340,32 @@ fn tile<'a>(row: &'a Value, app: &'a App) -> TileKind<'a> {
                 .and_then(|id| app.panels.tab_tile(id))
                 .or_else(|| row["tab"]["process"].as_str()),
         )
+    } else if let Some(thing) = row["thing"].as_str() {
+        // A chooser of agents, tabs or panes shows each one's own mark, as the sidebar does.
+        let name = row["name"].as_str().unwrap_or("");
+        match thing {
+            "agent" => match app
+                .panels
+                .activity
+                .agents
+                .iter()
+                .find(|agent| agent.name == name)
+            {
+                // The sidebar's own resolution: one row, one mark.
+                Some(agent) => {
+                    *scratch = crate::app::panels::agents::agent_tile(&app.panels, agent);
+                    TileKind::Process(Some(scratch.as_str()))
+                }
+                None => TileKind::Action("agent"),
+            },
+            "tab" => TileKind::Process(app.panels.tab_tile(name)),
+            "pane" | "session" => TileKind::Process(
+                app.panels
+                    .pane_metadata(name)
+                    .and_then(|pane| pane.tile.as_deref().or(pane.process.as_deref())),
+            ),
+            _ => TileKind::Action("layout"),
+        }
     } else {
         TileKind::Action(row["icon"].as_str().unwrap_or("command"))
     }
@@ -389,12 +415,13 @@ fn draw_row(
             row["reason"].as_str().unwrap_or("not possible right now")
         )
     };
+    let mut scratch = String::new();
     let leading = serde_json::from_value(row["swatch"].clone())
         .map(|color| Leading::Orb {
             color,
             checked: false,
         })
-        .unwrap_or_else(|_| Leading::Tile(tile(row, app)));
+        .unwrap_or_else(|_| Leading::Tile(tile(row, app, &mut scratch)));
     let spec = RowSpec {
         subtitle: (!described.is_empty()).then_some(described.as_str()),
         hint: hint.as_deref(),

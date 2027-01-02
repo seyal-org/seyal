@@ -101,6 +101,6 @@ fn p20_a_run_menu_lists_show_run_and_go_to_pane_only_when_there_is_a_pane() {
             .map(|i| i.title)
             .collect()
     };
-    assert_eq!(titles(true), ["Show Run", "Go to Pane"]);
-    assert_eq!(titles(false), ["Show Run"]);
+    assert_eq!(titles(true), ["Show Run", "Export Run", "Go to Pane"]);
+    assert_eq!(titles(false), ["Show Run", "Export Run"]);
 }

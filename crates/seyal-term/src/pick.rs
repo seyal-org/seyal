@@ -344,6 +344,11 @@ impl Pick {
             return mover.rows(query);
         }
         let query = palette::normalize(query);
+        // What the choices are: a thing with its own mark in the sidebar (`palette_ui::tile`).
+        let thing = self.form.fields[self.at]
+            .kind
+            .clone()
+            .filter(|k| matches!(k.as_str(), "agent" | "tab" | "pane" | "session" | "layout"));
         let mut rows: Vec<Value> = self
             .choices()
             .iter()
@@ -365,6 +370,7 @@ impl Pick {
                     "available": available,
                     "reason": reason,
                     "pick": i,
+                    "thing": thing,
                 })
             })
             .collect();

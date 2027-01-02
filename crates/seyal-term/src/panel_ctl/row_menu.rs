@@ -229,6 +229,12 @@ pub(in crate::app) fn run_menu(run_id: &str, label: &str, has_place: bool) -> Me
         "Open what the run asked, changed and ended with.",
         json!({}),
     )];
+    items.push(named_item(
+        "run.export",
+        "Export Run",
+        "Copy this run as Markdown.",
+        json!({}),
+    ));
     if has_place {
         items.push(named_item(
             "run.goto",
@@ -283,6 +289,12 @@ impl App {
             "run.show" => {
                 self.set_overlay(Overlay::None);
                 self.open_run_changes(&subject.id);
+            }
+            "run.export" => {
+                self.set_overlay(Overlay::None);
+                if !self.start_run_io(&subject.id, "", None, RunIoOperation::Export) {
+                    self.failed("Run action busy", "Try again shortly");
+                }
             }
             "run.goto" => {
                 self.set_overlay(Overlay::None);

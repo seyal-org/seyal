@@ -519,7 +519,7 @@ impl Caller {
         err(
             "missing_scope",
             format!(
-                "{method}: this grant does not include {what} {}; it reaches {:?}. A person can approve this one call (approval.request) or issue a grant that names it",
+                "{method}: this grant does not include {what} {}; it reaches {:?}. A person can issue a grant that names it",
                 target.unwrap_or("(none given)"),
                 list.as_deref().unwrap_or(&[])
             ),
@@ -552,7 +552,7 @@ impl Caller {
         Err(err(
             "missing_scope",
             format!(
-                "{method}: this grant's families are {families:?}; it needs {needs}. A person can approve this one call (approval.request) or issue a grant with that family"
+                "{method}: this grant's families are {families:?}; it needs {needs}. A person can issue a grant with that family"
             ),
         ))
     }

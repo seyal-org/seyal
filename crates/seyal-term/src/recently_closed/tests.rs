@@ -307,3 +307,33 @@ fn cmd_k_on_a_closed_row_offers_reopen_and_it_does_what_return_does() {
     assert_eq!(app.overlay, Overlay::Confirm);
     assert_eq!(app.confirm.as_ref().unwrap().params, json!({"id": "2"}));
 }
+
+#[test]
+fn a_right_press_on_a_closed_row_opens_the_same_list_as_cmd_k() {
+    use crate::app::{popover, ui_tests::empty_app};
+    let mut app = empty_app();
+    app.animations = false;
+    super::scenes::apply(&mut app, &json!({"state": "ready"})).unwrap();
+    let [_, _, width, height] = app.geometry().viewport;
+    let at = (0..height as u32)
+        .find_map(|y| {
+            let point = [width * 0.5, y as f32];
+            match popover::palette_hit(&app, width, height, point) {
+                Some(popover::PaletteHit::Row(i)) if app.filtered[i]["title"] == "orders-db" => {
+                    Some(point)
+                }
+                _ => None,
+            }
+        })
+        .expect("the row is on screen");
+    app.pointer = (f64::from(at[0]), f64::from(at[1]));
+    app.open_workspace_row_menu();
+    let menu = app
+        .pick
+        .as_ref()
+        .and_then(|p| p.menu.clone())
+        .expect("a menu");
+    assert_eq!(menu.subject.kind, "closed");
+    assert_eq!(menu.subject.label, "orders-db");
+    assert_eq!(menu.items[0].title, "Reopen");
+}

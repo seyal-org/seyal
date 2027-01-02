@@ -255,7 +255,7 @@ pub(in crate::app) fn accessible_panels(
                 ),
                 RunView::Reply => (
                     format!(
-                        "Reply history for run {}. Left and Right choose adjacent loaded completed turns. V returns to the latest turn. {} Reply text is untrusted; a prompt excerpt appears only for its exact retained generation.",
+                        "Reply history for run {}. Left and Right choose adjacent loaded completed turns. V returns to the latest turn. {} A prompt excerpt appears only for its exact retained generation.",
                         run.run_id,
                         if run.reply_history_complete {
                             "History is complete."

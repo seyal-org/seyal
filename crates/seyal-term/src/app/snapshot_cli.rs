@@ -442,8 +442,23 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
         } else if let Some(fixture) = step.get("recently_closed_scene") {
             pick::recently_closed::scenes::apply(&mut app, fixture).map_err(|e| e.to_string())?;
         } else if let Some(action) = step["open_form"].as_str() {
-            // The form an action opens from a menu or the palette (the same path for both).
-            app.open_palette_for(action);
+            // The form an action opens from a menu or the palette (the same path for both). A
+            // `key` names one variant of the command (`workspace.defaults#Workspace Colour…`).
+            if let Some(key) = step["key"].as_str() {
+                let row = json!({"name": action, "title": action, "key": key, "params": "{}"});
+                app.set_overlay(Overlay::Palette);
+                app.start_palette_action(action.to_owned(), &row, false);
+            } else {
+                app.open_palette_for(action);
+            }
+            app.settle_palette();
+        } else if let Some(kind) = step["menu_scene"].as_str() {
+            // A pod's, a run's or a closed item's menu, for a row the scene makes up.
+            let menu = match kind {
+                "pod" => crate::app::panel_ctl::row_menu::pod_menu("cache-0", 1),
+                _ => crate::app::panel_ctl::row_menu::run_menu("run-1", "Write login tests", true),
+            };
+            app.open_window_menu(menu);
             app.settle_palette();
         } else if let Some(open) = step["open_confirm"].as_object() {
             // The question an action asks, as the palette would reach it.

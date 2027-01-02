@@ -8,6 +8,24 @@ impl App {
         }
         let anchor = self.logical_pointer();
         let geometry = self.geometry();
+        // A right press on a row of Recently Closed gives the list ⌘K gives.
+        if self.overlay == Overlay::Palette {
+            if self
+                .pick
+                .as_ref()
+                .is_some_and(|pick| pick.closed.is_some() && pick.menu.is_none())
+            {
+                let [_, _, width, height] = geometry.viewport;
+                if let Some(crate::app::popover::PaletteHit::Row(index)) =
+                    crate::app::popover::palette_hit(self, width, height, anchor)
+                {
+                    self.selected = index;
+                    self.open_row_actions();
+                    self.force_dirty = true;
+                }
+            }
+            return;
+        }
         if self.overlay == Overlay::Workspaces {
             // A workspace row of the title-bar dropdown has the workspace menu.
             let dropdown =
