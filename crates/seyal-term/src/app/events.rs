@@ -827,14 +827,10 @@ impl ApplicationHandler<UserEvent> for App {
             self.result = None;
             self.force_dirty = true;
         }
-        // The pointer's hold on the Agents rows runs out before the frame is built, so what is
-        // drawn and what a click hits are the same rows.
-        if self
-            .agent_list_hold_due()
-            .is_some_and(|due| due <= Instant::now())
-        {
-            self.settle_agent_list();
-        }
+        // A hold on the Agents rows that has ended (the pointer's time ran out, the keys left)
+        // settles before the frame is built, so what is drawn and what a click hits are the same
+        // rows. It costs nothing while no list is held.
+        self.settle_agent_list();
         if !self.health_pending
             && self.health.due(Instant::now())
             && let Some(proxy) = self.proxy.clone()

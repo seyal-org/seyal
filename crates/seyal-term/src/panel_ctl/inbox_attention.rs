@@ -103,7 +103,11 @@ impl App {
             if self.overlay == Overlay::Bell {
                 self.set_overlay(Overlay::None);
             }
+            // The jump takes the keys to the pane: they are not in the Agents list any more.
+            self.panels.focus = None;
+            self.panels.agent_keyboard = None;
             self.change_focus(target);
+            self.settle_agent_list();
             self.force_dirty = true;
             return true;
         }

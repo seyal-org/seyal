@@ -139,8 +139,19 @@ fn an_unchanged_refresh_of_the_agents_does_not_redraw() {
         start_agent(&mut app, lead, None, "working");
         start_agent(&mut app, child, Some(lead), "working");
     }
-    app.refresh_panels();
-    app.refresh_panels();
+    // The shells are starting (titles, prompts); wait for three refreshes in a row that change
+    // nothing, then count.
+    let mut quiet = 0;
+    for _ in 0..200 {
+        app.force_dirty = false;
+        app.refresh_panels();
+        quiet = if app.force_dirty { 0 } else { quiet + 1 };
+        if quiet == 3 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert_eq!(quiet, 3, "the window came to rest");
     let mut redraws = 0;
     for _ in 0..10 {
         app.force_dirty = false;
@@ -237,4 +248,123 @@ fn a_click_on_a_row_whose_agent_ended_while_held_opens_nothing_else() {
         app.focused, focused_before,
         "the click opened no other agent"
     );
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Hold {
+    Pointer,
+    Keys,
+    Both,
+}
+
+/// What `about_to_wait` does about the Agents list on one pass: settle a hold that ended, then
+/// plan the next wake.
+fn hold_pass(app: &mut App) -> Option<Instant> {
+    app.settle_agent_list();
+    app.agent_list_hold_due()
+}
+
+fn kid8(app: &App) -> &super::super::panels::AgentNode {
+    app.panels
+        .activity
+        .agents
+        .iter()
+        .find(|a| a.name == "kid8")
+        .unwrap()
+}
+
+fn kid8_is_pinned(app: &App) -> bool {
+    app.panels.pinned_for_you(kid8(app))
+}
+
+fn kid8_is_drawn(app: &App) -> bool {
+    let sidebar = app.geometry().left_panel.expect("sidebar");
+    app.panels
+        .sidebar_view(sidebar)
+        .agents
+        .rows
+        .iter()
+        .filter_map(|(_, item)| item.agent())
+        .any(|i| app.panels.activity.agents[i].name == "kid8")
+}
+
+/// A request of 8 children, the list held in the given way, and a question asked meanwhile.
+fn held_with_a_question(hold: Hold) -> App {
+    let mut app = panel_app(0);
+    app.window_focused = true;
+    start_agent(&mut app, "boss", None, "working");
+    for i in 1..=8 {
+        start_agent(&mut app, &format!("kid{i}"), Some("boss"), "working");
+    }
+    app.refresh_panels();
+    app.viewport_size = (1280, 420);
+    if matches!(hold, Hold::Pointer | Hold::Both) {
+        rest_pointer_on_list(&mut app);
+    }
+    if matches!(hold, Hold::Keys | Hold::Both) {
+        let selected = super::super::panels::AgentSelection::new(&app.panels.activity.agents[0]);
+        app.panels.agent_keyboard = Some(selected);
+        app.panels.focus = Some(super::super::panels::PanelFocus::Sidebar);
+        app.panels.keyboard_focus = true;
+    }
+    match hold {
+        // Nearly out: the pointer's five seconds end in a moment.
+        Hold::Pointer => app
+            .panels
+            .touch_list(Instant::now() - Duration::from_millis(4850)),
+        // The pointer's own time is over; only the keys hold the list.
+        Hold::Keys | Hold::Both => app
+            .panels
+            .touch_list(Instant::now() - Duration::from_secs(6)),
+    }
+    assert!(app.agent_list_held(), "{hold:?}");
+    app.call("agent.report", json!({"agent":"kid8","state":"blocked"}));
+    app.refresh_panels();
+    assert!(
+        app.panels.list_is_held(),
+        "{hold:?}: the refresh held the rows"
+    );
+    assert!(
+        !kid8_is_pinned(&app),
+        "{hold:?}: nothing was pinned while held"
+    );
+    app
+}
+
+#[test]
+fn a_hold_that_ends_settles_by_itself_and_plans_no_wake_in_the_past() {
+    for hold in [Hold::Pointer, Hold::Keys, Hold::Both] {
+        let mut app = held_with_a_question(hold);
+        // (a) While the hold is valid, no wake is in the past.
+        let due = hold_pass(&mut app);
+        assert!(due.is_none_or(|d| d > Instant::now()), "{hold:?}: {due:?}");
+        match hold {
+            Hold::Pointer => {
+                // (b) At the expiry exactly one wake is planned.
+                assert_eq!(due, app.panels.hold_until(), "{hold:?}");
+                // (c) After it, with no other event, the rows are settled.
+                std::thread::sleep(Duration::from_millis(250));
+                assert_eq!(hold_pass(&mut app), None, "{hold:?}");
+            }
+            Hold::Keys | Hold::Both => {
+                // The keys hold the list: no wake is planned for them.
+                assert_eq!(due, None, "{hold:?}");
+                let escape = matches!(hold, Hold::Keys);
+                if escape {
+                    app.panel_key(&WinitKey::Named(NamedKey::Escape));
+                } else {
+                    // Cmd-J goes to the agent in a pane that needs you.
+                    app.call("agent.report", json!({"agent":"boss","state":"blocked"}));
+                    app.run_command(crate::app::keys::Command::JumpToAttention);
+                }
+                // (c) The next pass settles whatever the keys left behind.
+                hold_pass(&mut app);
+            }
+        }
+        assert!(!app.panels.list_is_held(), "{hold:?}: settled");
+        assert!(kid8_is_pinned(&app), "{hold:?}: the question is pinned");
+        assert!(kid8_is_drawn(&app), "{hold:?}: and in the drawn list");
+        // (d) Afterwards no wake is planned.
+        assert_eq!(hold_pass(&mut app), None, "{hold:?}");
+    }
 }
