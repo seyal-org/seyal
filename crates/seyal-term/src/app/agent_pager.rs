@@ -430,6 +430,60 @@ mod tests {
     }
 
     #[test]
+    fn the_header_counts_inside_its_own_request_and_the_jump_goes_to_another_request() {
+        let (rt, mut app, s) = request();
+        let first = rt.call("agent.list", json!({})).unwrap()[0].clone();
+        // A second request in its own tab, with one asking agent.
+        let other_ws = rt
+            .call("workspace.create", json!({"name":"other"}))
+            .unwrap();
+        let other = start(
+            &rt,
+            "lead-b",
+            json!({"workspace":other_ws["workspace"],"placement":"tab"}),
+        );
+        start(
+            &rt,
+            "b1",
+            json!({"parent":"lead-b","placement":"split","anchor":other["pane"],"focus":false}),
+        );
+        rt.call("agent.report", json!({"agent":"b1","state":"blocked"}))
+            .unwrap();
+        // Back in the first request: its header says 1 of 3, whatever the other holds.
+        rt.call("workspace.activate", json!({"workspace":first["workspace"]}))
+            .unwrap();
+        rt.call("tab.activate", json!({"tab":first["tab"]["id"]}))
+            .unwrap();
+        rt.call("pane.focus", json!({"pane":first["pane"]})).unwrap();
+        app.refresh_layout();
+        app.refresh_panels();
+        let right = app
+            .views
+            .iter()
+            .find(|v| v.session == s[1])
+            .unwrap()
+            .pane
+            .clone();
+        let header = app
+            .geometry()
+            .view(app.views.iter().find(|v| v.pane == right).unwrap())
+            .header;
+        let pager = app.agent_pager(&right, header).unwrap();
+        assert_eq!((pager.index, pager.total), (1, 3));
+        // The one that needs you is in the other request: the jump goes there.
+        app.run_command(crate::app::keys::Command::JumpToAttention);
+        app.refresh_layout();
+        let now = rt.call("agent.list", json!({})).unwrap();
+        let b1 = now
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["agent"] == "b1")
+            .unwrap();
+        assert_eq!(app.focused, b1["pane"].as_str().unwrap());
+    }
+
+    #[test]
     fn the_pager_leaves_out_an_agent_with_a_tab_of_its_own() {
         let (rt, mut app, s) = request();
         // w4 has a tab of its own, as an agent shown to the person when its lead's tab was full.

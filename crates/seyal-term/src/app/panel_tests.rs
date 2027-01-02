@@ -1375,3 +1375,59 @@ fn a_finished_agent_is_snoozed_or_cleared_from_the_bell_and_new_evidence_brings_
         Some(Some(Some(until)))
     );
 }
+
+#[test]
+fn a_state_change_while_the_pointer_rests_on_the_agents_list_moves_no_row() {
+    let mut app = panel_app(0);
+    let start = |app: &mut App, name: &str, parent: Option<&str>| {
+        let mut params = json!({"name":name,"kind":"shell","argv":["/bin/sh","-c","sleep 30"],"placement":"split"});
+        if let Some(parent) = parent {
+            params["parent"] = json!(parent);
+        }
+        app.call("agent.start", params);
+        app.call("agent.report", json!({"agent":name,"state":"working"}));
+    };
+    for (lead, child) in [("lead-a", "child-a"), ("lead-b", "child-b")] {
+        start(&mut app, lead, None);
+        start(&mut app, child, Some(lead));
+    }
+    app.refresh_panels();
+    let order = |app: &App| -> Vec<String> {
+        app.panels
+            .agent_rows()
+            .into_iter()
+            .filter_map(|item| item.agent())
+            .map(|i| app.panels.activity.agents[i].name.clone())
+            .collect()
+    };
+    let before = order(&app);
+    assert_eq!(before.len(), 4);
+    // The pointer rests on the first row of the list.
+    let sidebar = app.geometry().left_panel.expect("sidebar");
+    let row = app.panels.sidebar_view(sidebar).agents.rows[0].0;
+    app.cursor_moved(winit::dpi::PhysicalPosition::new(
+        f64::from((row[0] + row[2] * 0.5) * app.scale),
+        f64::from((row[1] + row[3] * 0.5) * app.scale),
+    ));
+    assert!(app.agent_list_held());
+    // The last agent asks a question: Core would put its request first.
+    app.call("agent.report", json!({"agent":"child-b","state":"blocked"}));
+    app.refresh_panels();
+    assert_eq!(order(&app), before, "no row moved under the pointer");
+    let asking = app
+        .panels
+        .activity
+        .agents
+        .iter()
+        .find(|a| a.name == "child-b")
+        .unwrap();
+    assert!(
+        super::panels::PanelsState::agent_status(asking).is_some_and(|s| s.needs_you()),
+        "the row says so"
+    );
+    // The pointer leaves: the next refresh orders the list again.
+    app.cursor_moved(winit::dpi::PhysicalPosition::new(900.0, 400.0));
+    assert!(!app.agent_list_held());
+    app.refresh_panels();
+    assert_eq!(order(&app)[0], "lead-b", "the asking request comes first now");
+}

@@ -64,6 +64,8 @@ pub(in crate::app) struct AgentSelection {
     session: Option<String>,
     run_id: Option<String>,
     place: Option<Place>,
+    /// The row of the finished agents folded under the lead `name`, not the lead itself.
+    fold: bool,
 }
 
 impl AgentSelection {
@@ -73,11 +75,25 @@ impl AgentSelection {
             session: agent.session.clone(),
             run_id: agent.run_id.clone(),
             place: agent.place.clone(),
+            fold: false,
         }
     }
 
+    /// The fold row of the request led by `lead`.
+    pub(in crate::app) fn folded(lead: &AgentNode) -> Self {
+        Self {
+            fold: true,
+            ..Self::new(lead)
+        }
+    }
+
+    pub(in crate::app) fn is_fold_of(&self, lead: &AgentNode) -> bool {
+        self.fold && self.name == lead.name
+    }
+
     pub(in crate::app) fn matches(&self, agent: &AgentNode) -> bool {
-        self.name == agent.name
+        !self.fold
+            && self.name == agent.name
             && self.session == agent.session
             && self.run_id == agent.run_id
             && self.place == agent.place
@@ -332,6 +348,8 @@ pub(in crate::app) struct Activity {
     /// The sidebar's order of `agents`: lineage children right under their parent, the most
     /// urgent family first. Every agent is in it once.
     pub tree: Vec<usize>,
+    /// What each agent that waits for an answer asks, by agent name.
+    pub questions: std::collections::HashMap<String, String>,
     pub blocked: usize,
     pub active_workspace: String,
     pub active_tab: String,
@@ -479,6 +497,17 @@ pub(in crate::app) fn parse_activity(state: &Value) -> Activity {
         runs_loading: false,
         runs_notice: None,
         tree,
+        questions: a["agents"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|x| {
+                let wait = Wait::parse(&x["wait"])
+                    .or_else(|| Wait::parse(&x["current_task"]["needs_attention"]))?;
+                (wait.kind == super::WaitKind::Input).then_some(())?;
+                Some((opt(&x["agent"], 48)?, wait.detail?))
+            })
+            .collect(),
         active_workspace: opt(&a["active"]["workspace"], 64).unwrap_or_default(),
         active_tab: opt(&a["active"]["tab"], 64).unwrap_or_default(),
     }

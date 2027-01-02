@@ -491,6 +491,7 @@ impl App {
             }
             if activity != self.panels.activity {
                 self.panels.activity = activity;
+                self.panels.set_list_held(self.agent_list_held());
                 self.panels.fold_finished_requests();
                 if let Some(run_id) = selected_run.as_deref()
                     && let Some(index) = self

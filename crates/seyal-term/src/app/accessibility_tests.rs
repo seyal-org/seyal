@@ -1180,6 +1180,45 @@ fn a_long_picker_exposes_every_option_and_the_selected_one() {
 }
 
 #[test]
+fn the_agents_heading_and_the_fold_row_are_in_the_accessibility_tree() {
+    let row = |name: &str, parent: Option<&str>, state: &str| {
+        json!({"agent":name,"parent":parent,"state_id":state,"state_word":state,
+               "session":format!("s-{name}"),"pane":format!("p-{name}")})
+    };
+    let mut agents = vec![row("lead", None, "working")];
+    agents.extend((1..=5).map(|i| row(&format!("d{i}"), Some("lead"), "completed")));
+    agents.push(row("asks", Some("lead"), "awaiting_input"));
+    agents.push(row("broke", Some("lead"), "failed"));
+    let mut state = panels::PanelsState::new();
+    state.activity = panels::parse_activity(&json!({"activity":{"agents":agents}}));
+    state.fold_finished_requests();
+    let nav = AccessibilityIds::default().navigation_panel(&state, Appearance::default());
+    let texts: Vec<&str> = nav.rows.iter().map(|(_, t, _)| t.as_str()).collect();
+    assert!(texts.contains(&"8 agents, 1 need you, 1 failed"), "{texts:?}");
+    assert!(
+        texts.iter().any(|t| t.starts_with("5 agents done")),
+        "{texts:?}"
+    );
+    // Activating the fold row opens it, and the folded agents are rows of the tree then.
+    let mut ids = AccessibilityIds::default();
+    let _ = ids.navigation_panel(&state, Appearance::default());
+    let fold = state
+        .activity_items()
+        .into_iter()
+        .find(|(key, _)| key.starts_with("agent-done:"))
+        .expect("a fold row");
+    assert!(state.open_folded_request(fold.1));
+    let nav = ids.navigation_panel(&state, Appearance::default());
+    assert_eq!(
+        nav.rows
+            .iter()
+            .filter(|(_, t, _)| t.starts_with("Agent "))
+            .count(),
+        8
+    );
+}
+
+#[test]
 fn the_sidebar_accessibility_tree_has_no_activity_link() {
     let state = panels::PanelsState::new();
     let nav = AccessibilityIds::default().navigation_panel(&state, Appearance::default());
