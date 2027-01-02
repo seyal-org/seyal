@@ -19,9 +19,9 @@ pub(crate) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "notice.claim",
-        description: "Claim a one-time notice (letters, digits, - or _). For service-interruption, pass the expected_boot from core.health to acknowledge that incident. Other notices are kept in state. A notice suppressed with the first workspace returns first:false",
+        description: "Claim a one-time notice (letters, digits, - or _). For service-interruption, pass the expected_boot from core.health to acknowledge that incident. Other notices are kept in state. With later_days (1 to 30) the notice is claimed again once after that many days, then never; settle ends it for good (an explicit answer). A notice suppressed with the first workspace returns first:false",
         scope: "control",
-        params: "{notice, expected_boot?:string}",
+        params: "{notice, expected_boot?:string, later_days?:number, settle?:bool}",
     },
 ];
 
@@ -47,6 +47,9 @@ struct Running {
 struct Notice {
     notice: String,
     expected_boot: Option<String>,
+    later_days: Option<u64>,
+    #[serde(default)]
+    settle: bool,
 }
 
 pub(crate) fn valid_notice(name: &str) -> bool {
@@ -105,17 +108,18 @@ impl Runtime {
                 if kept >= MAX_NOTICES && !dir.join(&a.notice).exists() {
                     return Err(err("limit", "too many one-time notices are recorded"));
                 }
-                match std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(dir.join(&a.notice))
-                {
-                    Ok(_) => Ok(json!({"first": true, "kept": true})),
-                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                        Ok(json!({"first": false, "kept": true}))
-                    }
-                    Err(e) => Err(err("internal", format!("notice state: {:?}", e.kind()))),
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs());
+                let note =
+                    |e: std::io::Error| err("internal", format!("notice state: {:?}", e.kind()));
+                if a.settle {
+                    crate::notice_later::settle(&dir, &a.notice).map_err(note)?;
+                    return Ok(json!({"first": false, "kept": true}));
                 }
+                crate::notice_later::claim(&dir, &a.notice, now, a.later_days)
+                    .map(|first| json!({"first": first, "kept": true}))
+                    .map_err(note)
             }
             other => Err(err("unknown_method", format!("no action {other}"))),
         }

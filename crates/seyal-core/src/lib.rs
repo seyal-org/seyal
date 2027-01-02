@@ -66,6 +66,7 @@ runtime_modules! {
     pub mod jobs;
     mod keyactions;
     mod kube;
+    mod notice_later;
     mod running;
     mod runs_io;
     pub mod layout;

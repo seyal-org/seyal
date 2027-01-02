@@ -84,6 +84,7 @@ keyactions/broadcast.rs workspace
 # crates/seyal-term/src/app/settings_sheet/key_lookup.rs desktop settings
 # crates/seyal-term/src/app/settings_sheet/rebind.rs desktop settings
 running.rs workspace
+notice_later.rs workspace
 settings.rs workspace
 settings_meta.rs workspace
 workspace_names.rs workspace
