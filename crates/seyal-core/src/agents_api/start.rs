@@ -72,6 +72,7 @@ impl Runtime {
             Some(resolved) => resolved,
             None => self.launch_for(&a.kind, a.argv.as_deref(), a.resume.as_deref())?,
         };
+        let unplaced_start = a.place.placement.is_none() && a.place.workspace.is_none();
         let placed = if let Some(pane) = self.take_held_closed_agent_pane(&a.name) {
             let cwd = a.place.cwd.as_deref().map(std::path::Path::new);
             let session = self.start_held_closed_session(&launch.argv, cwd, &pane)?;
@@ -143,6 +144,7 @@ impl Runtime {
                 agent.kind = a.kind.clone();
             }
             agent.pane = agent_pane.clone();
+            agent.unplaced_start = unplaced_start;
             agent.discovered_pgid = None;
             agent.role = a.role.clone();
             agent.lifetime = a.lifetime;
@@ -156,6 +158,7 @@ impl Runtime {
                     name: a.name.clone(),
                     kind: a.kind,
                     pane: agent_pane,
+                    unplaced_start,
                     session: sid.clone(),
                     discovered_pgid: None,
                     parent: None,

@@ -32,11 +32,7 @@ struct Request {
 
 /// Agents whose pane the person closed or moved, by request (the lead's run) and session.
 #[derive(Default)]
-pub(in crate::runtime) struct Dismissed(
-    Mutex<HashSet<(String, String)>>,
-    /// Sessions that had a pane and were paged away.
-    Mutex<HashSet<String>>,
-);
+pub(in crate::runtime) struct Dismissed(Mutex<HashSet<(String, String)>>);
 
 /// What a tool gets when the agent cannot go beside its lead.
 enum Refusal {
@@ -107,11 +103,6 @@ impl Runtime {
         let rows = self.request_rows();
         let row = rows.iter().find(|r| r.session == session)?;
         (row.run != row.root).then(|| (row.root.clone(), session))
-    }
-
-    /// Whether the session had a pane in the layout and was paged away from it.
-    pub(crate) fn paged_away(&self, session: &str) -> bool {
-        self.layout_dismissed.1.locked().contains(session)
     }
 
     /// Undo of a move put the pane back: what the person took away is given back, so the mark
@@ -331,13 +322,18 @@ impl Runtime {
     fn publish_shown(&self, original: &Model, edited: Model, root: &str) -> Result<(), ErrorBody> {
         let had_pane: Vec<String> = original.panes.iter().map(|p| p.session.clone()).collect();
         self.publish_layout_candidate(original, edited)?;
-        {
+        // An agent that had a pane and lost it to the page is asked about when closed, as its
+        // pane would have been.
+        let paged: Vec<String> = {
             let model = self.model.locked();
-            let mut paged = self.layout_dismissed.1.locked();
-            for session in had_pane {
-                if !model.panes.iter().any(|p| p.session == session) {
-                    paged.insert(session);
-                }
+            had_pane
+                .into_iter()
+                .filter(|session| !model.panes.iter().any(|p| &p.session == session))
+                .collect()
+        };
+        for agent in self.agents.locked().values_mut() {
+            if paged.contains(&agent.session) {
+                agent.unplaced_start = false;
             }
         }
         // Whatever Undo still offered for an agent that is on screen again is gone, so the

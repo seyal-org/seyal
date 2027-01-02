@@ -55,6 +55,9 @@ struct AdoptedAgent {
     kind: String,
     session: String,
     pane: Option<String>,
+    /// Additive: an older receiver refuses the unknown field, a missing one means false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unplaced_start: bool,
     parent: Option<String>,
     role: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -164,6 +167,7 @@ pub(crate) fn snapshot_for_sessions(
                 agent.kind.clone(),
                 agent.session.clone(),
                 agent.pane.clone(),
+                agent.unplaced_start,
                 agent.parent.clone(),
                 agent.role.clone(),
                 agent.provider_session.clone(),
@@ -193,6 +197,7 @@ pub(crate) fn snapshot_for_sessions(
         kind,
         session,
         pane,
+        unplaced_start,
         parent,
         role,
         provider_session,
@@ -227,7 +232,7 @@ pub(crate) fn snapshot_for_sessions(
             .map_err(|_| err("handoff_failed", "agent state could not be verified"))?;
         if view["session"].as_str() != Some(&session)
             || view["kind"].as_str() != Some(&kind)
-            || view["pane"].as_str().or(view["held_pane"].as_str()) != pane.as_deref()
+            || crate::agent::view_pane(&view) != pane.as_deref()
             || view["state"] != "idle"
             || view["source"] != "observed"
             || view["lifecycle_state"] != "idle"
@@ -293,6 +298,7 @@ pub(crate) fn snapshot_for_sessions(
             kind,
             session,
             pane,
+            unplaced_start,
             parent,
             role,
             provider_session,
@@ -420,6 +426,7 @@ pub(crate) fn restore_for_accepted_sessions(
                 name: record.name,
                 kind: record.kind,
                 pane: record.pane,
+                unplaced_start: record.unplaced_start,
                 session: session.clone(),
                 discovered_pgid: None,
                 parent: record.parent,
@@ -624,7 +631,9 @@ mod tests {
         assert_eq!(receipt.agents[0].session, session);
         assert!(receipt.agents[0].child_pid > 1);
         assert_eq!(receipt.agents[0].lifetime, Lifetime::Persistent);
+        assert!(receipt.agents[0].unplaced_start, "started with no place");
         let encoded = serde_json::to_value(&receipt).unwrap();
+        assert_eq!(encoded["agents"][0]["unplaced_start"], true);
         assert!(encoded["agents"][0]["agent_token"].as_str().is_some());
         let decoded: LiveAgentAdoption = serde_json::from_value(encoded).unwrap();
         assert_eq!(decoded.agents.len(), 1);
@@ -666,6 +675,7 @@ mod tests {
                 kind: "generic".into(),
                 session: "adopt-session".into(),
                 pane: None,
+                unplaced_start: true,
                 parent: None,
                 role: None,
                 provider_session: Some("pinned-session".into()),
@@ -707,6 +717,7 @@ mod tests {
         assert!(agent.observed_provider_session.is_none() && agent.transcript.is_none());
         assert_eq!(agent.submission_generation, 810);
         assert_eq!(agent.submission_seq, 4);
+        assert!(agent.unplaced_start, "the flag survives a live update");
         drop(agents);
         let next = crate::agent::next_submission_generation().unwrap();
         assert!(next > 810);

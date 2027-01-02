@@ -15,7 +15,7 @@ fn bell_row_identity(row: &Value) -> Option<String> {
             row["agent"].as_str()?,
             row["session"].as_str().unwrap_or(""),
             row["run_id"].as_str().unwrap_or(""),
-            row["pane"].as_str().unwrap_or("")
+            panels::agent_pane(row).unwrap_or("")
         ),
         _ => return None,
     };
@@ -133,13 +133,10 @@ impl App {
                         .as_str()
                         .filter(|run_id| !run_id.is_empty())
                         .is_some_and(|run_id| item["run_id"] == run_id)
-                    && row["pane"]
-                        .as_str()
-                        .filter(|pane| !pane.is_empty())
-                        .is_some_and(|pane| item["pane"] == pane)
+                    && panels::agent_pane(row)
+                        .is_some_and(|pane| panels::agent_pane(item) == Some(pane))
                     && item["session"].as_str().is_some_and(|s| !s.is_empty())
                     && item["run_id"].as_str().is_some_and(|s| !s.is_empty())
-                    && item["pane"].as_str().is_some_and(|s| !s.is_empty())
             });
             row["mail"] = matched.map_or(Value::Null, |agent| agent["mail"].clone());
             if let Some(agent) = matched {
@@ -163,7 +160,7 @@ impl App {
                 continue;
             };
             let (Some(pane), Some(session), Some(run_id)) = (
-                agent["pane"].as_str().filter(|s| !s.is_empty()),
+                panels::agent_pane(agent),
                 agent["session"].as_str().filter(|s| !s.is_empty()),
                 agent["run_id"].as_str().filter(|s| !s.is_empty()),
             ) else {
@@ -172,7 +169,7 @@ impl App {
             let has_exact_lifecycle_row = self.panels.bell.iter().any(|row| {
                 !row["type"].is_string()
                     && row["agent"] == name
-                    && row["pane"] == pane
+                    && panels::agent_pane(row) == Some(pane)
                     && row["session"] == session
                     && row["run_id"] == run_id
             });

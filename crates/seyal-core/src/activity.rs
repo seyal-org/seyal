@@ -832,7 +832,9 @@ impl Runtime {
             let tree = self.pane_tree.locked();
             agents
                 .iter()
-                .filter(|agent| agent["parent"].is_null() && agent["pane"].is_string())
+                .filter(|agent| {
+                    agent["parent"].is_null() && crate::agent::view_pane(agent).is_some()
+                })
                 .filter_map(|agent| {
                     let session = agent["session"].as_str()?;
                     let (creator, created) = tree.activity_creator(session)?;
@@ -880,7 +882,7 @@ impl Runtime {
                     .and_then(|repos| repos.iter().rev().find(|repo| **repo != x["home"]["repo"]))
                     .and_then(Value::as_str)
                     .map(|repo| cut_path(repo, MAX_PLACE));
-                json!({"agent": name, "kind": x["kind"], "state": x["state"],
+                let mut row = json!({"agent": name, "kind": x["kind"], "state": x["state"],
                     "state_id": x["state_id"], "state_word": x["state_word"],
                     "state_priority": x["state_priority"],
                     "source": x["source"], "pane": x["pane"], "session": x["session"],
@@ -893,7 +895,12 @@ impl Runtime {
                     "home": home, "last_other_repo": last_other_repo,
                     "current_dir": current_dir, "exited": x["process"]["exited"],
                     "repo_count": x["repos"].as_array().map_or(0, Vec::len) as u64
-                        + x["repos_more"].as_u64().unwrap_or(0)})
+                        + x["repos_more"].as_u64().unwrap_or(0)});
+                // Not in the layout: `pane` is null as in 1.0.0, the id held for it is additive.
+                if let Some(held) = x["held_pane"].as_str() {
+                    row["held_pane"] = json!(held);
+                }
+                row
             })
             .collect();
         // Rank before the cap so an unseen completion cannot hide a higher-priority state.

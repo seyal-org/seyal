@@ -228,7 +228,7 @@ impl Runtime {
         let approvals = self.panes_awaiting_approval();
         if !approvals.is_empty() {
             for agent in &mut agents {
-                let identity = agent["pane"].as_str().zip(agent["session"].as_str());
+                let identity = crate::agent::view_pane(agent).zip(agent["session"].as_str());
                 if identity.is_some_and(|(pane, session)| {
                     approvals.contains(&(pane.to_owned(), session.to_owned()))
                 }) {

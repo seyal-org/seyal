@@ -63,8 +63,9 @@ pub(in crate::app) use self::bell::Tile;
 #[cfg(test)]
 use self::bell::age_text;
 pub(in crate::app) use self::bell::{
-    Act, BELL_MAX_ROWS, Group, InboxBounds, InboxEntry, InboxView, agent_needs_you, draw_inbox,
-    draw_popups, entries as inbox_entries, inbox_first, inbox_layout, inbox_wheel, unwoken_mail,
+    Act, BELL_MAX_ROWS, Group, InboxBounds, InboxEntry, InboxView, agent_needs_you, agent_pane,
+    draw_inbox, draw_popups, entries as inbox_entries, inbox_first, inbox_layout, inbox_wheel,
+    unwoken_mail,
 };
 #[cfg(test)]
 pub(super) use self::draw::draw_workspace_menu;

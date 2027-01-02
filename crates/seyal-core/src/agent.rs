@@ -862,6 +862,9 @@ pub struct Agent {
     pub kind: String,
     pub pane: Option<String>,
     pub session: String,
+    /// Started with neither a placement nor a workspace, and no pane of the layout taken away
+    /// since: as in 1.0.0 it has no pane to close, so closing it asks nothing on that account.
+    pub(crate) unplaced_start: bool,
     /// Foreground group that discovery matched; explicit starts have no process-name binding.
     pub(crate) discovered_pgid: Option<i32>,
     pub parent: Option<String>,
@@ -906,6 +909,12 @@ pub struct Agent {
     /// The wait kind last announced with `last_state`, and since when.
     pub last_wait: Option<WaitKind>,
     pub wait_since: Instant,
+}
+
+/// The pane id an agent's view names: the one in the layout, else the id held for an agent
+/// that is not in it (`held_pane`). Read this, not `pane`, wherever the agent is the subject.
+pub(crate) fn view_pane(view: &serde_json::Value) -> Option<&str> {
+    view["pane"].as_str().or_else(|| view["held_pane"].as_str())
 }
 
 pub fn valid_name(n: &str) -> bool {

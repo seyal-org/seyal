@@ -721,3 +721,63 @@ fn a_hidden_agent_never_splits_beside_its_lead_and_its_tabs_never_come_to_the_fr
         .to_string();
     assert!(e.starts_with("approval_required"), "{e}");
 }
+
+#[test]
+fn closing_a_working_hidden_agent_asks_but_one_started_without_a_place_does_not() {
+    let (rt, sock) = serve();
+    request(&rt);
+    let s1 = session_of(&rt, "w1");
+    let (_, t1) = identity(&rt, &s1);
+    ok(&rt, "agent.show", json!({"agent": "w2"}));
+    // Asked for a split, hidden at once because the request's tab was full.
+    let mut hidden = client_with(&sock, &t1);
+    hidden
+        .call("agent.start", helper_params("kid", "w1"))
+        .unwrap();
+    let ks = session_of(&rt, "kid");
+    identity(&rt, &ks);
+    working(&rt, &sock, &ks, 1);
+    wait_state(&rt, "kid", "working");
+    let asked = rt.call("agent.close", json!({"agent": "kid"}));
+    assert_eq!(
+        asked.unwrap_err().code,
+        "confirmation_required",
+        "a working agent that was to have a pane is not ended unasked"
+    );
+    ok(&rt, "agent.close", json!({"agent": "kid", "confirm": true}));
+    // No placement, no workspace: as in 1.0.0 it never had a pane to close.
+    start(&rt, "quiet", json!({}));
+    let qs = session_of(&rt, "quiet");
+    identity(&rt, &qs);
+    working(&rt, &sock, &qs, 2);
+    wait_state(&rt, "quiet", "working");
+    ok(&rt, "agent.close", json!({"agent": "quiet"}));
+}
+
+#[test]
+fn a_hidden_agents_permission_request_shows_needs_you_in_the_sidebar_state() {
+    let (rt, sock) = serve();
+    request(&rt);
+    let s1 = session_of(&rt, "w1");
+    let (p1, t1) = identity(&rt, &s1);
+    ok(&rt, "agent.show", json!({"agent": "w2"}));
+    assert!(!layout_panes(&rt).contains(&p1), "w1 is hidden");
+    let mut hidden = client_with(&sock, &t1);
+    hidden
+        .call(
+            "approval.request",
+            json!({"action":"agent.start","params":{"argv":["/bin/sh"]}}),
+        )
+        .unwrap();
+    let panel = ok(&rt, "panel.state", json!({}));
+    let row = panel["activity"]["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["agent"] == "w1")
+        .unwrap_or_else(|| panic!("no row for w1: {panel}"))
+        .clone();
+    assert_eq!(row["state_id"], "needs_you", "{row}");
+    assert_eq!(row["held_pane"], p1.as_str(), "{row}");
+    assert!(row["pane"].is_null(), "{row}");
+}

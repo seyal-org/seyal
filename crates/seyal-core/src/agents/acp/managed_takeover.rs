@@ -165,6 +165,7 @@ mod retirement_tests {
             kind: "fixture".into(),
             pane: None,
             session: session.into(),
+            unplaced_start: false,
             discovered_pgid: None,
             parent: None,
             role: None,

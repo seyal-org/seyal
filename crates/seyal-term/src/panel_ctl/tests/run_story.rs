@@ -393,3 +393,58 @@ fn a_gap_in_events_reads_an_open_finished_run_again() {
     app.apply_events(json!([{"seq": 1, "kind": crate::app::backend::GAP_KIND, "data": {}}]));
     assert_eq!(app.panels.run_update_pending.as_deref(), Some("run-story"));
 }
+
+#[test]
+fn show_changes_for_an_agent_after_a_hidden_run_changed_shows_that_agent_not_the_run() {
+    let mut app = story_app(RunEvidence {
+        title: Some("Secret refund plan".into()),
+        ..live_run()
+    });
+    app.set_panel("activity", false, true);
+    app.run_updated_event("run-story");
+    assert!(app.panels.run_evidence.is_none());
+    assert_eq!(app.panels.run_reopen.as_deref(), Some("run-story"));
+    app.panels
+        .activity
+        .agents
+        .push(agent_of("other", "run-other"));
+    app.open_agent_changes("agent:other");
+    assert!(app.panels.run_evidence.is_none(), "the old run stays away");
+    assert!(app.panels.run_reopen.is_none());
+    assert!(matches!(app.panels.mode, RightMode::Changes));
+}
+
+#[test]
+fn a_focus_or_tab_change_drops_the_run_to_reopen_even_with_no_run_open() {
+    let mut app = story_app(live_run());
+    app.set_panel("activity", false, true);
+    app.run_updated_event("run-story");
+    assert_eq!(app.panels.run_reopen.as_deref(), Some("run-story"));
+    // Focus moved; the layout update calls this whether or not a run is open.
+    app.clear_run_detail_for_context_change();
+    assert!(app.panels.run_reopen.is_none());
+    app.set_panel("activity", true, true);
+    assert!(
+        app.panels.run_evidence.is_none(),
+        "nothing of the run returns"
+    );
+}
+
+#[test]
+fn leaving_the_run_view_or_opening_another_run_forgets_the_run_to_reopen() {
+    let mut app = story_app(live_run());
+    app.set_panel("activity", false, true);
+    app.run_updated_event("run-story");
+    app.close_agent_changes();
+    assert!(app.panels.run_reopen.is_none());
+    app.panels.run_reopen = Some("run-story".into());
+    app.open_run_changes("run-elsewhere");
+    assert!(app.panels.run_reopen.is_none());
+    assert_eq!(
+        app.panels
+            .run_evidence
+            .as_ref()
+            .map(|run| run.run_id.as_str()),
+        Some("run-elsewhere")
+    );
+}

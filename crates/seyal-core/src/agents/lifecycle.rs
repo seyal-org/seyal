@@ -332,10 +332,9 @@ impl Runtime {
                 .get(a)
                 .ok_or_else(|| err("not_found", format!("no agent {a}")))?;
             self.check_spawn_session(&agent.session)?;
-            // An agent that never had a pane in the layout has none to close, as in 1.0.0; one
-            // that was paged away asks, as its pane would have.
-            let never_shown =
-                self.agent_pane_fields(agent).1.is_some() && !self.paged_away(&agent.session);
+            // An agent started with no place asked for has no pane to close, as in 1.0.0; one
+            // that was to have a pane (or had one) asks, as its pane would have.
+            let never_shown = agent.unplaced_start && self.agent_pane_fields(agent).1.is_some();
             if !never_shown {
                 panes.extend(agent.pane.clone());
             }

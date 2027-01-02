@@ -597,7 +597,7 @@ impl Runtime {
         // A hidden agent has no pane in the layout. The person's focus shows it first
         // (`agent.show`, in a tab of its own when it cannot go beside its lead); a tool is told
         // there is no pane.
-        let view_pane = view["pane"].as_str().or(view["held_pane"].as_str());
+        let view_pane = crate::agent::view_pane(&view);
         if let Some(wanted) = view_pane
             && p["pane"].as_str().is_none_or(|expected| expected == wanted)
             && !self.model.locked().panes.iter().any(|x| x.id == wanted)

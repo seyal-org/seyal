@@ -94,6 +94,8 @@ pub(super) fn run_prune_confirmation(run_id: &str, digest: &str, count: usize) -
 
 impl App {
     pub(in crate::app) fn clear_run_detail_for_context_change(&mut self) {
+        // Focus or tab moved: a run read anew "when shown again" is no longer wanted either.
+        self.panels.run_reopen = None;
         if self.panels.run_evidence.take().is_some() {
             self.panels.run_view_generation = self.panels.run_view_generation.wrapping_add(1);
             self.panels.changes = Changes::default();
@@ -1300,6 +1302,7 @@ impl App {
             .runs
             .iter()
             .any(|run| run.run_id == run_id && run.disposition == "live");
+        self.panels.run_reopen = None;
         self.panels.run_view_generation = self.panels.run_view_generation.wrapping_add(1);
         self.panels.run_evidence = Some(RunEvidence {
             details_loading: true,
@@ -1340,6 +1343,8 @@ impl App {
             return;
         };
         let opened_from = self.panels.focused_row().map(|row| row.pane.clone());
+        // This panel is not the hidden run shown again: that run is not reopened on the way.
+        self.panels.run_reopen = None;
         self.panels.agent_changes = Some(AgentChanges::new(node, opened_from));
         self.panels.selected = 0;
         self.panels.first = 0;
@@ -1349,6 +1354,7 @@ impl App {
 
     /// Back to the focused pane's changes. False when no agent's were shown.
     pub(in crate::app) fn close_agent_changes(&mut self) -> bool {
+        self.panels.run_reopen = None;
         if self.panels.agent_changes.take().is_none() && self.panels.run_evidence.take().is_none() {
             return false;
         }

@@ -93,6 +93,7 @@ fn add_pane_agent(
             kind: "reported".into(),
             pane: Some(pane.to_string()),
             session: session.to_string(),
+            unplaced_start: false,
             discovered_pgid: None,
             parent: None,
             role: None,

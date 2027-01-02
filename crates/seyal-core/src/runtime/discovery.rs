@@ -135,6 +135,7 @@ impl Runtime {
                                         kind: kind.clone(),
                                         pane,
                                         session: sid.clone(),
+                                        unplaced_start: false,
                                         discovered_pgid: Some(fg),
                                         parent: None,
                                         role: None,

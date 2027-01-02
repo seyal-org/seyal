@@ -550,6 +550,7 @@ mod takeover_failure_tests {
             kind: "fixture".into(),
             pane: None,
             session: "acp-session".into(),
+            unplaced_start: false,
             discovered_pgid: None,
             parent: None,
             role: None,

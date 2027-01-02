@@ -1180,6 +1180,7 @@ mod occupant_tests {
             kind: "x".into(),
             pane: None,
             session: session.into(),
+            unplaced_start: false,
             discovered_pgid: None,
             parent: None,
             role: None,

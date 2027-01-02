@@ -26,7 +26,7 @@ impl App {
                     .find(|x| x["agent"] == name && x["state"] == "idle")?;
                 seen.insert(name.to_owned()).then(|| {
                     json!({"type": "alert", "alert_id": a["id"], "agent": name,
-                        "pane": agent["pane"], "workspace": agent["workspace"],
+                        "pane": panels::agent_pane(agent), "workspace": agent["workspace"],
                         "program": agent["kind"],
                         "age_secs": a["at_ms"].as_u64().map(|at| now_ms.saturating_sub(at) / 1000)})
                 })
@@ -140,7 +140,7 @@ impl App {
                 let name = agent["agent"].as_str()?;
                 let session = agent["session"].as_str().filter(|s| !s.is_empty())?;
                 let run_id = agent["run_id"].as_str().filter(|s| !s.is_empty())?;
-                let pane = agent["pane"].as_str().filter(|s| !s.is_empty())?;
+                let pane = crate::app::panels::agent_pane(agent)?;
                 Some(json!({
                     "type":"mail", "agent":name, "pane":pane,
                     "session":session, "run_id":run_id,

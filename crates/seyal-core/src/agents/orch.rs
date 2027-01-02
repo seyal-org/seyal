@@ -609,10 +609,7 @@ impl Runtime {
             let Some(run_id) = v["run_id"].as_str().filter(|id| !id.is_empty()) else {
                 continue;
             };
-            let pane = v["pane"]
-                .as_str()
-                .or(v["held_pane"].as_str())
-                .map(str::to_owned);
+            let pane = crate::agent::view_pane(&v).map(str::to_owned);
             authorized.insert(n.clone(), (sid.clone(), run_id.to_owned(), pane));
             let state = v["state"].as_str().unwrap_or("unknown");
             let (unread, settled, snooze, alias) = self.x_per(n, &sid, |per| {

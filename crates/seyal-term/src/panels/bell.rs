@@ -394,6 +394,15 @@ pub(in crate::app) fn unwoken_mail(row: &Value) -> bool {
         && row["mail"]["unwoken_count"].as_u64().is_some_and(|n| n > 0)
 }
 
+/// The pane id an agent row names: the pane in the layout, else the id held for an agent that
+/// is not in it (`held_pane`). Read this, not `pane`, wherever the agent is the subject.
+pub(in crate::app) fn agent_pane(row: &Value) -> Option<&str> {
+    row["pane"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .or_else(|| row["held_pane"].as_str().filter(|s| !s.is_empty()))
+}
+
 /// An unwoken message and an input wait are separate reasons a row can need attention.
 pub(in crate::app) fn agent_needs_you<'a>(
     row: &Value,
@@ -403,7 +412,7 @@ pub(in crate::app) fn agent_needs_you<'a>(
         || (row["state"] == "blocked"
             && !request_panes
                 .into_iter()
-                .any(|pane| row["pane"] == pane || row["held_pane"] == pane))
+                .any(|pane| agent_pane(row) == Some(pane)))
 }
 
 fn row_height(e: &InboxEntry) -> f32 {
