@@ -555,6 +555,18 @@ impl Runtime {
                 if dark { "15;0" } else { "0;15" }.into(),
             ));
         }
+        // A pane that names no program starts the one in `shell.program`: as the login shell
+        // the child and the shell integration see. An explicit SHELL in `extra_env` still wins.
+        if argv.is_empty()
+            && let Some(program) = self
+                .settings
+                .locked()
+                .get("shell.program")
+                .and_then(|v| v.as_str().map(str::trim).map(str::to_owned))
+                .filter(|p| !p.is_empty())
+        {
+            env.push(("SHELL".into(), program));
+        }
         env.extend(extra_env.iter().cloned());
         // Before the shell integration rewrites an empty argv (bash gets a command line).
         let login_shell = argv.is_empty();

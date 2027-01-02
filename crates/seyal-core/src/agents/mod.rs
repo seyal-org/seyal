@@ -88,8 +88,13 @@ pub(crate) mod transcript;
 mod view;
 pub(crate) mod workflow;
 
-/// Automation will not type into a prompt a person touched this recently.
-pub(crate) const HUMAN_GRACE: Duration = Duration::from_secs(3);
+impl Runtime {
+    /// Automation will not type into a prompt a person touched this recently
+    /// (`agent.human_grace_secs`).
+    pub(crate) fn human_grace(&self) -> Duration {
+        Duration::from_secs(self.setting_int("agent.human_grace_secs").clamp(0, 60) as u64)
+    }
+}
 
 pub(crate) const NAMES: &[&str] = &[
     "run.list",
@@ -725,7 +730,7 @@ impl Runtime {
     pub(crate) fn x_human_check(&self, sid: &str, force: bool) -> Result<(), ErrorBody> {
         let force = Self::force_allowed(force)?;
         let s = self.get(sid)?;
-        if !force && s.human_idle().is_some_and(|d| d < HUMAN_GRACE) {
+        if !force && s.human_idle().is_some_and(|d| d < self.human_grace()) {
             return Err(err(
                 "human_active",
                 "a person is typing in this session; retry later",

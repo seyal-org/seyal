@@ -367,7 +367,12 @@ impl Runtime {
                 ));
             }
             let admission = std::time::Instant::now();
-            session.try_submit_answer(chords, selection.foreground, evidence.screen_generation)?;
+            session.try_submit_answer(
+                chords,
+                selection.foreground,
+                evidence.screen_generation,
+                self.human_grace(),
+            )?;
             Ok(admission)
         })?;
         if let Some(denied) = human_choice_denied

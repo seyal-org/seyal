@@ -18,25 +18,23 @@ use crate::{
     runtime::{CallResult, Runtime, err, params, screen_text},
 };
 
-/// A report older than this no longer overrides what the screen shows.
-/// How long a report keeps deciding the state. `SEYAL_AGENT_REPORT_TTL_SECS` (1..=3600) changes it
-/// for the process, read once.
-pub(crate) fn report_ttl() -> Duration {
-    static TTL: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
-    *TTL.get_or_init(|| {
-        let secs = std::env::var("SEYAL_AGENT_REPORT_TTL_SECS")
+/// How long a report keeps deciding the state: `agent.report_ttl_secs`. The undocumented
+/// `SEYAL_AGENT_REPORT_TTL_SECS` (1..=3600) overrides it for the process, read once; the tests
+/// use it to wait a second, not minutes.
+fn report_ttl(setting_secs: i64) -> Duration {
+    static TEST_OVERRIDE: std::sync::OnceLock<Option<Duration>> = std::sync::OnceLock::new();
+    let over = *TEST_OVERRIDE.get_or_init(|| {
+        std::env::var("SEYAL_AGENT_REPORT_TTL_SECS")
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
-            .unwrap_or(120);
-        Duration::from_secs(secs.clamp(1, 3600))
-    })
+            .map(|secs| Duration::from_secs(secs.clamp(1, 3600)))
+    });
+    over.unwrap_or_else(|| Duration::from_secs(setting_secs.clamp(5, 86_400) as u64))
 }
 /// How long a prompt may take to show a sign of work before it counts as not started.
 const START_WINDOW: Duration = Duration::from_secs(5);
 /// Allow a queued screen or report to publish without waiting for an agent to settle.
 const STATE_SAMPLE_RETRY: Duration = Duration::from_millis(20);
-/// Automation will not write into a prompt a person touched this recently.
-const HUMAN_GRACE: Duration = Duration::from_secs(3);
 /// Largest prompt one `agent.prompt` sends.
 ///
 /// 32 KiB: a request is at most one 64 KiB control frame with its envelope (F10).
@@ -157,7 +155,7 @@ impl Runtime {
     pub(crate) fn report_limits(&self) -> Limits {
         let secs = self.setting_int("agent.wait_max_secs").clamp(60, 86_400) as u64;
         Limits {
-            ttl: report_ttl(),
+            ttl: report_ttl(self.setting_int("agent.report_ttl_secs")),
             wait_max: Duration::from_secs(secs),
         }
     }

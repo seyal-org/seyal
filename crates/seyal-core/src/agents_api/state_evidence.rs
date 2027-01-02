@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::{AgentStateView, ReportIdentity, START_WINDOW, blocked_input, report_ttl};
+use super::{AgentStateView, ReportIdentity, START_WINDOW, blocked_input};
 use crate::{
     agent::{
         Agent, ApprovalGuard, Report, ReportedWork, Source, State, TurnRecord, WAIT_GRACE,
@@ -474,7 +474,7 @@ impl Runtime {
         v["report"] = match &ag.report {
             Some(r) => {
                 json!({"state": r.state, "seq": r.seq, "id": r.id, "via": r.via, "age_secs": r.at.elapsed().as_secs(),
-                "stale": ended || !r.is_fresh(Instant::now(), self.report_limits()), "ttl_secs": report_ttl().as_secs(),
+                "stale": ended || !r.is_fresh(Instant::now(), self.report_limits()), "ttl_secs": self.report_limits().ttl.as_secs(),
                 "wait": r.wait.as_ref().map(|w| w.to_json(r.at.elapsed().as_millis() as u64))})
             }
             None => Value::Null,
