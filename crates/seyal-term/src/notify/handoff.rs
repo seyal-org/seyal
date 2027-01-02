@@ -30,14 +30,33 @@ use serde_json::{Value, json};
 
 use super::{Center, Fallback, click, plan::Note};
 
+/// The whole command line of the helper. The window's argument check must accept exactly this.
+pub(crate) const HELPER_ARGS: [&str; 1] = ["--notify"];
+
+/// The environment that decides which state folder, socket and home a service uses. It is handed
+/// to the helper with `open --env`, because Launch Services does not pass it on.
+pub(crate) const HELPER_ENV: [&str; 6] = [
+    "HOME",
+    "XDG_STATE_HOME",
+    "XDG_RUNTIME_DIR",
+    "SEYAL_STATE_DIR",
+    "SEYAL_SOCKET",
+    "SEYAL_CONFIG",
+];
+
 /// How long the service waits for the helper's answer to a post.
 pub(crate) const RESULT_WAIT: Duration = Duration::from_secs(8);
 /// After a "no" from macOS the helper is not started again for this long.
 const DENIED_FOR: Duration = Duration::from_secs(600);
 /// The helper is not started more often than this.
 const KICK_EVERY: Duration = Duration::from_secs(3);
-/// A job nobody took for this long is stale.
+/// A job nobody took for this long is stale and dropped while the service runs.
 const STALE: Duration = Duration::from_secs(60);
+/// The longest pause between helper starts after starts that did not take the jobs.
+const KICK_MAX: Duration = Duration::from_secs(300);
+/// Answers and cancel markers older than this are swept at start; younger ones may belong to
+/// another running session.
+const OLD: Duration = Duration::from_secs(3600);
 
 /// Starts the helper through Launch Services. A plain spawn would not register it as an app.
 pub(crate) trait Launch: Send + Sync {
@@ -159,27 +178,35 @@ impl Dirs {
         }
     }
 
-    /// Drops jobs nobody took and every answer left by an earlier service.
+    /// At start: drops what is old. Younger answers and markers may be another session's.
     fn sweep(&self) {
-        for (dir, age) in [("inbox", Some(STALE)), ("result", None), ("cancel", None)] {
-            for entry in fs::read_dir(self.root.join(dir))
-                .into_iter()
-                .flatten()
-                .flatten()
-            {
-                let old = age.is_none_or(|limit| {
-                    entry
-                        .metadata()
-                        .and_then(|m| m.modified())
-                        .ok()
-                        .and_then(|t| t.elapsed().ok())
-                        .is_some_and(|e| e > limit)
-                });
-                if old {
-                    let _ = fs::remove_file(entry.path());
-                }
+        for (dir, limit) in [("inbox", STALE), ("result", OLD), ("cancel", OLD)] {
+            self.drop_older(dir, limit);
+        }
+    }
+
+    /// Removes the files of `dir` older than `limit`.
+    fn drop_older(&self, dir: &str, limit: Duration) {
+        for entry in fs::read_dir(self.root.join(dir))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let old = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|e| e > limit);
+            if old {
+                let _ = fs::remove_file(entry.path());
             }
         }
+    }
+
+    /// Drops jobs nobody took in time (an app that moved, a helper that cannot run).
+    pub(crate) fn drop_stale(&self) {
+        self.drop_older("inbox", STALE);
     }
 }
 
@@ -202,7 +229,8 @@ struct Inner {
     boot: u64,
     count: AtomicU64,
     denied_until: Mutex<Option<Instant>>,
-    last_kick: Mutex<Option<Instant>>,
+    /// When the helper was last started, and how many starts in a row found the jobs still waiting.
+    kicks: Mutex<(Option<Instant>, u32)>,
     wait: Duration,
 }
 
@@ -222,7 +250,7 @@ impl Inner {
             boot,
             count: AtomicU64::new(0),
             denied_until: Mutex::new(None),
-            last_kick: Mutex::new(None),
+            kicks: Mutex::new((None, 0)),
             wait,
         });
         // A service that went away left its notices on screen: clear them, when it posted any.
@@ -266,15 +294,19 @@ impl Inner {
     /// Starts the helper when jobs wait and none runs. Also called by the Hub's loop, which
     /// covers a helper that was just about to exit.
     fn kick(&self) {
+        self.dirs.drop_stale();
+        let mut kicks = self.kicks.lock().unwrap_or_else(|e| e.into_inner());
         if self.dirs.waiting().is_empty() || self.dirs.helper_running() {
+            kicks.1 = 0; // it is working, or nothing waits: the next wait starts fresh
             return;
         }
-        let mut last = self.last_kick.lock().unwrap_or_else(|e| e.into_inner());
-        if last.is_some_and(|at| at.elapsed() < KICK_EVERY) {
+        // Each start that leaves the jobs waiting doubles the pause, up to KICK_MAX.
+        let pause = (KICK_EVERY * 2u32.saturating_pow(kicks.1)).min(KICK_MAX);
+        if kicks.0.is_some_and(|at| at.elapsed() < pause) {
             return;
         }
-        *last = Some(Instant::now());
-        drop(last);
+        *kicks = (Some(Instant::now()), kicks.1.saturating_add(1));
+        drop(kicks);
         self.launcher.start();
     }
 
@@ -309,9 +341,10 @@ impl Inner {
         if !self.dirs.retract(id) {
             self.dirs.cancel(id);
         }
-        // An answer that arrived just now wins, so a shown notice never gets a second copy.
+        // An answer that arrived just now wins, so a shown notice never gets a second copy. The
+        // cancel marker stays for the helper to see and remove (or a later sweep).
         let late = self.dirs.answered(id);
-        self.dirs.tidy(id);
+        let _ = fs::remove_file(self.dirs.file("result", id));
         late.map(|t| t == "ok")
     }
 }
@@ -485,8 +518,9 @@ mod tests {
         assert_eq!(post(&spool, &log, "a", 600), 1, "old path once");
         let id = helper.join().unwrap();
         assert!(taken.load(Ordering::SeqCst));
-        // The cancel marker was seen and tidied; the helper would check it before adding.
+        // The marker stays for the helper to see before it adds, so the notice is not doubled.
         assert!(!id.is_empty());
+        assert!(dirs.cancelled(&id), "the cancel marker must still be there");
     }
 
     #[test]
@@ -510,7 +544,7 @@ mod tests {
         // It exits with a job still waiting: the next tick starts one (after the pause).
         drop(lock);
         assert!(!dirs.helper_running());
-        *spool.0.last_kick.lock().unwrap() = Some(Instant::now() - Duration::from_secs(10));
+        spool.0.kicks.lock().unwrap().0 = Some(Instant::now() - Duration::from_secs(10));
         spool.tick();
         assert_eq!(starts.0.load(Ordering::SeqCst), 2);
         // Notices in a row are separate jobs, oldest first.
@@ -537,6 +571,45 @@ mod tests {
         assert_eq!(job["prefix"], "seyal.work.");
         assert!(!again.marker().exists());
         assert_eq!(Spool(again).news_id(0), "seyal.work.news.8.0");
+    }
+
+    #[test]
+    fn a_job_nobody_takes_is_dropped_and_the_starts_back_off() {
+        let (spool, dirs, starts, _) = rig("handoff-backoff", 100);
+        spool.withdraw("n1");
+        assert_eq!(starts.0.load(Ordering::SeqCst), 1);
+        // Each later tick is silent until the doubled pause has passed.
+        let back = |secs: u64| {
+            spool.0.kicks.lock().unwrap().0 = Some(Instant::now() - Duration::from_secs(secs));
+            spool.tick();
+            starts.0.load(Ordering::SeqCst)
+        };
+        assert_eq!(back(2), 1, "the pause is 6 s after one start");
+        assert_eq!(back(7), 2);
+        assert_eq!(back(7), 2, "12 s after two");
+        assert_eq!(back(13), 3);
+        assert_eq!(back(13), 3, "24 s after three");
+        // An old job is dropped and with nothing waiting no helper is started.
+        let old = dirs.inbox().join(format!("{}.json", dirs.waiting()[0]));
+        let long_ago = std::time::SystemTime::now() - Duration::from_secs(600);
+        fs::File::options()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+        assert_eq!(back(1000), 3);
+        assert!(dirs.waiting().is_empty());
+    }
+
+    #[test]
+    fn a_sweep_leaves_the_young_files_of_another_running_session() {
+        let (_, dirs, _, _) = rig("handoff-sweep", 100);
+        dirs.answer("other-session-job", "ok");
+        dirs.cancel("other-session-job");
+        dirs.sweep();
+        assert!(dirs.answered("other-session-job").is_some());
+        assert!(dirs.cancelled("other-session-job"));
     }
 
     #[test]

@@ -108,11 +108,21 @@ pub(crate) fn buttons(question: bool) -> &'static [&'static str] {
     if question { &["Review"] } else { &[] }
 }
 
+/// What asking Core to show an agent came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Focus {
+    Shown,
+    /// Core answered and there is no such agent (or not this session of it).
+    Gone,
+    /// There was no service to ask.
+    Unreachable,
+}
+
 /// What the click does to the world; the platform fills it in.
 pub(crate) struct Effects<'a> {
     /// Asks Core to show the agent (its workspace, tab and pane, where the question is).
     /// False when there is no such agent any more.
-    pub focus: &'a dyn Fn(&Target) -> bool,
+    pub focus: &'a dyn Fn(&Target) -> Focus,
     /// Brings the app forward, starting it when it is not running.
     pub open_app: &'a dyn Fn(),
     /// Whether a window is attached to the service.
@@ -128,6 +138,8 @@ pub(crate) struct Effects<'a> {
 pub(crate) enum Outcome {
     /// The agent is in view.
     Shown,
+    /// There was no service: the app is forward and the person was told Seyal was not running.
+    NotRunning,
     /// The app is forward but the agent is gone; the person was told.
     Gone,
     /// There was nothing to point at; the app is forward.
@@ -141,16 +153,22 @@ pub(crate) fn follow(target: &Target, fx: &Effects) -> Outcome {
         return Outcome::Opened;
     }
     // Core's selection is what every window follows: set it now so an open window moves at once.
-    let mut shown = (fx.focus)(target);
-    if !(fx.attached)() {
+    let first = (fx.focus)(target);
+    if first == Focus::Unreachable {
         (fx.open_app)();
-        // A window that starts later shows what Core has selected; say it again once it is there
-        // in case it restored its own last view.
-        if (fx.wait_for_window)() && shown {
-            shown = (fx.focus)(target);
-        }
-    } else {
-        (fx.open_app)();
+        (fx.say)(
+            "Seyal was not running",
+            "Open Seyal to see what is waiting for you.",
+        );
+        return Outcome::NotRunning;
+    }
+    let mut shown = first == Focus::Shown;
+    let had_window = (fx.attached)();
+    (fx.open_app)();
+    // A window that starts later shows what Core has selected; say it again once it is there in
+    // case it restored its own last view. Not when a window was open: the person may have moved.
+    if !had_window && shown && (fx.wait_for_window)() {
+        shown = (fx.focus)(target) == Focus::Shown;
     }
     if shown {
         Outcome::Shown
@@ -166,12 +184,12 @@ mod tests {
     use std::cell::{Cell, RefCell};
 
     struct Rig {
-        known: bool,
+        known: Focus,
         attached: Cell<bool>,
         log: RefCell<Vec<String>>,
     }
 
-    fn run(target: &Target, known: bool, attached: bool) -> (Outcome, Vec<String>) {
+    fn run(target: &Target, known: Focus, attached: bool) -> (Outcome, Vec<String>) {
         let rig = Rig {
             known,
             attached: Cell::new(attached),
@@ -185,7 +203,6 @@ mod tests {
         };
         let open = || {
             rig.log.borrow_mut().push("open".into());
-            rig.attached.set(true);
         };
         let at = || rig.attached.get();
         let wait = || {
@@ -210,14 +227,18 @@ mod tests {
 
     #[test]
     fn a_click_with_a_window_open_shows_the_agent_and_brings_the_app_forward() {
-        let (out, log) = run(&agent("a1"), true, true);
+        let (out, log) = run(&agent("a1"), Focus::Shown, true);
         assert_eq!(out, Outcome::Shown);
-        assert_eq!(log, ["focus a1", "open"]);
+        assert_eq!(
+            log,
+            ["focus a1", "open"],
+            "no second focus when a window was open"
+        );
     }
 
     #[test]
     fn a_click_with_no_window_opens_it_and_then_shows_the_agent() {
-        let (out, log) = run(&agent("a1"), true, false);
+        let (out, log) = run(&agent("a1"), Focus::Shown, false);
         assert_eq!(out, Outcome::Shown);
         assert_eq!(log, ["focus a1", "open", "wait", "focus a1"]);
     }
@@ -225,7 +246,7 @@ mod tests {
     #[test]
     fn a_click_on_an_ended_agent_opens_the_app_and_says_so() {
         for attached in [true, false] {
-            let (out, log) = run(&agent("gone"), false, attached);
+            let (out, log) = run(&agent("gone"), Focus::Gone, attached);
             assert_eq!(out, Outcome::Gone);
             assert!(log.contains(&"open".to_owned()));
             assert_eq!(log.last().unwrap(), "say That agent has ended");
@@ -233,8 +254,15 @@ mod tests {
     }
 
     #[test]
+    fn a_click_with_no_service_says_seyal_was_not_running_not_that_the_agent_ended() {
+        let (out, log) = run(&agent("a1"), Focus::Unreachable, false);
+        assert_eq!(out, Outcome::NotRunning);
+        assert_eq!(log, ["focus a1", "open", "say Seyal was not running"]);
+    }
+
+    #[test]
     fn a_click_with_nothing_to_point_at_still_opens_the_app() {
-        let (out, log) = run(&Target::default(), true, true);
+        let (out, log) = run(&Target::default(), Focus::Shown, true);
         assert_eq!((out, log), (Outcome::Opened, vec!["open".to_owned()]));
     }
 

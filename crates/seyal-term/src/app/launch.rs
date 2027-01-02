@@ -379,7 +379,10 @@ fn validate_args(args: &mut Vec<String>) -> Result<Option<(u32, u32)>, LaunchErr
         }
         // These commands already validate their own arguments.
         Some("session" | "--ctl" | "--snapshot" | "--adopt") => return Ok(None),
-        Some(flag @ ("--service" | "--mcp" | "--stop-all" | "--help" | "-h" | "--version")) => {
+        Some(
+            flag @ ("--service" | "--notify" | "--mcp" | "--stop-all" | "--help" | "-h"
+            | "--version"),
+        ) => {
             return if let Some(extra) = args.get(1) {
                 Err(LaunchError::UnexpectedArgument {
                     argument: extra.clone(),
@@ -457,6 +460,18 @@ pub(super) fn session_command(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_notification_helper_command_line_passes_the_argument_check() {
+        // The launcher's real arguments, and a bare start by macOS for a click.
+        let mut real: Vec<String> = super::notify::handoff::HELPER_ARGS
+            .map(str::to_owned)
+            .to_vec();
+        assert_eq!(validate_args(&mut real), Ok(None));
+        assert_eq!(validate_args(&mut Vec::new()), Ok(None));
+        let mut extra = vec!["--notify".to_owned(), "x".to_owned()];
+        assert!(validate_args(&mut extra).is_err(), "nothing rides along");
+    }
 
     #[test]
     fn window_launch_keeps_its_existing_options() {

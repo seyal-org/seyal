@@ -38,7 +38,7 @@ use objc2_user_notifications::{
 
 use super::{
     click,
-    handoff::{Dirs, Launch},
+    handoff::{Dirs, HELPER_ARGS, HELPER_ENV, Launch},
 };
 
 const QUESTION_CATEGORY: &str = "seyal.question";
@@ -74,12 +74,27 @@ pub(super) struct Launcher {
     pub helper: PathBuf,
 }
 
+impl Launcher {
+    /// The whole `open` command line. The service's own state folder, socket and home go along
+    /// with `--env`, so a service started with custom ones is the one the helper talks to.
+    fn command_line(&self, env: impl Fn(&str) -> Option<String>) -> Vec<String> {
+        let mut args: Vec<String> = ["-g", "-j"].map(str::to_owned).to_vec();
+        for name in HELPER_ENV {
+            if let Some(value) = env(name) {
+                args.extend(["--env".to_owned(), format!("{name}={value}")]);
+            }
+        }
+        args.push(self.helper.display().to_string());
+        args.push("--args".to_owned());
+        args.extend(HELPER_ARGS.map(str::to_owned));
+        args
+    }
+}
+
 impl Launch for Launcher {
     fn start(&self) {
         let _ = Command::new("open")
-            .args(["-g", "-j"])
-            .arg(&self.helper)
-            .args(["--args", "--notify"])
+            .args(self.command_line(|name| std::env::var(name).ok()))
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -402,9 +417,10 @@ fn post(center: &UNUserNotificationCenter, job: &serde_json::Value) -> bool {
 fn follow_click(target: &click::Target) {
     use super::super::service;
     let socket = service::socket_for(target.svc.as_deref(), service::SERVICE_PROTOCOL);
+    let connect = || seyal_client::Client::connect_local(&socket).ok();
     let focus = |t: &click::Target| {
         let Some(agent) = t.agent.as_deref() else {
-            return false;
+            return click::Focus::Gone;
         };
         let mut params = serde_json::json!({"agent": agent});
         // Core refuses a session that is not the one the notice was made for.
@@ -412,11 +428,21 @@ fn follow_click(target: &click::Target) {
             params["session"] = serde_json::json!(sid);
             params["pane"] = serde_json::json!(pane);
         }
-        seyal_client::Client::connect_local(&socket)
-            .and_then(|mut c| c.call("agent.focus", params))
-            .is_ok()
+        match connect() {
+            None => click::Focus::Unreachable,
+            Some(mut client) => match client.call("agent.focus", params) {
+                Ok(_) => click::Focus::Shown,
+                Err(_) => click::Focus::Gone,
+            },
+        }
     };
-    let attached = || false;
+    // A window already attached means the person is looking at Seyal: do not pull them back.
+    let attached = || {
+        connect()
+            .and_then(|mut c| c.call("window.list", serde_json::json!({})).ok())
+            .and_then(|v| v.as_array().map(|a| !a.is_empty()))
+            .unwrap_or(false)
+    };
     let wait = || {
         std::thread::sleep(WINDOW_WAIT);
         true
@@ -470,6 +496,27 @@ mod tests {
         let window = Path::new("/Applications/Seyal.app/Contents/MacOS/seyal-term");
         assert_eq!((helper_app(window), outer_app(window)), (None, None));
         assert_eq!(outer_app(Path::new("/x/target/debug/seyal-term")), None);
+    }
+
+    #[test]
+    fn the_helper_is_started_with_the_services_own_folders_and_nothing_else() {
+        let launcher = Launcher {
+            helper: PathBuf::from("/A/Seyal.app/Contents/Helpers/SeyalService.app"),
+        };
+        let none = launcher.command_line(|_| None);
+        assert_eq!(
+            none,
+            [
+                "-g",
+                "-j",
+                "/A/Seyal.app/Contents/Helpers/SeyalService.app",
+                "--args",
+                "--notify"
+            ]
+        );
+        let set = launcher.command_line(|n| (n == "SEYAL_STATE_DIR").then(|| "/tmp/x".to_owned()));
+        assert_eq!(&set[2..4], ["--env", "SEYAL_STATE_DIR=/tmp/x"]);
+        assert_eq!(set.last().unwrap(), "--notify");
     }
 
     #[test]

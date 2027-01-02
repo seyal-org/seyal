@@ -16,7 +16,7 @@ use seyal_core::runtime::Runtime;
 #[path = "notify/click.rs"]
 mod click;
 #[path = "notify/handoff.rs"]
-mod handoff;
+pub(crate) mod handoff;
 #[cfg(all(target_os = "macos", feature = "embedded"))]
 #[path = "notify/mac.rs"]
 mod mac;
