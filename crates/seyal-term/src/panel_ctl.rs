@@ -100,6 +100,7 @@ pub(in crate::app) mod review;
 #[path = "panel_ctl/right_resize.rs"]
 mod right_resize;
 #[path = "panel_ctl/sidebar_menu.rs"]
+mod sidebar_actions;
 mod sidebar_menu;
 #[path = "panel_ctl/sidebar_size.rs"]
 mod sidebar_size;
