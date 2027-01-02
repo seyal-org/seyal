@@ -109,6 +109,9 @@ pub(crate) struct Workflows {
     /// Run ID to the session of the pane a run is using now.
     pub(super) panes: Mutex<BTreeMap<String, String>>,
     /// Test hook: the results folder of each pane run.
+    /// Test hook: the next pass of a pane run's follow loop fails.
+    #[cfg(test)]
+    pub(super) test_follow_error: std::sync::atomic::AtomicBool,
     #[cfg(test)]
     pub(super) test_results: Mutex<BTreeMap<String, std::path::PathBuf>>,
     #[cfg(test)]

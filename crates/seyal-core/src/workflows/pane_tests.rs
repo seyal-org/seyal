@@ -653,6 +653,13 @@ fn plain_row(f: &Fixture, id: &str, shell: &Path, answers: Value) -> Value {
     )
     .unwrap()
 }
+/// The session of a run's pane, once the run has recorded it.
+fn live_session(rt: &Arc<Runtime>, run: &Value) -> String {
+    wait_until("the run's pane", || {
+        row(rt, &run["run_id"])["pane"].is_string()
+    });
+    pane_session(rt, &row(rt, &run["run_id"])["pane"])
+}
 fn pane_session(rt: &Arc<Runtime>, pane: &Value) -> String {
     rt.model
         .locked()
@@ -702,7 +709,7 @@ fn stop_between_two_steps_starts_nothing_more() {
     let f = Fixture::new();
     f.save(
         "pair",
-        "name = 'Pair'\nplace = 'mac'\n[[steps]]\ncommand = 'touch one'\n[[steps]]\ncommand = 'touch second'\n",
+        "name = 'Pair'\nplace = 'mac'\n[[steps]]\ncommand = 'touch one'\n[[steps]]\ncommand = 'touch second'\n[[steps]]\ncommand = 'touch third'\n",
     );
     for (kind, real) in installed() {
         let shell = f.shell_with(kind, &real, 200, "");
@@ -710,6 +717,7 @@ fn stop_between_two_steps_starts_nothing_more() {
         for _ in 0..12 {
             let _ = std::fs::remove_file(f.dir.join("one"));
             let _ = std::fs::remove_file(f.dir.join("second"));
+            let _ = std::fs::remove_file(f.dir.join("third"));
             let run = plain_row(&f, "pair", &shell, json!({}));
             wait_until("first step", || f.dir.join("one").exists());
             let stopped = f.rt.call("workflow.stop", json!({"run_id": run["run_id"]}));
@@ -719,12 +727,14 @@ fn stop_between_two_steps_starts_nothing_more() {
                 std::thread::sleep(Duration::from_millis(600));
                 let row = row(&f.rt, &run["run_id"]);
                 let ran_second = f.dir.join("second").exists();
+                // A step that began in the moment before Stop is recorded as Unknown, and
+                // nothing after it starts.
                 assert!(
                     !ran_second || row["steps"][1] != "NotStarted",
-                    "{}: step 2 ran after Stop: {row}",
+                    "{}: step 2 ran unrecorded: {row}",
                     real.display()
                 );
-                assert!(!ran_second, "{}: step 2 ran after Stop", real.display());
+                assert!(!f.dir.join("third").exists(), "{}: {row}", real.display());
             }
         }
         let _ = stopped_in_time;
@@ -916,5 +926,140 @@ fn changing_or_closing_the_source_pane_does_not_kill_a_running_step() {
         rt.shutdown(Duration::from_secs(2));
         drop(rt);
         remove_own(dir).unwrap();
+    }
+}
+
+fn screen_of(rt: &Arc<Runtime>, session: &str) -> String {
+    let read = rt
+        .call("session.read", json!({"session": session}))
+        .unwrap();
+    read["text"].as_str().unwrap_or_default().to_owned()
+}
+
+#[test]
+fn the_panes_text_holds_only_the_headers_and_the_steps_output() {
+    let f = Fixture::new();
+    f.save(
+        "three",
+        "name = 'Three'\nplace = 'mac'\n[[steps]]\ncommand = 'echo out1'\n[[steps]]\ncommand = 'echo out2'\n[[steps]]\ncommand = 'echo out3'\n",
+    );
+    for (kind, real) in installed() {
+        let shell = f.shell_with(kind, &real, 600, "");
+        let run = plain_row(&f, "three", &shell, json!({}));
+        let done = wait_for(&f.rt, &run["run_id"], |r| r["active"] == false);
+        assert_eq!(
+            done["steps"],
+            json!(["Passed", "Passed", "Passed"]),
+            "{}",
+            real.display()
+        );
+        let text = screen_of(&f.rt, &pane_session(&f.rt, &done["pane"]));
+        let lines: Vec<&str> = text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && *l != "logout")
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "Step 1 of 3  echo out1",
+                "out1",
+                "Step 2 of 3  echo out2",
+                "out2",
+                "Step 3 of 3  echo out3",
+                "out3"
+            ],
+            "{}: {text}",
+            real.display()
+        );
+    }
+}
+
+#[test]
+fn ctrl_c_in_the_pane_is_a_failed_step_that_can_run_again() {
+    let f = Fixture::new();
+    f.save(
+        "slow",
+        "name = 'Slow'\nplace = 'mac'\n[[steps]]\ncommand = 'touch started; sleep 30'\n[[steps]]\ncommand = 'touch second'\n",
+    );
+    for (kind, real) in installed() {
+        let _ = std::fs::remove_file(f.dir.join("started"));
+        let shell = f.shell_with(kind, &real, 700, "");
+        let run = plain_row(&f, "slow", &shell, json!({}));
+        wait_until("step running", || f.dir.join("started").exists());
+        std::thread::sleep(Duration::from_millis(300));
+        let session = live_session(&f.rt, &run);
+        f.rt.call(
+            "session.send_key",
+            json!({"session": session, "key": "c", "ctrl": true}),
+        )
+        .unwrap();
+        let done = wait_for(&f.rt, &run["run_id"], |r| r["active"] == false);
+        assert_eq!(
+            done["steps"],
+            json!(["Failed", "NotStarted"]),
+            "{}",
+            real.display()
+        );
+        assert!(!f.dir.join("second").exists());
+    }
+}
+
+/// When saving the run record fails while a step runs, Core stops following: the script must
+/// end with it (the guard), not wait for a go that never comes.
+#[test]
+fn a_failing_save_ends_the_pane_instead_of_leaving_it_waiting() {
+    let f = Fixture::new();
+    f.save(
+        "save",
+        "name = 'Save'\nplace = 'mac'\n[[steps]]\ncommand = 'touch started; sleep 1'\n[[steps]]\ncommand = 'touch second'\n",
+    );
+    let (kind, real) = installed().into_iter().next().unwrap();
+    let shell = f.shell_with(kind, &real, 800, "");
+    let run = plain_row(&f, "save", &shell, json!({}));
+    wait_until("step running", || f.dir.join("started").exists());
+    let session = live_session(&f.rt, &run);
+    // The state folder goes, so the next write of the record fails.
+    let _ = std::fs::remove_dir_all(&f.state);
+    std::fs::write(&f.state, "").unwrap();
+    wait_for(&f.rt, &run["run_id"], |r| r["active"] == false);
+    assert!(
+        session_ended(&f.rt, &session, Duration::from_secs(5)),
+        "the pane kept waiting"
+    );
+    assert!(!f.dir.join("second").exists());
+}
+
+/// Whatever makes Core stop following a run, the step that is running ends with it.
+#[test]
+fn when_core_cannot_follow_a_run_its_running_step_ends() {
+    let f = Fixture::new();
+    f.save(
+        "follow",
+        "name = 'Follow'\nplace = 'mac'\n[[steps]]\ncommand = 'touch one'\n[[steps]]\ncommand = \"sh -c 'echo $$ > pid; exec sleep 60'\"\n",
+    );
+    for (n, (kind, real)) in installed().into_iter().enumerate() {
+        let _ = std::fs::remove_file(f.dir.join("pid"));
+        let shell = f.shell_with(kind, &real, 900 + n, "");
+        let run = plain_row(&f, "follow", &shell, json!({}));
+        wait_until("second step", || {
+            std::fs::read_to_string(f.dir.join("pid")).is_ok_and(|t| !t.trim().is_empty())
+        });
+        let pid: i32 = std::fs::read_to_string(f.dir.join("pid"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let session = live_session(&f.rt, &run);
+        f.rt.workflows
+            .test_follow_error
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        wait_for(&f.rt, &run["run_id"], |r| r["active"] == false);
+        wait_until("step ended", || !running(pid));
+        assert!(
+            session_ended(&f.rt, &session, Duration::from_secs(5)),
+            "{}",
+            real.display()
+        );
     }
 }

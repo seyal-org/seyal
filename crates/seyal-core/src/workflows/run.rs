@@ -199,6 +199,18 @@ impl Run {
         self.record.attempts[index] = Some(attempt.to_owned());
         Ok(())
     }
+    /// The run was stopped just after the script was told to go on: the step began, and its
+    /// result is not known.
+    pub(crate) fn started_before_stop(&mut self, index: usize, attempt: &str) {
+        let previous_passed = index == 0 || self.record.steps[index - 1] == StepStatus::Passed;
+        if self.record.stopped
+            && previous_passed
+            && self.record.steps.get(index) == Some(&StepStatus::NotStarted)
+        {
+            self.record.steps[index] = StepStatus::Unknown;
+            self.record.attempts[index] = Some(attempt.to_owned());
+        }
+    }
     pub(crate) fn finish(
         &mut self,
         index: usize,

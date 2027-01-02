@@ -64,6 +64,8 @@ pub(super) fn script(shell: Shell, dir: &Path, results: &Path, steps: &[ScriptSt
             "function __sy_exit --on-event fish_exit\n\
              builtin test $__sy_cur -gt 0; and not builtin test -e $__sy_r/$__sy_cur.end; and builtin printf '%s\\n' $argv[1] > $__sy_r/$__sy_cur.end\n\
              end\n\
+             function __sy_int --on-signal INT\n\
+             end\n\
              builtin cd -- $__sy_d 2>/dev/null; or begin; builtin printf 'Cannot enter %s\\n' $__sy_d; builtin exit 1; end\n\
              builtin printf '' > $__sy_r/ready\n",
         );
@@ -91,7 +93,7 @@ pub(super) fn script(shell: Shell, dir: &Path, results: &Path, steps: &[ScriptSt
                      while not builtin test -e $__sy_r/{n}.go\n\
                      builtin test -d $__sy_r; or builtin exit 1\n\
                      builtin test $__sy_w -lt 600; or builtin exit 1\n\
-                     builtin command sleep 0.05\n\
+                     command sleep 0.05\n\
                      builtin set __sy_w (builtin math $__sy_w + 1)\n\
                      end\n"
                 ));
@@ -105,6 +107,7 @@ pub(super) fn script(shell: Shell, dir: &Path, results: &Path, steps: &[ScriptSt
         "\\unset -f builtin unset 2>/dev/null || :\n\
          \\builtin unset -f printf eval exit cd test '[' sleep command 2>/dev/null || :\n\
          \\builtin cd -- \"$__sy_d\" 2>/dev/null || { \\builtin printf 'Cannot enter %s\\n' \"$__sy_d\"; \\builtin exit 1; }\n\
+         \\builtin trap : INT\n\
          : >| \"$__sy_r/ready\"\n",
     );
     for step in steps {
@@ -449,6 +452,14 @@ fn follow(
         // pane that was closed is gone even while its session is kept for Undo.
         let gone = rt.session(session).is_none_or(|s| s.snapshot().exited)
             || !rt.model.locked().panes.iter().any(|p| p.id == pane);
+        #[cfg(test)]
+        if rt
+            .workflows
+            .test_follow_error
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(err("io", "test: the run cannot be followed"));
+        }
         // What the script reported, oldest first. A step that ended is final; the next begins.
         while let Some(step) = plan.get(at) {
             let number = step.index + 1;
@@ -474,6 +485,10 @@ fn follow(
             let mut runs = rt.workflows.runs.locked();
             let entry = runs.find(id)?;
             if entry.record.step_run.stopped {
+                // It began after the go and before the Stop: recorded, with its result unknown.
+                entry.run.started_before_stop(step.index, &step.attempt_id);
+                entry.record.step_run = entry.run.record().clone();
+                runs.persist(rt)?;
                 return Ok(());
             }
             entry
@@ -518,13 +533,31 @@ fn follow(
             let mut runs = rt.workflows.runs.locked();
             let entry = runs.find(id)?;
             if entry.record.step_run.stopped {
+                // A step that began between the go and the Stop is recorded, not lost.
+                if let Some(step) = plan.get(at)
+                    && results.has(&format!("{}.begin", step.index + 1))
+                {
+                    entry.run.started_before_stop(step.index, &step.attempt_id);
+                    entry.record.step_run = entry.run.record().clone();
+                    runs.persist(rt)?;
+                }
                 return Ok(());
             }
             // The step in progress has no report: not started at all (a start file took the
             // shell over or ended it) is a failure the person can run again; anything else is
             // unknown.
             let step = &plan[at];
-            let never_started = at == 0 && !results.has("ready");
+            // The shell is gone after a step that passed and the next one never began: it could
+            // not start, which the person can run again from.
+            let unstarted =
+                gone && at > 0 && entry.record.step_run.steps[step.index] == StepStatus::NotStarted;
+            if unstarted {
+                entry
+                    .run
+                    .begin(step.index, &step.attempt_id)
+                    .map_err(super::actions::failure)?;
+            }
+            let never_started = unstarted || (at == 0 && !results.has("ready"));
             if entry.record.step_run.steps[step.index] == StepStatus::Running {
                 entry
                     .run
