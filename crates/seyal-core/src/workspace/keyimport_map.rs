@@ -94,6 +94,9 @@ fn read(args: &[String], bools: &str, vals: &str) -> Result<Words, Box<str>> {
                 } else {
                     attached
                 };
+                if w.values.iter().any(|(seen, _)| *seen == c) {
+                    return Err(format!("the flag -{c} is given twice").into());
+                }
                 w.values.push((c, value));
                 break;
             } else {
@@ -253,7 +256,7 @@ pub(crate) fn map_command(words: &[String], base_index: i64) -> Mapped {
         }),
         "select-layout" | "selectl" => with("Change the layout", args, "", "", |w| {
             match w.rest.as_slice() {
-                [l] if l.starts_with("even-") || l == "tiled" => {
+                [l] if matches!(l.as_str(), "even-horizontal" | "even-vertical" | "tiled") => {
                     act("Even out the panes", "pane.balance", json!({}))
                 }
                 _ => left(
@@ -305,9 +308,10 @@ fn select_pane(args: &[String]) -> Mapped {
         if w.has('l') {
             return act("Last pane", "pane.focus_previous", json!({}));
         }
-        match w.value('t').map(|t| t.trim_start_matches([':', '.'])) {
-            Some("+") => act("Next pane", "pane.cycle", pane_cycle("next")),
-            Some("-") => act("Previous pane", "pane.cycle", pane_cycle("previous")),
+        // Only these spellings name the next and the previous pane. `:+` is the next window.
+        match w.value('t') {
+            Some(":.+" | ".+" | "+") => act("Next pane", "pane.cycle", pane_cycle("next")),
+            Some(":.-" | ".-" | "-") => act("Previous pane", "pane.cycle", pane_cycle("previous")),
             _ => left(DID, "names a pane Seyal cannot pick by key"),
         }
     })
@@ -343,7 +347,9 @@ fn select_window(args: &[String], base_index: i64) -> Mapped {
                 json!({"direction": "back"}),
             );
         }
-        let target = w.value('t').unwrap_or("").trim_start_matches([':', '=']);
+        let target = w.value('t').unwrap_or("");
+        // One optional `:` before the window, nothing else.
+        let target = target.strip_prefix(':').unwrap_or(target);
         match target {
             // "+N" and "-N" above one are not "next" and "previous".
             "+" | "+1" => act("Next window", "tab.navigate", json!({"direction": "next"})),
@@ -593,6 +599,23 @@ mod tests {
         assert!(!works("select-window"));
         assert!(!works("select-window -n -p"));
         assert!(!works("select-pane -L -t :.+"));
+    }
+
+    #[test]
+    fn the_four_spots_of_the_fifth_look_are_left_out() {
+        // `even-...` only under the names tmux has.
+        assert!(works("select-layout even-horizontal") && works("select-layout even-vertical"));
+        assert!(!works("select-layout even-foo") && !works("select-layout even-"));
+        // A value flag given twice: neither counts.
+        assert!(!works("select-window -t 1 -t 2"));
+        assert!(!works("new-window -c #{pane_current_path} -c /tmp"));
+        // Only one optional `:` in front of a window.
+        for t in [":=3", "=3", "::3", ":-3"] {
+            assert!(!works(&format!("select-window -t {t}")), "{t}");
+        }
+        assert!(works("select-window -t 3") && works("select-window -t :3"));
+        // `:+` is the next window, not a pane.
+        assert!(!works("select-pane -t :+") && !works("select-pane -t :-"));
     }
 
     #[test]

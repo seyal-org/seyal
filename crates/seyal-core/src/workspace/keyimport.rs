@@ -201,7 +201,8 @@ fn words(line: &str) -> Result<Vec<String>, &'static str> {
             i += 1;
             continue;
         }
-        if chars[i] == '#' && chars.get(i + 1).is_none_or(|c| c.is_whitespace()) {
+        // A word that starts with `#` is a comment, unless it is a format (`#{...}`, `#(...)`, `#[...]`).
+        if chars[i] == '#' && chars.get(i + 1).is_none_or(|c| !"{([#".contains(*c)) {
             break;
         }
         let mut word = String::new();
@@ -252,13 +253,54 @@ fn is_separator(word: &str) -> bool {
     word == "\\;" || word == ";"
 }
 
+/// The braces of a line that mean something: not inside quotes, not escaped, and not the `{` of
+/// a format (`#{...}`). Returns how many open a block and how many close one, and where the first
+/// one that opens is.
+fn braces(line: &str) -> (usize, usize, Option<usize>) {
+    let (mut opens, mut closes, mut first) = (0, 0, None);
+    let (mut single, mut double, mut escaped) = (false, false, false);
+    let mut prev = ' ';
+    for (at, c) in line.char_indices() {
+        if escaped {
+            escaped = false;
+        } else if c == '\\' && !single {
+            escaped = true;
+        } else if c == '\'' && !double {
+            single = !single;
+        } else if c == '"' && !single {
+            double = !double;
+        } else if !single && !double {
+            match c {
+                '{' if prev != '#' => {
+                    opens += 1;
+                    first.get_or_insert(at);
+                }
+                '}' => closes += 1,
+                _ => {}
+            }
+        }
+        prev = c;
+    }
+    (opens, closes, first)
+}
+
+/// What the file says about one key table, read in order like the program reads it: a later bind
+/// replaces the earlier one (even when the later is left out), `unbind` removes one and
+/// `unbind -a` empties the table. Only the end state becomes the plan.
 fn parse_tmux(text: &str, out: &mut Parsed) {
     // `base-index` counts wherever it stands in the file: it is read before any key.
     let mut base_index: i64 = 0;
-    let mut block_until: Option<usize> = None;
     let lines = logical_lines(text);
+    // A condition that is never closed leaves out the rest of the file.
+    let mut balance: i64 = 0;
     for (_, line) in &lines {
-        if let Ok(words) = words(line.trim())
+        let t = line.trim();
+        if t.starts_with("%if") {
+            balance += 1;
+        } else if t.starts_with("%endif") {
+            balance = (balance - 1).max(0);
+        }
+        if let Ok(words) = words(t)
             && matches!(
                 words.first().map(String::as_str),
                 Some("set" | "set-option" | "set-window-option" | "setw")
@@ -270,55 +312,74 @@ fn parse_tmux(text: &str, out: &mut Parsed) {
             base_index = b;
         }
     }
-    let mut iter = lines.into_iter().peekable();
+    let unclosed = balance > 0;
+    let mut depth = 0usize;
+    let mut iter = lines.into_iter();
     while let Some((n, line)) = iter.next() {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        let tokens = match words(trimmed) {
+        // Conditions are not followed: everything between %if and its %endif is left out.
+        if trimmed.starts_with("%if") {
+            depth += 1;
+        }
+        if depth > 0 || trimmed.starts_with('%') {
+            let reason = if unclosed && depth > 0 {
+                "inside a condition that is never closed (no %endif): the rest of the file is left out"
+            } else if trimmed.starts_with("%endif") && depth == 0 {
+                "an %endif without an %if"
+            } else {
+                "inside a condition (%if ... %endif): conditions are not followed"
+            };
+            out.out(n, trimmed, reason);
+            if trimmed.starts_with("%endif") {
+                depth = depth.saturating_sub(1);
+            }
+            // A block inside a condition is skipped whole as well.
+            let (opens, closes, _) = braces(trimmed);
+            if opens > closes {
+                skip_block(&mut iter, n, opens - closes, out, reason);
+            }
+            continue;
+        }
+        let (opens, closes, first) = braces(trimmed);
+        let block = opens > closes;
+        // A bind whose command is a block is a bind of a key that Seyal does not bring; its head
+        // is read, the block is skipped.
+        let head = match (block, first) {
+            (true, Some(at)) => &trimmed[..at],
+            _ => trimmed,
+        };
+        let tokens = match words(head) {
             Ok(t) => t,
             Err(why) => {
                 out.out(n, trimmed, format!("the line is broken: {why}"));
+                if block {
+                    skip_block(
+                        &mut iter,
+                        n,
+                        opens - closes,
+                        out,
+                        "inside a block of commands",
+                    );
+                }
                 continue;
             }
         };
         let Some(command) = tokens.first().map(String::as_str) else {
             continue;
         };
-        // A block of commands in braces is a program, not a key: skip it whole.
-        if tokens.iter().any(|t| t == "{" || t.ends_with('{')) && !trimmed.contains('}') {
-            let mut end = n;
-            let mut depth = 1usize;
-            while depth > 0 {
-                let Some((m, more)) = iter.next() else { break };
-                end = m;
-                for c in more.chars() {
-                    match c {
-                        '{' => depth += 1,
-                        '}' => depth = depth.saturating_sub(1),
-                        _ => {}
-                    }
-                }
-            }
-            block_until = Some(end);
-            out.out(
-                n,
-                trimmed,
-                format!("a block of commands (lines {n} to {end}): commands are not run"),
-            );
-            continue;
+        let mut args: Vec<String> = tokens[1..].to_vec();
+        if block {
+            args.push("{".into());
         }
-        let _ = block_until;
         match command {
-            "bind" | "bind-key" => tmux_bind(n, trimmed, &tokens[1..], base_index, out),
-            "unbind" | "unbind-key" => out.out(
-                n,
-                trimmed,
-                "takes a key away: Seyal only adds the keys you bind",
-            ),
+            "bind" | "bind-key" => tmux_bind(n, trimmed, &args, base_index, out),
+            "unbind" | "unbind-key" => tmux_unbind(n, trimmed, &args, out),
+            _ if block => out.out(n, trimmed, "a block of commands: commands are not run"),
             "set" | "set-option" | "set-window-option" | "setw" => {
-                tmux_set(n, trimmed, &tokens[1..], &mut base_index, out)
+                tmux_set(n, trimmed, &args, &mut base_index, out)
             }
             "run" | "run-shell" | "if" | "if-shell" | "pipe-pane" => {
                 out.out(n, trimmed, "Seyal does not run commands from a file")
@@ -326,7 +387,153 @@ fn parse_tmux(text: &str, out: &mut Parsed) {
             "source" | "source-file" => out.out(n, trimmed, "Seyal does not follow other files"),
             _ => out.out(n, trimmed, "not a key line, so nothing comes over"),
         }
+        if block {
+            skip_block(
+                &mut iter,
+                n,
+                opens - closes,
+                out,
+                "inside a block of commands",
+            );
+        }
     }
+}
+
+/// Leaves out the lines of a block of commands that started on line `from`, until it closes.
+fn skip_block(
+    iter: &mut impl Iterator<Item = (usize, String)>,
+    from: usize,
+    mut depth: usize,
+    out: &mut Parsed,
+    reason: &str,
+) {
+    while depth > 0 {
+        let Some((m, more)) = iter.next() else {
+            out.out(from, "", "a block of commands that is never closed");
+            return;
+        };
+        let (opens, closes, _) = braces(&more);
+        depth = (depth + opens).saturating_sub(closes);
+        if !more.trim().is_empty() {
+            out.out(m, more.trim(), reason);
+        }
+    }
+}
+
+/// Which table a `bind` or `unbind` names: the flags `-n` (root), `-T table` and, for unbind,
+/// `-a` (all keys). Anything else is unknown.
+struct TableFlags {
+    table: Result<Table, String>,
+    all: bool,
+    rest: Vec<String>,
+    unknown: Option<char>,
+}
+
+fn table_flags(args: &[String]) -> TableFlags {
+    let mut f = TableFlags {
+        table: Ok(Table::Prefix),
+        all: false,
+        rest: Vec::new(),
+        unknown: None,
+    };
+    let mut i = 0;
+    while i < args.len() && args[i].starts_with('-') && args[i].len() > 1 {
+        let flags = &args[i];
+        i += 1;
+        for c in flags.chars().skip(1) {
+            match c {
+                'n' => f.table = Ok(Table::Root),
+                'a' => f.all = true,
+                'T' => {
+                    let arg = args.get(i).cloned().unwrap_or_default();
+                    i += 1;
+                    f.table = match arg.as_str() {
+                        "prefix" => Ok(Table::Prefix),
+                        "root" => Ok(Table::Root),
+                        _ => Err(arg),
+                    };
+                }
+                other => f.unknown = Some(other),
+            }
+        }
+    }
+    f.rest = args[i..].to_vec();
+    f
+}
+
+/// The key a bind stands for: its chord, or, when that could not be read, the words of the file.
+fn same_key(b: &Bind, table: Table, chord: &str, key: &str) -> bool {
+    b.table == table
+        && if chord.is_empty() {
+            b.chord.is_empty() && b.key == key
+        } else {
+            b.chord == chord
+        }
+}
+
+fn tmux_unbind(n: usize, line: &str, args: &[String], out: &mut Parsed) {
+    let f = table_flags(args);
+    if let Some(c) = f.unknown {
+        out.out(
+            n,
+            line,
+            format!("the flag -{c} of unbind is not one Seyal understands"),
+        );
+        return;
+    }
+    let table = match f.table {
+        Ok(t) => t,
+        Err(other) => {
+            out.out(
+                n,
+                line,
+                format!("a key of the table {other:?}, which Seyal does not read"),
+            );
+            return;
+        }
+    };
+    let mut removed = 0;
+    if f.all {
+        let mut keep = Vec::new();
+        for b in std::mem::take(&mut out.binds) {
+            if b.table == table {
+                removed += 1;
+                out.out(
+                    b.line,
+                    &b.key,
+                    format!("removed by the unbind -a on line {n}"),
+                );
+            } else {
+                keep.push(b);
+            }
+        }
+        out.binds = keep;
+    } else {
+        let [key] = f.rest.as_slice() else {
+            out.out(n, line, "no key, or more than one");
+            return;
+        };
+        let chord = tmux_key(key).unwrap_or_default();
+        let mut keep = Vec::new();
+        for b in std::mem::take(&mut out.binds) {
+            if same_key(&b, table, &chord, key) {
+                removed += 1;
+                out.out(b.line, &b.key, format!("removed by the unbind on line {n}"));
+            } else {
+                keep.push(b);
+            }
+        }
+        out.binds = keep;
+    }
+    out.out(
+        n,
+        line,
+        if removed > 0 {
+            "takes a key away: the earlier bind of it is not brought"
+        } else {
+            "takes a key away: Seyal only adds the keys you bind"
+        },
+    );
 }
 
 fn tmux_set(n: usize, line: &str, args: &[String], base_index: &mut i64, out: &mut Parsed) {
@@ -368,47 +575,45 @@ fn tmux_set(n: usize, line: &str, args: &[String], base_index: &mut i64, out: &m
 }
 
 fn tmux_bind(n: usize, line: &str, args: &[String], base_index: i64, out: &mut Parsed) {
+    // `bind` also knows `-r` (repeat) and `-N note`; the table flags are shared with `unbind`.
     let mut i = 0;
-    let mut table = Some(Table::Prefix);
-    let mut other_table = None;
     let mut repeat = false;
     let mut unknown: Option<char> = None;
+    let mut kept: Vec<String> = Vec::new();
     while i < args.len() && args[i].starts_with('-') && args[i].len() > 1 {
-        let flags = &args[i];
+        let word = &args[i];
         i += 1;
-        for f in flags.chars().skip(1) {
-            match f {
-                'n' => table = Some(Table::Root),
+        for c in word.chars().skip(1) {
+            match c {
+                'n' => kept.push("-n".into()),
                 'r' => repeat = true,
-                'T' | 'N' => {
-                    let arg = args.get(i).cloned().unwrap_or_default();
+                'T' => {
+                    kept.push("-T".into());
+                    kept.push(args.get(i).cloned().unwrap_or_default());
                     i += 1;
-                    if f == 'T' {
-                        match arg.as_str() {
-                            "prefix" => table = Some(Table::Prefix),
-                            "root" => table = Some(Table::Root),
-                            _ => other_table = Some(arg),
-                        }
-                    }
                 }
+                'N' => i += 1,
                 other => unknown = Some(other),
             }
         }
     }
+    let tf = table_flags(&kept);
     let Some(key) = args.get(i) else {
         out.out(n, line, "no key");
         return;
     };
     let command = &args[i + 1..];
-    if let Some(t) = other_table {
-        out.out(
-            n,
-            line,
-            format!("a key of the table {t:?}, which Seyal does not read"),
-        );
-        return;
-    }
-    let table = table.unwrap_or(Table::Prefix);
+    let table = match tf.table {
+        Ok(t) => t,
+        Err(t) => {
+            out.out(
+                n,
+                line,
+                format!("a key of the table {t:?}, which Seyal does not read"),
+            );
+            return;
+        }
+    };
     let chord = tmux_key(key);
     let parts: Vec<&[String]> = command
         .split(|w| is_separator(w))
@@ -416,6 +621,10 @@ fn tmux_bind(n: usize, line: &str, args: &[String], base_index: i64, out: &mut P
         .collect();
     let (did, target) = match parts.as_slice() {
         [] => ("Nothing".to_string(), Err("no command".to_string())),
+        [[first, ..]] if first == "{" => (
+            "A block of commands".to_string(),
+            Err("a block of commands: commands are not run".to_string()),
+        ),
         [one] => match map_command(one, base_index) {
             Mapped::Action {
                 did,
@@ -439,6 +648,20 @@ fn tmux_bind(n: usize, line: &str, args: &[String], base_index: i64, out: &mut P
         Ok(c) => (c, target),
         Err(why) => (String::new(), Err(why.into())),
     };
+    // A later bind of the same key replaces the earlier one, whatever either says.
+    let mut keep = Vec::new();
+    for b in std::mem::take(&mut out.binds) {
+        if same_key(&b, table, &chord, key) {
+            out.out(
+                b.line,
+                &b.key,
+                format!("replaced by the bind of the same key on line {n}"),
+            );
+        } else {
+            keep.push(b);
+        }
+    }
+    out.binds = keep;
     out.binds.push(Bind {
         line: n,
         table,
@@ -598,10 +821,24 @@ fn parse_toml(text: &str, out: &mut Parsed) {
                     params,
                 })
             }
-            None if crate::runtime::ACTIONS.iter().any(|a| a.name == name) => Ok(Target {
-                action: name.to_string(),
-                params: json!({}),
-            }),
+            None if crate::runtime::spec_of(name).is_some() => {
+                // Only what the palette offers a person is a key for a person: an action made for
+                // scripts and agents has no effect a person can see.
+                let offered = crate::runtime::spec_of(name)
+                    .map(|s| crate::presentation::of(s).visibility != "automation")
+                    .unwrap_or(false);
+                if offered {
+                    Ok(Target {
+                        action: name.to_string(),
+                        params: json!({}),
+                    })
+                } else {
+                    Err(
+                        "a command for scripts and agents, with no effect a person sees"
+                            .to_string(),
+                    )
+                }
+            }
             None if crate::settings::DEFS
                 .iter()
                 .any(|d| d.key == format!("keys.{name}")) =>
@@ -722,11 +959,11 @@ mod tests {
         let p = tmux(
             "bind x split-window -h \\; select-pane -L\nbind y {\n  new-window\n}\nbind z new-window\n",
         );
-        assert_eq!(p.binds.len(), 2, "{:?}", p.binds);
+        assert_eq!(p.binds.len(), 3, "{:?}", p.binds);
         assert!(p.binds[0].target.as_ref().unwrap_err().contains("several"));
-        assert_eq!(p.left_out.len(), 1);
-        assert!(p.left_out[0].reason.contains("block"));
-        assert!(p.binds[1].target.is_ok(), "the line after a block is read");
+        assert!(p.binds[1].target.as_ref().unwrap_err().contains("block"));
+        assert!(p.left_out.iter().all(|l| l.reason.contains("block")));
+        assert!(p.binds[2].target.is_ok(), "the line after a block is read");
     }
 
     #[test]
@@ -743,7 +980,14 @@ mod tests {
 
     #[test]
     fn keys_beyond_the_limit_are_listed_not_dropped() {
-        let text: String = (0..MAX_KEYS + 3).map(|_| "bind c new-window\n").collect();
+        let text: String = (0..MAX_KEYS + 3)
+            .map(|i| {
+                format!(
+                    "bind {} new-window\n",
+                    char::from_u32(0x4e00 + i as u32).unwrap()
+                )
+            })
+            .collect();
         let p = tmux(&text);
         assert_eq!(p.binds.len(), MAX_KEYS);
         assert_eq!(p.left_out.len(), 3);
@@ -843,5 +1087,199 @@ mod tests {
         );
         assert_eq!(p.binds[1].target.as_ref().unwrap().params["wrap"], true);
         assert_eq!(p.binds[2].target.as_ref().unwrap().params["wrap"], true);
+    }
+
+    // ---- the file as a whole -------------------------------------------------------------
+
+    /// The final keys of a file as the program keeps them: by key, whether it works.
+    fn keys_of(text: &str) -> std::collections::BTreeMap<String, bool> {
+        tmux(text)
+            .binds
+            .iter()
+            .map(|b| (b.chord.clone(), b.target.is_ok()))
+            .collect()
+    }
+
+    #[test]
+    fn a_later_bind_replaces_an_earlier_one_even_when_it_is_left_out() {
+        let k = keys_of(
+            "bind x new-window\nbind x run-shell 'date'\nbind y kill-pane\nbind y new-window\n",
+        );
+        assert!(!k["x"], "the last word about x is left out");
+        assert!(k["y"]);
+        assert!(
+            !keys_of(
+                "bind C-x new-window
+bind ^x run-shell 'a'
+"
+            )["ctrl+x"]
+        );
+    }
+
+    #[test]
+    fn unbind_removes_a_key_and_unbind_a_empties_the_table_it_names() {
+        let k = keys_of("bind x new-window\nbind y new-window\nunbind x\n");
+        assert!(!k.contains_key("x") && k["y"]);
+        let k = keys_of("bind x new-window\nbind -n F5 new-window\nunbind -a\nbind z new-window\n");
+        assert!(
+            !k.contains_key("x") && k.contains_key("f5") && k["z"],
+            "{k:?}"
+        );
+        let k = keys_of("bind x new-window\nbind -n F5 new-window\nunbind -a -T root\n");
+        assert!(k.contains_key("x") && !k.contains_key("f5"), "{k:?}");
+        let k = keys_of("bind -n F5 new-window\nunbind -n F5\nbind -n F5 kill-pane\n");
+        assert!(k["f5"]);
+    }
+
+    #[test]
+    fn everything_in_a_condition_is_left_out_and_a_missing_endif_leaves_out_the_rest() {
+        let p = tmux(
+            "bind a new-window\n%if '#{m:*x*,#{host}}'\nbind b new-window\n%if 1\nbind c new-window\n%endif\nbind d new-window\n%endif\nbind e new-window\n",
+        );
+        let keys: Vec<&str> = p.binds.iter().map(|b| b.key.as_str()).collect();
+        assert_eq!(keys, ["a", "e"]);
+        assert!(p.left_out.iter().all(|l| !l.reason.is_empty()));
+        assert!(
+            p.left_out.iter().any(|l| l.text.contains("bind d")),
+            "nested lines are named"
+        );
+        let p = tmux("bind a new-window\n%if 1\nbind b new-window\nbind c new-window\n");
+        let keys: Vec<&str> = p.binds.iter().map(|b| b.key.as_str()).collect();
+        assert_eq!(keys, ["a"]);
+        assert!(p.left_out.iter().any(|l| l.reason.contains("never closed")));
+        assert!(tmux("%endif\n").left_out[0].reason.contains("without"));
+    }
+
+    #[test]
+    fn only_an_unquoted_brace_opens_a_block() {
+        let p = tmux(
+            "bind '{' new-window\nbind \"{\" kill-pane\nbind \\{ next-window\nbind '}' previous-window\n",
+        );
+        // All four are keys: the last bind of `{` (the third) and the bind of `}`.
+        assert_eq!(p.binds.len(), 2, "{:?}", p.binds);
+        assert_eq!(p.binds[0].chord, "{");
+        assert_eq!(p.binds[0].line, 3);
+        assert!(p.binds.iter().all(|b| b.target.is_ok()));
+        // A format is not a block, and a quoted brace inside a block does not end it.
+        let p = tmux(
+            "bind x rename-window '#{window_name}'\nbind y {\n  display 'a } b'\n}\nbind z new-window\n",
+        );
+        assert_eq!(p.binds.len(), 3);
+        assert!(p.binds[1].target.is_err() && p.binds[2].target.is_ok());
+    }
+
+    #[test]
+    fn a_comment_right_after_a_word_starts_at_the_hash() {
+        let p = tmux("bind x kill-pane #side\nbind y kill-pane #{foo}\n");
+        assert!(p.binds[0].target.is_ok(), "{:?}", p.binds[0].target);
+    }
+
+    // A small generator with a fixed seed, and a second, plain reading of the same text that is
+    // written only for this test. They must agree on every key of every file.
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn pick<'a, T>(&mut self, xs: &'a [T]) -> &'a T {
+            &xs[(self.next() % xs.len() as u64) as usize]
+        }
+    }
+
+    /// (spelling in the file, the key it is)
+    const SPELLINGS: &[(&str, &str)] = &[
+        ("a", "a"),
+        ("b", "b"),
+        ("C-x", "ctrl+x"),
+        ("^x", "ctrl+x"),
+        ("M-y", "alt+y"),
+        ("'{'", "{"),
+        ("\"{\"", "{"),
+        ("\\{", "{"),
+    ];
+
+    fn file(rng: &mut Rng) -> String {
+        let mut out = String::new();
+        for _ in 0..(rng.next() % 24 + 3) {
+            let (spell, _) = *rng.pick(SPELLINGS);
+            match rng.next() % 12 {
+                0..=2 => out += &format!("bind {spell} new-window\n"),
+                3 => out += &format!("bind {spell} kill-pane #side\n"),
+                4 => out += &format!("bind {spell} run-shell 'x'\n"),
+                5 => out += &format!("unbind {spell}\n"),
+                6 if rng.next().is_multiple_of(4) => out += "unbind -a\n",
+                7 => out += "%if '#{==:1,1}'\n",
+                8 => out += "%endif\n",
+                9 => out += &format!("bind {spell} {{\n  new-window\n  display 'x }}'\n}}\n"),
+                10 => out += "# bind a new-window\n",
+                _ => out += &format!("bind {spell} next-window\n"),
+            }
+        }
+        out
+    }
+
+    /// The plain reading: line by line, no tokenizer.
+    fn plain(text: &str) -> std::collections::BTreeMap<String, bool> {
+        let key_of = |word: &str| {
+            SPELLINGS
+                .iter()
+                .find(|(s, _)| *s == word)
+                .map(|(_, k)| (*k).to_owned())
+        };
+        let mut keys = std::collections::BTreeMap::new();
+        let (mut depth, mut in_block) = (0usize, false);
+        for line in text.lines() {
+            let t = line.trim();
+            if in_block {
+                in_block = t != "}";
+                continue;
+            }
+            if t.starts_with("%if") {
+                depth += 1;
+                continue;
+            }
+            if t.starts_with("%endif") {
+                depth = depth.saturating_sub(1);
+                continue;
+            }
+            if depth > 0 || t.is_empty() || t.starts_with('#') {
+                continue;
+            }
+            let w: Vec<&str> = t.split_whitespace().collect();
+            match (w[0], w.get(1).copied()) {
+                ("bind", Some(k)) => {
+                    let k = key_of(k).unwrap();
+                    let works = matches!(
+                        w.get(2).copied(),
+                        Some("new-window" | "kill-pane" | "next-window")
+                    );
+                    if w.last() == Some(&"{") {
+                        in_block = true;
+                        keys.insert(k, false);
+                    } else {
+                        keys.insert(k, works);
+                    }
+                }
+                ("unbind", Some("-a")) => keys.clear(),
+                ("unbind", Some(k)) => {
+                    keys.remove(&key_of(k).unwrap());
+                }
+                _ => {}
+            }
+        }
+        keys
+    }
+
+    #[test]
+    fn random_files_are_read_like_the_program_reads_them() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        for n in 0..400 {
+            let text = file(&mut rng);
+            assert_eq!(keys_of(&text), plain(&text), "file {n}:\n{text}");
+        }
     }
 }

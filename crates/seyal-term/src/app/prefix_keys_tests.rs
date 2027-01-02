@@ -558,8 +558,6 @@ fn every_name_and_action_of_a_toml_file_does_what_it_says() {
         "tab.create",
         "pane.zoom_toggle",
         "pane.break_out",
-        "help.keys",
-        "window.close",
         "copymode.enter",
         "tab.rename",
         "layout.choose",

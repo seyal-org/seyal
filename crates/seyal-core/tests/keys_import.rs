@@ -618,3 +618,23 @@ fn an_action_that_needs_a_value_a_key_cannot_give_is_left_out_of_a_toml_file() {
         "one source with the built-in keys"
     );
 }
+
+#[test]
+fn an_action_for_scripts_is_not_a_key_in_a_toml_file() {
+    let d = common::unique_dir("kimp-visible");
+    let rt = runtime(&d);
+    let text = "[keys]\n\"session.list\" = \"prefix+l\"\n\"tab.rename\" = \"prefix+r\"\n\"pane.break_out\" = \"prefix+b\"\n";
+    let plan = ok(&rt, "keys.import", json!({"text": text, "format": "toml"}));
+    let row = |key: &str| {
+        plan["keys"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|k| k["file_key"] == key)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(row("prefix+l")["status"], "left_out", "{}", row("prefix+l"));
+    assert_eq!(row("prefix+r")["status"], "works");
+    assert_eq!(row("prefix+b")["status"], "works");
+}
