@@ -74,7 +74,7 @@ pub(crate) const SPECS: &[ActionSpec] = &[
     action!(
         "run",
         "control",
-        "{id,project?:string,session?,cwd?:string,shell?:string,answers?:object,secrets?:object,revision?:string,review_revision?:string,confirm_target?:string,type_only?:bool}",
+        "{id,project?:string,session?,cwd?:string,shell?:string,answers?:object,secrets?:object,revision?:string,review_revision?:string,confirm_target?:string,type_only?:bool,own_pane?:bool}",
         "Run a saved workflow or insert one command at a shell prompt"
     ),
     action!(
@@ -106,6 +106,8 @@ pub(crate) struct Workflows {
     pub(super) definitions: Mutex<Definitions>,
     pub(super) runs: Mutex<Runs>,
     pub(super) children: Mutex<BTreeSet<i32>>,
+    /// Run ID to the session of the pane a run is using now.
+    pub(super) panes: Mutex<BTreeMap<String, String>>,
     #[cfg(test)]
     pub(super) test_exec_gate: Mutex<Option<std::os::unix::net::UnixStream>>,
     pub(super) confirmations: Mutex<Confirmations>,
@@ -114,6 +116,10 @@ pub(crate) struct Workflows {
 impl Workflows {
     pub(crate) fn process_roots(&self) -> Vec<i32> {
         self.children.locked().iter().copied().collect()
+    }
+    /// The sessions of runs that are executing in a pane now.
+    pub(crate) fn pane_sessions(&self) -> Vec<String> {
+        self.panes.locked().values().cloned().collect()
     }
 }
 

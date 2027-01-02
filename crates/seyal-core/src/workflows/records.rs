@@ -29,6 +29,12 @@ pub(super) struct Record {
     pub(super) shell: PathBuf,
     pub(super) owner: Option<String>,
     pub(super) created_ms: u64,
+    /// The run goes in a pane of its own (a person asked for it); a rerun does too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) in_pane: bool,
+    /// The pane the run used last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) pane: Option<String>,
 }
 
 pub(super) struct Entry {
@@ -50,6 +56,9 @@ pub(super) fn run_view(entry: &Entry) -> Value {
     value["name"] = json!(entry.record.name);
     value["created_ms"] = json!(entry.record.created_ms);
     value["active"] = json!(entry.active);
+    if let Some(pane) = &entry.record.pane {
+        value["pane"] = json!(pane);
+    }
     value["needs_answers"] =
         json!(!entry.has_answers && entry.record.step_run.steps.contains(&StepStatus::Failed));
     value
