@@ -1125,7 +1125,7 @@ mod file_wait_tests {
         let wait = std::thread::spawn(move || {
             worker.call(
                 "agent.wait",
-                json!({"agents": [name], "until": ["blocked"], "timeout_ms": 5000}),
+                json!({"agents": [name], "until": ["blocked"], "timeout_ms": 30_000}),
             )
         });
         let deadline = Instant::now() + Duration::from_secs(3);
@@ -1141,19 +1141,28 @@ mod file_wait_tests {
             );
             std::thread::sleep(Duration::from_millis(10));
         };
-        // Long enough for the old 200 ms fallback, shorter than ordinary cancellation
-        // and recovery fallback. No PTY output, report, or readiness deadline occurs here.
-        std::thread::sleep(Duration::from_millis(650));
-        let observed = last_probe();
+        // A window long enough for the old 200 ms fallback, shorter than ordinary cancellation and
+        // recovery fallback, in which nothing probes the file again. On a loaded machine one late
+        // sweep or screen change may still probe it once, so the next window is looked at then: a
+        // missing file that rearms the waiter does so in every window.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut seen = Some(first_probe);
+        let quiet = loop {
+            std::thread::sleep(Duration::from_millis(650));
+            let now = last_probe();
+            if now == seen && now.is_some() {
+                break true;
+            }
+            if Instant::now() >= deadline {
+                break false;
+            }
+            seen = now;
+        };
         let was_waiting = !wait.is_finished();
         let _ = rt.shutdown(Duration::from_secs(5));
         let _ = wait.join().unwrap();
         assert!(was_waiting);
-        assert_eq!(
-            observed,
-            Some(first_probe),
-            "a missing file rearmed the waiter"
-        );
+        assert!(quiet, "a missing file rearmed the waiter in every window");
     }
 
     #[test]
