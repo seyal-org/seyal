@@ -152,8 +152,8 @@ impl App {
         self.open_move_picker(source);
     }
 
-    /// Left or Right in the picker: the pane goes directly beside the first other pane of its
-    /// tab, on that side.
+    /// Left or Right in the picker: the highlight goes to the place beside the first other pane
+    /// of its tab, on that side. Nothing moves until Enter.
     pub(super) fn move_beside_reference(&mut self, edge: &str) {
         let Some(mover) = self.pick.as_ref().and_then(|p| p.mover.clone()) else {
             return;
@@ -169,7 +169,8 @@ impl App {
                 .is_some_and(|entry| entry.shape == wanted)
         }) {
             self.selected = row;
-            self.choose_move(&mover, row);
+            self.pick_preview();
+            self.force_dirty = true;
         }
     }
 
@@ -238,5 +239,72 @@ impl App {
         );
         toast.edit = Some((revision, self.rt.restarts()));
         self.undo_toast = Some(toast);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::keyboard::KeyInput;
+    use crate::app::ui_tests::app_with_real_tabs;
+    use winit::keyboard::{Key as WinitKey, NamedKey};
+
+    fn press(app: &mut App, named: NamedKey) {
+        let key = WinitKey::Named(named);
+        app.handle_key(&KeyInput {
+            logical: key.clone(),
+            bare: key,
+            text: None,
+            repeat: false,
+        });
+        app.settle_palette();
+    }
+
+    fn highlighted(app: &App) -> String {
+        app.filtered[app.selected]["title"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    #[test]
+    fn c4_left_and_right_in_the_move_picker_move_the_highlight_and_enter_moves_the_pane() {
+        let (mut app, _) = app_with_real_tabs(1);
+        app.snapshot_mode = true;
+        app.animations = false;
+        app.viewport_size = (1220, 800);
+        app.scale = 2.0;
+        app.refresh_layout();
+        let first = app.views.first().expect("one pane").pane.clone();
+        app.call("pane.split", json!({"pane": first, "dir": "right"}));
+        app.refresh_layout();
+        assert_eq!(app.views.len(), 2);
+        let before = app.call("layout.get", json!({}))["model"].clone();
+        app.open_move_picker_for_focus();
+        assert!(app.pick.as_ref().is_some_and(|p| p.mover.is_some()));
+        press(&mut app, NamedKey::ArrowLeft);
+        assert!(
+            highlighted(&app).starts_with("Left of"),
+            "{} in {:?}",
+            highlighted(&app),
+            app.filtered
+                .iter()
+                .map(|r| r["title"].clone())
+                .collect::<Vec<_>>()
+        );
+        assert!(app.pick.is_some(), "the picker stays open");
+        press(&mut app, NamedKey::ArrowRight);
+        assert!(
+            highlighted(&app).starts_with("Right of"),
+            "{}",
+            highlighted(&app)
+        );
+        assert_eq!(
+            app.call("layout.get", json!({}))["model"],
+            before,
+            "nothing moved before Enter"
+        );
+        press(&mut app, NamedKey::Enter);
+        assert!(app.pick.is_none(), "Enter chooses the highlighted place");
     }
 }
