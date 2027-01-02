@@ -61,9 +61,7 @@ pub(super) const A11Y_CX: u64 = 0x7900_0000;
 pub(super) const A11Y_QUICK: u64 = A11Y_CX;
 pub(super) const A11Y_VIEW: u64 = A11Y_CX + 0x10_0000;
 /// Ids from here to the end of the range belong to a chip menu and to recovery cards.
-#[allow(dead_code, reason = "a chip menu numbers its nodes from here")]
 pub(super) const A11Y_CHIP_MENU: u64 = A11Y_CX + 0x20_0000;
-#[allow(dead_code, reason = "the recovery cards number their nodes from here")]
 pub(super) const A11Y_RECOVERY: u64 = A11Y_CX + 0x30_0000;
 
 /// Core's check of a connection: a local `ssh -O check`, which opens none.
@@ -126,9 +124,7 @@ pub(super) struct State {
     pub view: view::State,
     pub pages: pages::State,
     pub kube: kube_page::State,
-    #[allow(dead_code, reason = "a chip menu keeps its state here")]
     pub chip: chip_menu::State,
-    #[allow(dead_code, reason = "the recovery cards keep their state here")]
     pub recovery: recovery::State,
     /// The card last asked for with `cx_card`.
     pub card: Option<cards::Card>,
@@ -139,9 +135,6 @@ pub(super) struct State {
     config_reads: config_pages::Reads,
     /// What each node of these surfaces stands for.
     pub ids: a11y_ids::Book,
-    /// When the overlay now up was asked for.
-    #[allow(dead_code, reason = "read by the parts that animate or time out")]
-    pub opened_at: Option<Instant>,
     /// What `connections.show` asked for, while the overlay it opened is up.
     pub request: Option<Show>,
     /// Shows this window already applied from Core's reply; their events are still to come.
@@ -285,7 +278,6 @@ impl View {
 }
 
 /// How much room the Connections view has.
-#[allow(dead_code, reason = "the view lays itself out by it")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Width {
     Full,
@@ -295,7 +287,6 @@ pub(super) enum Width {
     Narrow,
 }
 
-#[allow(dead_code, reason = "the view lays itself out by it")]
 pub(super) fn width_of(view: UiRect) -> Width {
     match view[2] {
         w if w < 640.0 => Width::Narrow,
@@ -413,7 +404,6 @@ impl App {
 
     /// Lets a dialog the Connections or review view is about to open (a confirmation, a form)
     /// sit over the view instead of replacing it. Call it right before the dialog opens.
-    #[allow(dead_code, reason = "called by the view's parts")]
     pub(super) fn cx_keep_under(&mut self) {
         self.cx.under = matches!(self.overlay, Overlay::ConnectionsView | Overlay::ReviewView)
             .then_some(self.overlay);
@@ -567,7 +557,6 @@ impl App {
         // Leaving the other overlay forgets its request, so the new one is stored after.
         self.set_overlay(target);
         self.cx.request = Some(show);
-        self.cx.opened_at = Some(Instant::now());
         match view {
             View::Quick => quick::opened(self),
             View::Manage => view::opened(self),

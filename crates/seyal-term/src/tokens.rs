@@ -72,7 +72,7 @@ pub(crate) fn raised_shape(rect: super::gpu::UiRect, radius: f32, dark: bool) ->
 
 /// The type scale. Text that informs is never smaller than [`INFO_MIN`]; a name is
 /// [`NAME_SIZE`]. Key caps, count badges and decorative marks are the only things drawn smaller
-/// (`type_scale_tests` lists them).
+/// (`contrast_tests` lists them).
 pub(crate) const INFO_MIN: f32 = 12.0;
 pub(crate) const NAME_SIZE: f32 = 13.0;
 /// The only sizes below [`INFO_MIN`]: a hold-for-shortcuts or count badge (10.5), the number in a

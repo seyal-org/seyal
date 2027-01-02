@@ -704,7 +704,7 @@ impl Runtime {
     }
 
     /// Opens a directory below one of `roots` without following links, for the caller to compare
-    /// with what it lists by path (`same_dir`): a listing of a directory swapped out from under
+    /// with what it lists by path: a listing of a directory swapped out from under
     /// the check is then detected and refused.
     pub fn open_dir_in(&self, path: &str, roots: &[PathBuf]) -> Result<File, ErrorBody> {
         let (root, rel) = Self::under(path, roots)?;

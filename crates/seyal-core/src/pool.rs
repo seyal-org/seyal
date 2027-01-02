@@ -280,15 +280,6 @@ pub fn run_timeout<T: Send + 'static>(
     run_timeout_task(None, timeout, f)
 }
 
-/// [`run_timeout`] under the ceilings of `class`.
-pub fn run_timeout_in<T: Send + 'static>(
-    class: Class,
-    timeout: Duration,
-    f: impl FnOnce() -> T + Send + 'static,
-) -> Result<Option<T>, ErrorBody> {
-    run_timeout_task(Some(class), timeout, f)
-}
-
 /// [`run_timeout`] under `class`'s ceilings, or the pool totals only for `None`.
 pub fn run_timeout_task_in<T: Send + 'static>(
     class: Option<Class>,

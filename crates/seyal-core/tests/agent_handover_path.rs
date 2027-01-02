@@ -34,7 +34,6 @@ fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
 fn tab(name: &str, script: &str) -> Value {
     json!({"name": name, "kind": "standin", "argv": ["/bin/sh","-c",script], "placement": "tab"})
 }
-#[allow(dead_code)]
 fn screen(r: &Arc<Runtime>, agent: &str) -> String {
     r.call("agent.read", json!({"agent": agent, "redact": false}))
         .ok()

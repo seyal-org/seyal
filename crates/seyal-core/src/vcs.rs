@@ -214,15 +214,6 @@ pub fn worktree_remove(repo: &Path, name: &str, force: bool) -> R<()> {
     crate::vcs::worktree::remove(repo, name, force).map(|_| ())
 }
 
-pub fn worktree_list(repo: &Path) -> R<Vec<String>> {
-    let out = git(repo, &["worktree", "list", "--porcelain"], None)?;
-    Ok(out
-        .lines()
-        .filter_map(|l| l.strip_prefix("worktree "))
-        .map(String::from)
-        .collect())
-}
-
 /// Files changed against `baseline` (default: the worktree's recorded baseline, else HEAD),
 /// including untracked files, plus a bounded diff.
 pub struct Changes {

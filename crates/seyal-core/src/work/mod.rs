@@ -9,7 +9,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
     io::Read,
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 
 use serde::{Deserialize, Serialize};

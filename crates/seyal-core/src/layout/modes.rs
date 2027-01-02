@@ -4,11 +4,7 @@ use super::{tree::choose_insertion, *};
 
 impl Model {
     /// `grid` is the tab area in cells (columns, rows); without it a typical window is assumed.
-    pub fn auto_split(&mut self, pane: &str, session: &str, grid: Option<(u16, u16)>) -> R<String> {
-        self.auto_split_with(pane, session, grid, None)
-    }
-
-    /// Like `auto_split`, with the insertion scheme given instead of the tab's own.
+    /// `scheme` gives the insertion scheme instead of the tab's own.
     pub fn auto_split_with(
         &mut self,
         pane: &str,

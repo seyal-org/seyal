@@ -135,17 +135,17 @@ fn selections_extend_collapse_replace_and_cut() {
 }
 
 #[test]
-fn a_word_and_a_line_are_selected_at_a_byte_and_drags_keep_the_unit() {
+fn a_word_and_a_line_are_found_at_a_byte_and_drags_keep_the_unit() {
     let text = "one two three\nfour";
     let mut e = edit(text);
-    e.apply(EditCommand::SelectWordAt(5));
-    assert_eq!(e.selected_text(), Some("two"));
-    e.apply(EditCommand::SelectWordAt(3));
-    assert_eq!(e.selected_text(), Some(" "));
-    e.apply(EditCommand::SelectLineAt(2));
-    assert_eq!(e.selected_text(), Some("one two three"));
-    e.apply(EditCommand::SelectWordAt(13));
-    assert_eq!(e.selected_text(), Some("three"), "past the end of a line");
+    assert_eq!(&text[e.unit_range(5, Unit::Word)], "two");
+    assert_eq!(&text[e.unit_range(3, Unit::Word)], " ");
+    assert_eq!(&text[e.unit_range(2, Unit::Line)], "one two three");
+    assert_eq!(
+        &text[e.unit_range(13, Unit::Word)],
+        "three",
+        "past the end of a line"
+    );
     let first = e.unit_range(5, Unit::Word);
     assert!(e.drag(10, Unit::Word, first.clone()));
     assert_eq!(e.selected_text(), Some("two three"));
@@ -213,7 +213,7 @@ fn typing_is_bounded_in_bytes_cleaned_and_single_lines_take_no_break() {
     assert!(!e.insert("a\nb"));
     assert!(e.insert("a\u{7}\u{202e}b"));
     assert_eq!(e.text(), "ab");
-    e.set_text("new");
+    let mut e = TextEdit::new("new", false, 100);
     assert_eq!((e.caret(), e.apply(EditCommand::Undo)), (3, false));
 }
 
@@ -380,7 +380,6 @@ fn words_wrap_long_words_break_and_newlines_stay() {
         lines(&l, text),
         ["alpha beta ", "gamma", "", "abcdefghij", "klmnop é"]
     );
-    assert_eq!(l.height(), 100.0);
     let emoji = format!("{FAMILY}{FAMILY}{FAMILY}");
     let l = layout(&emoji, MONO.width(FAMILY));
     assert_eq!(l.line_count(), 3, "a cluster is never split");
@@ -572,10 +571,8 @@ fn any_run_of_edits_keeps_the_caret_and_anchor_between_characters() {
                 1 => C::Extend(motion),
                 2 => C::Delete(motion),
                 3 => C::SelectAll,
-                4 => C::SelectWordAt(at),
-                5 => C::SelectLineAt(at),
-                6 => C::ExtendTo(at),
-                7 => C::SetCaret(at),
+                4 => C::ExtendTo(at),
+                5 => C::SetCaret(at),
                 _ if below(2) == 0 => C::Undo,
                 _ => C::Redo,
             };

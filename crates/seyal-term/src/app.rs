@@ -202,10 +202,6 @@ mod menu_tests;
 #[path = "app/modal_wheel_tests.rs"]
 mod modal_wheel_tests;
 #[path = "motion.rs"]
-#[allow(
-    dead_code,
-    reason = "durations and accessors for the selection lens, which adopts them next"
-)]
 mod motion;
 #[path = "app/mouse.rs"]
 mod mouse;
@@ -726,7 +722,7 @@ struct App {
     worktree_retry: Option<Value>,
     #[cfg(test)]
     fail_running_read: bool,
-    /// Tests set this to make `read_ok` behave as a busy/failed read, to check that a refresh
+    /// Tests set this to make a read behave as a busy/failed read, to check that a refresh
     /// keeps the theme, font, keybindings, hosts and approval inbox instead of wiping them.
     #[cfg(test)]
     fail_reads: bool,
