@@ -33,12 +33,13 @@ When an open Seyal window is behind another app or minimized, a new alert asking
 
 - A notification is sent only when Seyal is not in front and an agent needs you or failed. Finished agents stay off until you turn them on.
 - A question notifies once while it is open, also after you close and reopen the window.
-- Answer a question anywhere (in the window, with the command line or in the agent) and it no longer counts. Several open questions become one notification, such as “3 agents need you”.
+- Answer a question anywhere (in the window, with the command line or in the agent) and its notification goes away, or is recounted when others are still open. Several open questions become one notification, such as “3 agents need you”.
 - On macOS the Dock icon shows how many need you. It is the same number as the bell.
-- A notification is text and a sound only. It has no buttons, so a server command is never allowed from a notification: open Seyal and answer the request there.
+- A question’s notification has one button, **Review**. It opens the question; a server command is never allowed from a notification, so answer it in the window after its review. Other notifications have no button.
+- Click a notification, or **Review**, and Seyal opens the agent, its tab and the question. It works with the window open, hidden or closed. If the agent has ended, Seyal opens and says so. A click carries only which agent and request it means, never what was typed or a command.
 - Turn off **Show the words in notifications** in Settings (`notify.show_words`) before you share your screen. A notification then says only “An agent needs you” and the workspace. It never carries what you typed, secrets or a command line either way.
 
-Seyal asks macOS for permission to send notifications only as before. Clicking a notification only brings Seyal forward. It does not open the exact agent or question, and a notification already on screen is not withdrawn when the question is answered.
+Clicking and withdrawing work on macOS in the signed Seyal app, once you allow notifications for Seyal. Seyal asks macOS for that permission the first time. If you decline, or the app is not signed (a build you made yourself), or you are on Linux, notifications arrive as before: a click only brings Seyal forward and an answered question’s notification stays until you dismiss it.
 
 ## Answer a request or approval
 

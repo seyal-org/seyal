@@ -85,6 +85,12 @@ pub(crate) fn dispatch_bundle_role(args: &[String]) -> Result<(), ServiceError> 
             return Err(format!("could not start {}: {error}", helper.display()).into());
         }
     } else if exe.ends_with(BUNDLED_SERVICE) {
+        // Launch Services starts the helper bare when a notification it sent is clicked after
+        // the service has gone: open the app, which starts its own service.
+        if args.is_empty() {
+            crate::app::notify::open_app();
+            std::process::exit(0);
+        }
         return Err("the bundled service helper requires --service or --adopt".into());
     }
     Ok(())

@@ -5,6 +5,7 @@ crates/seyal-browser/src/launch.rs
 crates/seyal-core/src/platform/process.rs
 crates/seyal-core/src/pty.rs
 crates/seyal-term/src/service.rs
+crates/seyal-term/src/notify/mac.rs +impl:Delegate
 crates/seyal-term/src/latency_bench/mac/calibration.rs
 crates/seyal-term/src/latency_bench/mac/capture.rs +impl:FrameSink
 crates/seyal-term/src/latency_bench/mac/input.rs

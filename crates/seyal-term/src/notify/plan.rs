@@ -7,6 +7,8 @@ use std::collections::VecDeque;
 
 use serde_json::Value;
 
+use super::click::Target;
+
 /// The whole title of a notification with the words turned off.
 pub(crate) const BARE_TITLE: &str = "An agent needs you";
 
@@ -35,11 +37,15 @@ impl Open {
 }
 
 /// One notification to show.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Note {
     pub title: String,
     pub body: String,
     pub sound: String,
+    /// Which agent and request a click goes to: ids only.
+    pub target: Target,
+    /// A question for the person (it offers Review); other news only opens the agent.
+    pub question: bool,
 }
 
 struct Live {
@@ -62,9 +68,17 @@ impl Ledger {
         self.live.iter().map(|l| l.alert.clone()).collect()
     }
 
-    /// Forgets what is no longer open: an answered question may be asked again later.
-    pub(crate) fn purge(&mut self, open: &Open) {
+    /// Forgets what is no longer open: an answered question may be asked again later. Returns
+    /// whether anything was forgotten, so the notice on screen can be withdrawn or recounted.
+    pub(crate) fn purge(&mut self, open: &Open) -> bool {
+        let before = self.live.len();
         self.live.retain(|l| open.holds(&l.alert));
+        self.live.len() != before
+    }
+
+    /// What is on screen for the open questions now: nothing when none is open.
+    pub(crate) fn current(&self, words: bool) -> Option<Note> {
+        (!self.live.is_empty()).then(|| self.note(words))
     }
 
     /// The agent went on working: its next wait is a new question.
@@ -145,6 +159,9 @@ impl Ledger {
                 .take(200)
                 .collect(),
             sound: super::alert_note(&newest.alert).2,
+            // A click goes to the newest question.
+            target: Target::of_alert(&newest.alert),
+            question: true,
         }
     }
 }
@@ -153,8 +170,16 @@ impl Ledger {
 /// workspace.
 pub(crate) fn news(alert: &Value, workspace: &str, words: bool) -> Note {
     let (title, body, sound) = super::alert_note(alert);
+    let target = Target::of_alert(alert);
+    let question = alert["kind"] == "request";
     if words {
-        return Note { title, body, sound };
+        return Note {
+            title,
+            body,
+            sound,
+            target,
+            question,
+        };
     }
     Note {
         title: BARE_TITLE.into(),
@@ -163,6 +188,8 @@ pub(crate) fn news(alert: &Value, workspace: &str, words: bool) -> Note {
             .take(80)
             .collect(),
         sound,
+        target,
+        question,
     }
 }
 

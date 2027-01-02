@@ -10,7 +10,7 @@ default = ["embedded"]
 # The in-process runtime adapter: `--local`, `--service`, `--snapshot`, `--bench`, `--ctl`, `--mcp`
 # and the window-to-service bridge. Without it the binary is only a client of a running service
 # and does not link seyal-core at all (docs/architecture.md).
-embedded = ["dep:seyal-core", "dep:notify-rust"]
+embedded = ["dep:seyal-core", "dep:notify-rust", "dep:objc2-user-notifications", "dep:block2"]
 # The opt-in input-to-visible latency helper (`seyal-latency-bench`, docs/perf-harness.md). Off by
 # default; its macOS bindings are optional so the default and service-only builds do not link them.
 latency-bench = [
@@ -73,7 +73,9 @@ objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAlert", "NSEvent", "NSScreen", "NSApplication", "NSMenu", "NSMenuItem", "NSResponder", "NSOpenPanel", "NSSavePanel", "NSPanel", "NSWindow", "NSRunningApplication", "NSDockTile"] }
 # Names the empty key equivalent of the app menu's Quit item (src/macos_menu.rs); the palette's folder
 # chooser reads the chosen path (NSURL).
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSError", "NSString", "NSDate", "NSRunLoop", "NSURL"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSError", "NSString", "NSDate", "NSRunLoop", "NSURL", "NSBundle", "NSSet", "NSObject"] }
+# Clickable system notifications (src/notify/mac.rs): UNUserNotificationCenter, for a signed bundle only.
+objc2-user-notifications = { version = "0.3", optional = true, default-features = false, features = ["std", "block2", "UNNotification", "UNNotificationAction", "UNNotificationCategory", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSettings", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter", "UNError"] }
 # The latency helper only (feature `latency-bench`, macOS): window capture, key posting, focus.
 # Narrow feature sets keep the lock file growth to the bindings the helper calls.
 objc2-screen-capture-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "SCShareableContent", "SCStream", "SCError", "block2", "dispatch2", "objc2-core-media", "objc2-core-graphics", "objc2-core-foundation", "libc"] }

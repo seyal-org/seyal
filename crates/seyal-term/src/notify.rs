@@ -12,6 +12,11 @@ use std::{
 use serde_json::{Value, json};
 use seyal_core::runtime::Runtime;
 
+#[path = "notify/click.rs"]
+mod click;
+#[cfg(all(target_os = "macos", feature = "embedded"))]
+#[path = "notify/mac.rs"]
+mod mac;
 #[path = "notify/plan.rs"]
 mod plan;
 
@@ -19,6 +24,20 @@ use super::windows::Windows;
 
 /// Where a notification goes: the system, or a test. Arguments: title, body, sound name.
 pub(crate) type Sink = Arc<dyn Fn(&str, &str, &str) + Send + Sync>;
+
+/// A notification centre that can be clicked and withdrawn (macOS, in a signed bundle). Without
+/// one, or when it says no, notifications go out the old way and a click only brings Seyal
+/// forward.
+pub(crate) trait Center: Send + Sync {
+    /// Shows `note` under `id`, replacing what is shown under that id; `quiet` makes the update
+    /// silent. False when it could not (no permission, not signed): the caller falls back.
+    fn post(&self, id: &str, note: &plan::Note, quiet: bool) -> bool;
+    /// Removes the notice shown under `id`, if any.
+    fn withdraw(&self, id: &str);
+}
+
+/// The id every open question shares: one notice that counts them, replaced as they change.
+const QUESTIONS: &str = "seyal.questions";
 
 /// The system notification centre.
 pub(crate) fn system() -> Sink {
@@ -58,24 +77,85 @@ pub(crate) fn show_alert(alert: &Value, workspace: &str, words: bool) {
 struct Hub {
     rt: Arc<Runtime>,
     sink: Sink,
+    center: Option<Arc<dyn Center>>,
     ledger: Mutex<plan::Ledger>,
+    news: std::sync::atomic::AtomicU64,
 }
 
 impl Hub {
+    #[cfg_attr(not(test), allow(dead_code))]
     fn new(rt: &Arc<Runtime>, sink: &Sink) -> Arc<Self> {
+        Self::with_center(rt, sink, None)
+    }
+
+    fn with_center(rt: &Arc<Runtime>, sink: &Sink, center: Option<Arc<dyn Center>>) -> Arc<Self> {
         Arc::new(Self {
             rt: rt.clone(),
             sink: sink.clone(),
+            center,
             ledger: Mutex::default(),
+            news: std::sync::atomic::AtomicU64::new(0),
         })
     }
 
-    /// Forgets the questions that were answered, wherever they were answered.
+    /// Forgets the questions that were answered, wherever they were answered, and takes them off
+    /// the screen: the notice goes when none is open, and counts the rest when some are.
     fn purge(&self) {
-        let mut ledger = self.ledger.lock().unwrap_or_else(|e| e.into_inner());
-        if !ledger.alerts().is_empty() {
-            ledger.purge(&open_now(&self.rt));
+        let open = {
+            let ledger = self.ledger.lock().unwrap_or_else(|e| e.into_inner());
+            if ledger.alerts().is_empty() {
+                return;
+            }
+            drop(ledger);
+            open_now(&self.rt)
+        };
+        let (changed, left) = {
+            let mut ledger = self.ledger.lock().unwrap_or_else(|e| e.into_inner());
+            let changed = ledger.purge(&open);
+            (changed, ledger.alerts())
+        };
+        let Some(center) = self.center.as_ref().filter(|_| changed) else {
+            return;
+        };
+        if left.is_empty() {
+            center.withdraw(QUESTIONS);
+            return;
         }
+        // Some are still open: the same notice, recounted, without a new sound.
+        let words = self.words();
+        let note = self
+            .ledger
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .current(words);
+        if let Some(note) = note {
+            center.post(QUESTIONS, &note, true);
+        }
+    }
+
+    fn words(&self) -> bool {
+        words_allowed(
+            self.rt
+                .call("settings.get", json!({"key": "notify.show_words"}))
+                .ok(),
+        )
+    }
+
+    /// Shows `note`: through the clickable centre when there is one and it takes it, else the
+    /// old way. A question has one id, so the next one replaces it; other news has its own.
+    fn show(&self, note: &plan::Note) {
+        if let Some(center) = &self.center {
+            let id = if note.question {
+                QUESTIONS.to_owned()
+            } else {
+                let n = self.news.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                format!("seyal.news.{n}")
+            };
+            if center.post(&id, note, false) {
+                return;
+            }
+        }
+        (self.sink)(&note.title, &note.body, &note.sound);
     }
 
     /// An agent that leaves `blocked` (for working, say) is done with that wait: its next one is
@@ -99,11 +179,7 @@ impl Hub {
         if !open.holds(alert) {
             return;
         }
-        let words = words_allowed(
-            self.rt
-                .call("settings.get", json!({"key": "notify.show_words"}))
-                .ok(),
-        );
+        let words = self.words();
         let workspace = workspace_of(&self.rt, alert);
         let note = if alert["kind"] == "request" {
             let mut ledger = self.ledger.lock().unwrap_or_else(|e| e.into_inner());
@@ -113,7 +189,7 @@ impl Hub {
             Some(plan::news(alert, &workspace, words))
         };
         if let Some(note) = note {
-            (self.sink)(&note.title, &note.body, &note.sound);
+            self.show(&note);
         }
     }
 }
@@ -172,7 +248,7 @@ pub(crate) fn start(rt: Arc<Runtime>, windows: Arc<Windows>, sink: Sink) {
     // Take the cursor at installation, so an alert that arrives before the new thread starts
     // is still new to this service.
     let mut after = rt.last_seq();
-    let hub = Hub::new(&rt, &sink);
+    let hub = Hub::with_center(&rt, &sink, platform_center(&rt, &windows, &sink));
     if let Err(error) = std::thread::Builder::new()
         .name("notifier".into())
         .spawn(move || {
@@ -219,6 +295,56 @@ pub(crate) fn start(rt: Arc<Runtime>, windows: Arc<Windows>, sink: Sink) {
     {
         eprintln!("notifications unavailable: {error}");
     }
+}
+
+/// Brings the app that holds this helper forward, starting it when it is not running.
+#[cfg(all(target_os = "macos", feature = "embedded"))]
+pub(crate) fn open_app() {
+    mac::open_app();
+}
+
+/// The clickable centre of this platform, when this process can have one.
+#[cfg(all(target_os = "macos", feature = "embedded"))]
+fn platform_center(
+    rt: &Arc<Runtime>,
+    windows: &Arc<Windows>,
+    sink: &Sink,
+) -> Option<Arc<dyn Center>> {
+    let (rt, windows, sink) = (rt.clone(), windows.clone(), sink.clone());
+    mac::install(Arc::new(move |target| {
+        let focus = |agent: &str| rt.call("agent.focus", json!({"agent": agent})).is_ok();
+        let attached = || windows.has_attached();
+        let wait = || wait_until(Duration::from_secs(15), &attached);
+        let say = |title: &str, body: &str| sink(title, body, "");
+        click::follow(
+            &target,
+            &click::Effects {
+                focus: &focus,
+                open_app: &mac::open_app,
+                attached: &attached,
+                wait_for_window: &wait,
+                say: &say,
+            },
+        );
+    }))
+}
+
+#[cfg(not(all(target_os = "macos", feature = "embedded")))]
+fn platform_center(_: &Arc<Runtime>, _: &Arc<Windows>, _: &Sink) -> Option<Arc<dyn Center>> {
+    None
+}
+
+/// Polls `done` until it holds or `limit` passes.
+#[cfg(all(target_os = "macos", feature = "embedded"))]
+fn wait_until(limit: Duration, done: &dyn Fn() -> bool) -> bool {
+    let end = std::time::Instant::now() + limit;
+    while std::time::Instant::now() < end {
+        if done() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    done()
 }
 
 /// Sends the notification for `alert` once its delay has passed, unless the alert was seen in the
@@ -641,6 +767,117 @@ mod tests {
             "a new service starts from what is open"
         );
         drop(id3);
+    }
+
+    /// A centre that records what it was asked and can refuse.
+    #[derive(Default)]
+    struct Fake {
+        log: Mutex<Vec<String>>,
+        refuse: bool,
+    }
+
+    impl Center for Fake {
+        fn post(&self, id: &str, note: &plan::Note, quiet: bool) -> bool {
+            self.log.lock().unwrap().push(format!(
+                "post {id} [{}] {}{}",
+                note.title,
+                note.target.agent.clone().unwrap_or_default(),
+                if quiet { " quiet" } else { "" }
+            ));
+            !self.refuse
+        }
+        fn withdraw(&self, id: &str) {
+            self.log.lock().unwrap().push(format!("withdraw {id}"));
+        }
+    }
+
+    fn ask_request(rt: &Arc<Runtime>, agent: &str) -> (Value, String) {
+        let after = rt.last_seq();
+        let created = rt
+            .call(
+                "request.create",
+                json!({"kind":"approve","title":"run it","agent":agent}),
+            )
+            .unwrap();
+        (
+            alerts_since(rt, after).remove(0),
+            created["id"].as_str().unwrap().to_owned(),
+        )
+    }
+
+    #[test]
+    fn an_answer_anywhere_withdraws_the_notice_that_is_shown_and_the_same_question_never_comes_twice()
+     {
+        let rt = Runtime::new();
+        let (sink, seen) = sent();
+        let fake = Arc::new(Fake::default());
+        let hub = Hub::with_center(&rt, &sink, Some(fake.clone()));
+        let (one, id1) = ask_request(&rt, "a1");
+        hub.announce(&one);
+        hub.announce(&one);
+        let (two, id2) = ask_request(&rt, "a2");
+        hub.announce(&two);
+        assert!(seen.lock().unwrap().is_empty(), "the centre took them");
+        let log = |f: &Fake| f.log.lock().unwrap().clone();
+        assert_eq!(
+            log(&fake),
+            [
+                "post seyal.questions [Needs your decision] a1",
+                "post seyal.questions [2 agents need you] a2"
+            ],
+            "the same question once; the next one replaces it under the same id"
+        );
+        // One is answered in the terminal: the notice is recounted, silently.
+        rt.call("request.answer", json!({"id": id1, "approve": false}))
+            .unwrap();
+        hub.purge();
+        assert_eq!(
+            log(&fake).last().unwrap(),
+            "post seyal.questions [Needs your decision] a2 quiet"
+        );
+        // The last one is answered elsewhere (the CLI): the notice is withdrawn.
+        rt.call("request.answer", json!({"id": id2, "approve": false}))
+            .unwrap();
+        hub.purge();
+        assert_eq!(log(&fake).last().unwrap(), "withdraw seyal.questions");
+        // Nothing open: nothing more to withdraw.
+        let n = log(&fake).len();
+        hub.purge();
+        assert_eq!(log(&fake).len(), n);
+    }
+
+    #[test]
+    fn a_centre_that_says_no_leaves_the_old_notification_path_as_it_was() {
+        let rt = Runtime::new();
+        let (sink, seen) = sent();
+        let fake = Arc::new(Fake {
+            refuse: true,
+            ..Fake::default()
+        });
+        let hub = Hub::with_center(&rt, &sink, Some(fake));
+        let (one, _) = ask_request(&rt, "a1");
+        hub.announce(&one);
+        assert_eq!(seen.lock().unwrap().len(), 1, "sent the way it always was");
+    }
+
+    #[test]
+    fn a_notification_carries_ids_only() {
+        let rt = Runtime::new();
+        let (sink, _) = sent();
+        let fake = Arc::new(Fake::default());
+        let hub = Hub::with_center(&rt, &sink, Some(fake));
+        let (mut alert, _) = ask_request(&rt, "a1");
+        alert["reason"] = json!("run it now sk-secret-token");
+        alert["request"] = json!("run it now");
+        let note = plan::news(&alert, "shop", true);
+        assert_eq!(note.target.agent.as_deref(), Some("a1"));
+        assert_eq!(note.target.request, None, "not an id: dropped");
+        let _ = hub;
+        let carried = format!("{:?}", note.target);
+        assert!(
+            !carried.contains("rm") && !carried.contains("secret"),
+            "{carried}"
+        );
     }
 
     #[test]
