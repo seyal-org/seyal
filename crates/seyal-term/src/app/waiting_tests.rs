@@ -4,7 +4,7 @@
 //! prompts and small screens).
 
 use super::ui_tests::{serve_for_window_tests, window_on};
-use super::waiting::{Button, Why};
+use super::waiting::{self, Button, Msg, Queue, Why};
 use super::waiting_draw::{Content, Extra};
 use super::*;
 use seyal_core::runtime::Runtime;
@@ -230,7 +230,10 @@ fn an_agent_that_asks_keeps_the_messages_says_why_and_nothing_is_typed_into_it()
     // Send Now is refused by Core, and the window shows the refusal.
     app.waiting_act(&pane, 0, Button::SendNow);
     assert!(
-        app.waiting.sending.contains(&("asks".to_owned(), 1)),
+        app.waiting
+            .sending
+            .iter()
+            .any(|(a, _, id)| a == "asks" && *id == 1),
         "the row says Sending"
     );
     app.waiting_act(&pane, 0, Button::SendNow);
@@ -369,6 +372,8 @@ fn content_of(n: usize) -> Content {
             .map(|i| super::waiting::Msg {
                 id: i as u64,
                 text: format!("m{i}"),
+                unsent: false,
+                maybe_sent: false,
             })
             .collect(),
         extra: None,
@@ -689,4 +694,62 @@ fn the_count_stands_beside_the_arrows_through_a_requests_agents_not_on_them() {
         pager.left(header)
     );
     assert!(chip[0] > header[0]);
+}
+
+#[test]
+fn a_message_another_client_put_back_is_shown_again_but_a_stale_answer_does_not_bring_it_back() {
+    let (mut app, _) = window();
+    let pane = start(&mut app, "back", BUSY, "working");
+    queue(&mut app, "back", "come and go");
+    wait_until(&mut app, "the message", |a| texts(a, &pane).len() == 1);
+    app.waiting_act(&pane, 0, Button::Remove);
+    assert!(texts(&app, &pane).is_empty());
+    // An answer to a list asked for before the removal is old news.
+    let agent = "back".to_owned();
+    let q = app.waiting.lists["back"].clone();
+    let old = Queue {
+        items: vec![Msg {
+            id: 1,
+            text: "come and go".into(),
+            unsent: false,
+            maybe_sent: false,
+        }],
+        ..q.clone()
+    };
+    app.waiting_store(&agent, Some(old.clone()), 0);
+    assert!(texts(&app, &pane).is_empty(), "a stale answer stays hidden");
+    // Another client took it back; the next list this window asks for shows it.
+    let fresh = app.waiting.asks + 1;
+    app.waiting_store(&agent, Some(old), fresh);
+    assert_eq!(texts(&app, &pane).len(), 1, "a fresh answer is believed");
+}
+
+#[test]
+fn a_message_that_was_not_sent_says_so_and_is_copied_where_a_waiting_one_is_edited() {
+    let unsent = Msg {
+        id: 7,
+        text: "words".into(),
+        unsent: true,
+        maybe_sent: false,
+    };
+    let maybe = Msg {
+        maybe_sent: true,
+        ..unsent.clone()
+    };
+    assert!(waiting::title_of(Why::Working, std::slice::from_ref(&unsent)).starts_with("Not sent"));
+    assert!(waiting::title_of(Why::Working, &[maybe]).contains("check before you send it again"));
+    let waiting_one = Msg {
+        unsent: false,
+        ..unsent
+    };
+    assert_eq!(
+        waiting::title_of(Why::Working, &[waiting_one]),
+        Why::Working.title()
+    );
+    let parsed = Queue::parse(&serde_json::json!({
+        "session": "s1", "agent_state": "idle",
+        "items": [{"id": 1u64 << 40, "status": "unsent", "text": "kept", "maybe_sent": true}]
+    }))
+    .unwrap();
+    assert!(parsed.items[0].unsent && parsed.items[0].maybe_sent);
 }

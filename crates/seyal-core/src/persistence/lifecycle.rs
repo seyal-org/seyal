@@ -325,6 +325,8 @@ impl Runtime {
     /// Restore missing panes after a daemon restart. An authorized recovery choice starts a new
     /// program. Other panes get fresh login shells under their saved session IDs.
     pub fn cold_restore(self: &Arc<Self>) -> Value {
+        // Messages that waited for agents come back as unsent (read once per start).
+        self.load_waiting();
         // Used up by this start whatever the setting says.
         let mut skip_once = false;
         if let Some(mark) = self.skip_restore_mark() {

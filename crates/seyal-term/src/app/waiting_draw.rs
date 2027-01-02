@@ -6,7 +6,7 @@
 //! header opens the same list as a popover.
 
 use super::command_place;
-use super::waiting::{Button, MOST, Msg, SHOWN, Why};
+use super::waiting::{self, Button, MOST, Msg, SHOWN, Why};
 use super::*;
 use crate::app::kit::{self, Radius};
 use std::collections::HashMap;
@@ -137,7 +137,8 @@ fn lay(at: [f32; 2], width: f32, content: &Content, limit: usize) -> Laid {
         let mut right = rect[0] + width - SIDE + 6.0;
         let mut buttons = [[0.0; 4]; 3];
         for (i, button) in Button::ALL.iter().enumerate().rev() {
-            let w = kit::text_width(button.label(), SIZE) + 12.0;
+            // Edit and Copy take the same place: room for the wider.
+            let w = kit::text_width(button.label(), SIZE).max(kit::text_width("Copy", SIZE)) + 12.0;
             right -= w;
             buttons[i] = [right, y + 4.0, w, ROW_H - 8.0];
             right -= 4.0;
@@ -461,7 +462,7 @@ fn draw_surface(app: &App, scene: &mut UiScene, s: &Surface, colors: ChromeColor
         let words = if s.content.items.is_empty() {
             "Nothing is waiting for this agent"
         } else {
-            s.content.why.title()
+            waiting::title_of(s.content.why, &s.content.items)
         };
         chrome::label(scene, title, words, SIZE, colors.text, true);
     }
@@ -507,13 +508,16 @@ fn draw_surface(app: &App, scene: &mut UiScene, s: &Surface, colors: ChromeColor
                 && app
                     .waiting
                     .sending
-                    .contains(&(s.content.agent.clone(), msg.id));
+                    .iter()
+                    .any(|(a, _, id)| *a == s.content.agent && *id == msg.id);
             let ink = if off || sending { dim } else { colors.accent };
             chrome::label(
                 scene,
                 [rect[0] + 6.0, rect[1], rect[2] - 6.0, rect[3]],
                 if sending {
                     "Sending\u{2026}"
+                } else if msg.unsent && *button == Button::Edit {
+                    Button::Copy.label()
                 } else {
                     button.label()
                 },

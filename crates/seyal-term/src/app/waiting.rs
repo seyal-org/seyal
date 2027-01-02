@@ -69,6 +69,21 @@ impl Why {
 pub(super) struct Msg {
     pub id: u64,
     pub text: String,
+    /// Not sent (a restart, or the agent went away): nothing types it by itself.
+    pub unsent: bool,
+    /// It was being typed when Seyal stopped, so the agent may have it already.
+    pub maybe_sent: bool,
+}
+
+/// The line above the messages: the agent's own state, unless some messages were not sent.
+pub(super) fn title_of(why: Why, items: &[Msg]) -> &'static str {
+    if items.iter().any(|m| m.maybe_sent) {
+        "Not sent. One may already have reached the agent, check before you send it again"
+    } else if items.iter().any(|m| m.unsent) {
+        "Not sent. Seyal stopped, so these wait for you. Send Now, Copy or Remove"
+    } else {
+        why.title()
+    }
 }
 
 /// The messages of one agent, as Core last listed them: those still waiting, in order.
@@ -81,16 +96,23 @@ pub(super) struct Queue {
 }
 
 impl Queue {
-    fn parse(v: &Value) -> Option<Self> {
+    pub(super) fn parse(v: &Value) -> Option<Self> {
         let items = v["items"]
             .as_array()?
             .iter()
-            .filter(|i| matches!(i["status"].as_str(), Some("queued" | "sending" | "dropped")))
+            .filter(|i| {
+                matches!(
+                    i["status"].as_str(),
+                    Some("queued" | "sending" | "dropped" | "unsent")
+                )
+            })
             // A message whose text is not ours to read is not shown.
             .filter_map(|i| {
                 Some(Msg {
                     id: i["id"].as_u64()?,
                     text: i["text"].as_str().map(|t| panels::plain(t, 4096))?,
+                    unsent: i["status"] == "unsent",
+                    maybe_sent: i["maybe_sent"] == true,
                 })
             })
             .collect();
@@ -123,6 +145,8 @@ pub(super) enum Button {
     Edit,
     SendNow,
     Remove,
+    /// Takes the place of Edit on a message that was not sent.
+    Copy,
 }
 
 impl Button {
@@ -132,6 +156,7 @@ impl Button {
             Button::Edit => "Edit",
             Button::SendNow => "Send Now",
             Button::Remove => "Remove",
+            Button::Copy => "Copy",
         }
     }
 }
@@ -149,7 +174,9 @@ struct Reply {
     /// `None` when Core could not list them (the agent is gone).
     queue: Option<Queue>,
     /// The answer to a Send Now: the message and Core's refusal in words, if it refused.
-    sent: Option<(u64, Result<(), String>)>,
+    sent: Option<(String, u64, Result<(), String>)>,
+    /// How many lists had been asked for when this one was (0 for an answer to a Send Now).
+    ask: u64,
 }
 
 #[derive(Default)]
@@ -161,11 +188,13 @@ pub(super) struct State {
     worker: Option<dispatch::Dispatch>,
     /// Send Now runs here: a slow refusal never holds up the list or the window.
     sender: Option<dispatch::Dispatch>,
-    /// Messages being sent now (agent, id): shown as "Sending…", pressed once.
-    pub(super) sending: HashSet<(String, u64)>,
+    /// Messages being sent now (agent, session, id): shown as "Sending…", pressed once.
+    pub(super) sending: HashSet<(String, String, u64)>,
     /// Messages this window removed or sent (session, id): an answer that was already on its way
     /// when it did so does not bring them back.
-    hidden: HashSet<(String, u64)>,
+    hidden: HashMap<(String, u64), u64>,
+    /// Lists asked for so far: an answer to an ask made before a removal is old news.
+    pub(super) asks: u64,
     inbox: Arc<Mutex<Vec<Reply>>>,
     pub(super) undo: Option<Undo>,
     /// Core's words for a refusal, shown in the strip until something changes.
@@ -313,6 +342,8 @@ impl App {
         let inbox = state.inbox.clone();
         let proxy = self.proxy.clone();
         let name = agent.to_owned();
+        state.asks += 1;
+        let ask = state.asks;
         let sent = state.worker.as_ref().is_some_and(|w| {
             w.submit(move |worker| {
                 let queue = list_from_core(|m, p| worker.call(m, p), &name);
@@ -321,6 +352,7 @@ impl App {
                         agent: name,
                         queue,
                         sent: None,
+                        ask,
                     });
                 }
                 if let Some(proxy) = proxy {
@@ -338,13 +370,16 @@ impl App {
         }
     }
 
-    fn waiting_store(&mut self, agent: &str, queue: Option<Queue>) {
+    pub(super) fn waiting_store(&mut self, agent: &str, queue: Option<Queue>, ask: u64) {
         match queue {
             Some(mut queue) => {
-                let hidden = &self.waiting.hidden;
+                // Only an answer to a list asked for before the removal can be stale. A later
+                // one is what Core says now: a message another client put back is shown again.
+                let hidden = &mut self.waiting.hidden;
+                hidden.retain(|_, at| ask <= *at);
                 queue
                     .items
-                    .retain(|m| !hidden.contains(&(queue.session.clone(), m.id)));
+                    .retain(|m| !hidden.contains_key(&(queue.session.clone(), m.id)));
                 if self.waiting.lists.get(agent) != Some(&queue) {
                     // Something changed under the person's hands: an old refusal is not news.
                     if self.waiting.note.as_ref().is_some_and(|(a, _)| a == agent)
@@ -385,12 +420,12 @@ impl App {
             .map(|mut inbox| std::mem::take(&mut *inbox))
             .unwrap_or_default();
         for reply in replies {
-            if let Some((id, result)) = reply.sent {
-                self.waiting_sent(&reply.agent, id, result);
+            if let Some((session, id, result)) = reply.sent {
+                self.waiting_sent(&reply.agent, &session, id, result);
                 continue;
             }
             self.waiting.asking.remove(&reply.agent);
-            self.waiting_store(&reply.agent, reply.queue);
+            self.waiting_store(&reply.agent, reply.queue, reply.ask);
         }
     }
 
@@ -451,7 +486,22 @@ impl App {
         };
         self.waiting.note = None;
         self.waiting.undo = None;
+        // A message that was not sent is copied where a waiting one is edited.
+        let button = if msg.unsent && button == Button::Edit {
+            Button::Copy
+        } else {
+            button
+        };
         match button {
+            Button::Copy => {
+                if self.copy_text(
+                    &mut crate::clipboard::RealClipboard,
+                    "The message",
+                    &msg.text,
+                ) {
+                    self.confirm("Copied");
+                }
+            }
             Button::Edit => self.waiting_open_edit(&agent, &queue, &msg),
             Button::SendNow => self.waiting_send(&agent, &queue.session, msg.id),
             Button::Remove => {
@@ -460,14 +510,19 @@ impl App {
                     json!({"agent": agent, "id": msg.id, "session": queue.session}),
                 );
                 match removed {
-                    Ok(_) => {
+                    Ok(done) => {
                         self.waiting_take_out(&agent, msg.id);
-                        self.waiting.undo = Some(Undo {
-                            agent: agent.clone(),
-                            session: queue.session,
-                            id: msg.id,
-                        });
-                        self.announce("Message removed. Undo is available".to_owned());
+                        // A message that was not sent is erased at once: nothing to take back.
+                        if done["undo"].is_null() {
+                            self.announce("Message removed".to_owned());
+                        } else {
+                            self.waiting.undo = Some(Undo {
+                                agent: agent.clone(),
+                                session: queue.session,
+                                id: msg.id,
+                            });
+                            self.announce("Message removed. Undo is available".to_owned());
+                        }
                     }
                     Err(e) => self.waiting_refused(&agent, refusal(&e)),
                 }
@@ -478,7 +533,11 @@ impl App {
 
     /// Send Now on the action worker: the row says "Sending…" and takes no second press.
     fn waiting_send(&mut self, agent: &str, session: &str, id: u64) {
-        if !self.waiting.sending.insert((agent.to_owned(), id)) {
+        if !self
+            .waiting
+            .sending
+            .insert((agent.to_owned(), session.to_owned(), id))
+        {
             return;
         }
         if self.waiting.sender.is_none() {
@@ -488,6 +547,7 @@ impl App {
         let proxy = self.proxy.clone();
         let params = json!({"agent": agent, "id": id, "session": session});
         let name = agent.to_owned();
+        let session_of = session.to_owned();
         let sent = self.waiting.sender.as_ref().is_some_and(|w| {
             w.submit(move |worker| {
                 let result = worker
@@ -498,7 +558,8 @@ impl App {
                     inbox.push(Reply {
                         agent: name,
                         queue: None,
-                        sent: Some((id, result)),
+                        sent: Some((session_of, id, result)),
+                        ask: 0,
                     });
                 }
                 if let Some(proxy) = proxy {
@@ -507,15 +568,19 @@ impl App {
             })
         });
         if !sent {
-            self.waiting.sending.remove(&(agent.to_owned(), id));
+            self.waiting
+                .sending
+                .remove(&(agent.to_owned(), session.to_owned(), id));
             self.waiting_refused(agent, "Could not send it now. Try again".into());
         }
         self.force_dirty = true;
     }
 
     /// Core's answer to a Send Now.
-    fn waiting_sent(&mut self, agent: &str, id: u64, result: Result<(), String>) {
-        self.waiting.sending.remove(&(agent.to_owned(), id));
+    fn waiting_sent(&mut self, agent: &str, session: &str, id: u64, result: Result<(), String>) {
+        self.waiting
+            .sending
+            .remove(&(agent.to_owned(), session.to_owned(), id));
         match result {
             Ok(()) => {
                 self.waiting_take_out(agent, id);
@@ -557,7 +622,10 @@ impl App {
             if self.waiting.hidden.len() > 256 {
                 self.waiting.hidden.clear();
             }
-            self.waiting.hidden.insert((queue.session.clone(), id));
+            let asks = self.waiting.asks;
+            self.waiting
+                .hidden
+                .insert((queue.session.clone(), id), asks);
         }
         self.waiting.stale.insert(agent.to_owned());
     }

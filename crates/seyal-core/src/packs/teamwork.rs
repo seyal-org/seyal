@@ -58,6 +58,11 @@ pub(crate) struct TeamworkPack {
     confirms: Mutex<dispatch::Live>,
     /// An automatic dispatch pass is on the worker pool right now.
     dispatching: AtomicBool,
+    /// The file of waiting messages and task texts: one writer, none after a handoff.
+    pub(crate) waiting_io: Mutex<crate::agents::waiting_store::Io>,
+    /// Waiting messages of agents whose record went away: the next write keeps them as unsent.
+    /// Only pushed to and taken whole, never held while another lock is taken.
+    pub(crate) retired: Mutex<Vec<crate::agents::waiting_store::Retired>>,
 }
 
 impl TeamworkPack {
@@ -70,6 +75,8 @@ impl TeamworkPack {
             file,
             confirms: Mutex::default(),
             dispatching: AtomicBool::new(false),
+            waiting_io: Mutex::default(),
+            retired: Mutex::default(),
         }
     }
 
@@ -125,6 +132,7 @@ impl PackHooks for TeamworkPack {
         // one's. Only the owner of the directory reads it back as its own (and later writes it).
         if rt.owns_state_dir() {
             rt.restore_tasks();
+            rt.load_waiting();
         }
     }
 
@@ -196,6 +204,9 @@ impl PackHooks for TeamworkPack {
     /// old daemon would write over the successor's file after a live handoff.
     fn freeze(&self, reason: &str) {
         self.usage.freeze(reason);
+        if let Ok(mut io) = self.waiting_io.lock() {
+            io.frozen = true;
+        }
     }
 
     /// A handoff that did not happen: what changed while the directory was not ours was not
@@ -205,8 +216,12 @@ impl PackHooks for TeamworkPack {
             return;
         }
         self.usage.thaw(reason);
+        if let Ok(mut io) = self.waiting_io.lock() {
+            io.frozen = false;
+        }
         if let Some(rt) = self.runtime() {
             rt.persist_all_tasks();
+            rt.persist_waiting();
         }
     }
 
@@ -215,11 +230,15 @@ impl PackHooks for TeamworkPack {
             return None;
         }
         Some(match self.runtime() {
-            Some(rt) => rt
-                .erase_task_bodies_preserving_requests()
-                .err()
-                .map(|e| vec![format!("tasks: could not erase task bodies safely ({e})")])
-                .unwrap_or_default(),
+            Some(rt) => {
+                let mut problems: Vec<String> = rt
+                    .erase_task_bodies_preserving_requests()
+                    .err()
+                    .map(|e| vec![format!("tasks: could not erase task bodies safely ({e})")])
+                    .unwrap_or_default();
+                problems.extend(rt.erase_waiting());
+                problems
+            }
             None => vec!["tasks: Teamwork runtime is unavailable".into()],
         })
     }

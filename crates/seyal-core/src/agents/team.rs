@@ -77,6 +77,8 @@ pub(crate) struct TeamSlot {
     pub children_settled_emitted: bool,
     pub queue: VecDeque<Queued>,
     pub next_queue: u64,
+    /// A typing attempt failed just now: the next is not made at once (each attempt is written).
+    pub last_refused: Option<Instant>,
     pub wake: String,
     pub wake_budget: u32,
     pub last_wake: Option<Instant>,
@@ -99,6 +101,7 @@ impl Default for TeamSlot {
             children_settled_emitted: false,
             queue: VecDeque::new(),
             next_queue: 0,
+            last_refused: None,
             wake: "hook".into(),
             wake_budget: 5,
             last_wake: None,
@@ -278,6 +281,8 @@ pub(crate) struct TeamState {
     pub writer_warnings: HashSet<String>,
     /// Short-lived, one-use person confirmations for cross-folder hand-off previews.
     pub handover_previews: HashMap<String, super::handover_preview::Preview>,
+    /// Messages that were not sent, and what the saved file held (`waiting_store`).
+    pub waiting: super::waiting_store::Mem,
 }
 
 #[derive(Default)]
