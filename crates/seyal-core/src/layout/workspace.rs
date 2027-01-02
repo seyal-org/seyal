@@ -97,6 +97,52 @@ impl Model {
         self.reserved.get(session).map(String::as_str)
     }
 
+    /// The session an id is held for while its pane is not in the layout (a hidden agent, or a
+    /// pane about to be created). One session holds one id, so the record is as small as the
+    /// sessions are many.
+    pub(crate) fn held_session(&self, pane: &str) -> Option<&str> {
+        self.reserved
+            .iter()
+            .find(|(_, held)| held.as_str() == pane)
+            .map(|(session, _)| session.as_str())
+    }
+
+    /// Whether the session has a pane in the layout or an id held for it (it is not detached).
+    pub(crate) fn seats_session(&self, session: &str) -> bool {
+        self.panes.iter().any(|p| p.session == session) || self.reserved.contains_key(session)
+    }
+
+    /// (session, pane id) of every id held for a session.
+    pub(crate) fn held_entries(&self) -> Vec<(String, String)> {
+        self.reserved
+            .iter()
+            .map(|(s, p)| (s.clone(), p.clone()))
+            .collect()
+    }
+
+    /// Every id held for a session (hidden agents and panes about to be created).
+    pub(crate) fn held_ids(&self) -> Vec<String> {
+        self.reserved.values().cloned().collect()
+    }
+
+    /// Whether `pane` is where `session` sits: a pane of the layout, or the id held for it.
+    pub(crate) fn pane_seats(&self, pane: &str, session: &str) -> bool {
+        self.panes
+            .iter()
+            .any(|p| p.id == pane && p.session == session)
+            || self.reserved_pane(session) == Some(pane)
+    }
+
+    /// Takes over an id a predecessor held for an adopted session (live update).
+    pub(crate) fn adopt_held(&mut self, session: &str, pane: &str) {
+        if !self.panes.iter().any(|p| p.session == session) {
+            if let Some(n) = pane.strip_prefix('p').and_then(|n| n.parse::<u64>().ok()) {
+                self.raise_id_mark(n);
+            }
+            self.reserved.insert(session.into(), pane.into());
+        }
+    }
+
     /// Forgets a reservation (the session ended before its pane existed).
     pub fn release_pane(&mut self, session: &str) {
         self.reserved.remove(session);
@@ -454,6 +500,7 @@ impl Model {
             session: session.into(),
             title: String::new(),
             title_override: None,
+            agent_placement_title: None,
             objective: None,
             note: None,
             icon: None,

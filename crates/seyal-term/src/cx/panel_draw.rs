@@ -5,9 +5,9 @@ use super::super::hosts::{self, Host};
 use super::super::view::{self, Column};
 use super::fields::{self, Field, Record};
 use super::{
-    APPLIES, App, CLOSE_FIRST, CONNECT, DOWNLOAD, GO_TO_PANE, NEED_PANE, REMOVE, SAVES, Stop, TABS,
-    TEST, UPLOAD, UiRect, UiScene, activate, contains, menu, read_only, shown, stops, switch_tab,
-    text_of,
+    APPLIES, App, CLOSE_FIRST, CONNECT, DOWNLOAD, GO_TO_PANE, NEED_PANE, OVERVIEW, REMOVE, SAVES,
+    SETTINGS, Stop, TABS, TEST, UPLOAD, UiRect, UiScene, activate, can_undo, contains, menu,
+    read_only, shown, stops, switch_tab, text_of,
 };
 use crate::app::appearance::{ChromeColors, Status};
 use crate::app::chrome::{self, Icon};
@@ -30,6 +30,8 @@ const PORT_W: f32 = 64.0;
 
 const FROM_CONFIG: &str = "From your SSH config";
 const CHAIN_HELP: &str = "A jump host. For a chain, choose several in order.";
+const KEY_HELP: &str = "The key ssh signs in with. Seyal never opens the key file.";
+const LABEL_HELP: &str = "A word such as prod or staging that marks this server. It follows the group unless you set one.";
 const DEFAULT_KEY: &str = "Default (ssh decides)";
 /// A value of the SSH config that could not be read, or one a short read does not carry.
 const NOT_READ: &str = "Not read";
@@ -44,14 +46,22 @@ const FROM_GROUP: &str = "from group";
 #[path = "panel_card.rs"]
 mod card;
 use card::{config_card, config_words};
+#[path = "panel_draw_fields.rs"]
+mod form;
+use form::{
+    details, effective, environment_words, hop_name, key_words, label, refused, unset_port,
+};
+#[path = "panel_overview.rs"]
+mod overview;
 
-const TAB_NAMES: [&str; 4] = ["Details", "Forwards", "Activity", "Agents"];
+const TAB_NAMES: [&str; 5] = ["Overview", "Forwards", "Activity", "Agents", "Settings"];
 
 /// Where a control is.
 #[derive(Clone, Copy)]
 struct Hit {
     stop: Stop,
     rect: UiRect,
+    text: Option<(UiRect, crate::app::text_edit::Face)>,
     /// The tab, for the tab list.
     tab: usize,
     /// It scrolls with the fields.
@@ -63,6 +73,7 @@ struct Pen<'a> {
     colors: ChromeColors,
     hits: Vec<Hit>,
     body: bool,
+    body_clip: UiRect,
     /// The control with the keyboard ring.
     ring: Stop,
     pointer: [f32; 2],
@@ -73,6 +84,7 @@ impl Pen<'_> {
         self.hits.push(Hit {
             stop,
             rect,
+            text: None,
             tab: 0,
             body: self.body,
         });
@@ -214,18 +226,34 @@ fn subtitle(host: &Host) -> String {
     }
 }
 
-/// The subtitle in `room`: the address gives way, so what the host is doing stays whole.
+/// The subtitle in `room`. The state stays whole while the address keeps a readable part; when
+/// the room is too small for that, the address is kept whole with a short state (`2 open`) if it
+/// fits, else alone: the address is what a person reads this line for.
 fn fitted_subtitle(host: &Host, room: f32) -> String {
     let fit = |text: &str, room: f32| kit::fit_end(text, 12.0, Weight::Regular, room);
-    match state_of(host) {
-        Some(state) => {
-            let tail = format!(" \u{b7} {state}");
-            let address = fit(&host.address, room - kit::text_width(&tail, 12.0));
-            format!("{address}{tail}")
-        }
-        None => fit(&host.address, room),
+    let width = |text: &str| kit::text_width(text, 12.0);
+    let Some(state) = state_of(host) else {
+        return fit(&host.address, room);
+    };
+    let tail = format!(" \u{b7} {state}");
+    if width(&host.address) + width(&tail) <= room {
+        return format!("{}{tail}", host.address);
     }
+    let cut = fit(&host.address, room - width(&tail));
+    if cut.trim_end_matches('\u{2026}').chars().count() >= READABLE_ADDRESS {
+        return format!("{cut}{tail}");
+    }
+    if !host.panes.is_empty() {
+        let short = format!(" \u{b7} {} open", host.panes.len());
+        if width(&host.address) + width(&short) <= room {
+            return format!("{}{short}", host.address);
+        }
+    }
+    fit(&host.address, room)
 }
+
+/// The fewest characters of an address worth showing beside the whole state.
+const READABLE_ADDRESS: usize = 10;
 
 fn primary_label(host: &Host) -> &'static str {
     if host.panes.is_empty() {
@@ -235,7 +263,7 @@ fn primary_label(host: &Host) -> &'static str {
     }
 }
 
-fn tab_labels(app: &App, host: &Host) -> [String; 4] {
+fn tab_labels(app: &App, host: &Host) -> [String; 5] {
     let count = |name: &str, n: usize| {
         if n > 0 {
             format!("{name} {n}")
@@ -248,6 +276,7 @@ fn tab_labels(app: &App, host: &Host) -> [String; 4] {
         count(TAB_NAMES[1], host.forwards_open),
         TAB_NAMES[2].to_owned(),
         count(TAB_NAMES[3], view::grants(app, &host.id)),
+        TAB_NAMES[4].to_owned(),
     ]
 }
 
@@ -277,11 +306,14 @@ fn header(app: &App, pen: &mut Pen<'_>, host: &Host, [x, y, w, _]: UiRect) {
     }
     let capsule = host.env.as_ref().map_or(0.0, |env| env.width());
     let text_left = left + 42.0;
-    let room = (x + w - SIDE - text_left - capsule - 8.0).max(0.0);
-    let name = kit::fit_end(&host.label, 16.0, Weight::Semibold, room - 24.0);
+    let text_room = (x + w - SIDE - text_left).max(0.0);
+    let room = (text_room - capsule - 8.0).max(0.0);
+    let stacked = room < kit::text_width_w(&host.label, 16.0, Weight::Semibold) + 28.0;
+    let name_room = if stacked { text_room } else { room };
+    let name = kit::fit_end(&host.label, 16.0, Weight::Semibold, name_room - 28.0);
     let name_w = kit::text_width_w(&name, 16.0, Weight::Semibold);
     pen.text(
-        [text_left, y + 16.0, (room - 20.0).max(0.0), 20.0],
+        [text_left, y + 16.0, (name_room - 24.0).max(0.0), 20.0],
         &name,
         16.0,
         colors.text,
@@ -309,7 +341,12 @@ fn header(app: &App, pen: &mut Pen<'_>, host: &Host, [x, y, w, _]: UiRect) {
         let width = capsule.min(inner - 42.0);
         environment_tag::draw(
             scene,
-            [x + w - SIDE - width, y + 23.0, width, 20.0],
+            [
+                x + w - SIDE - width,
+                y + if stacked { 36.0 } else { 23.0 },
+                width,
+                20.0,
+            ],
             env,
             colors,
         );
@@ -323,30 +360,55 @@ fn buttons(pen: &mut Pen<'_>, host: &Host, [x, y, w, h]: UiRect) {
     let second = pen.second();
     let dots = [x + w - 26.0, y + 5.0, 26.0, 26.0];
     let width = |label: &str| kit::text_width_w(label, 12.5, Weight::Medium) + 20.0;
-    let download = [dots[0] - 6.0 - width(DOWNLOAD), y, width(DOWNLOAD), h];
-    let upload = [download[0] - 8.0 - width(UPLOAD), y, width(UPLOAD), h];
-    let chevron = [upload[0] - 8.0 - 34.0, y, 34.0, h];
-    let primary = [x, y, (chevron[0] - 2.0 - x).max(0.0), h];
     let label = format!(
         "{} {}",
         primary_label(host),
         kit::format_chord("enter", kit::MAC)
     );
-    pen.button(Stop::Primary, primary, &label, ButtonKind::Primary, false);
+    let compact = w < width(&label) + 36.0 + width(UPLOAD) + width(DOWNLOAD) + 56.0;
+    let transfer_width = |title| if compact { 32.0 } else { width(title) };
+    let download = [
+        dots[0] - 6.0 - transfer_width(DOWNLOAD),
+        y,
+        transfer_width(DOWNLOAD),
+        h,
+    ];
+    let upload = [
+        download[0] - 8.0 - transfer_width(UPLOAD),
+        y,
+        transfer_width(UPLOAD),
+        h,
+    ];
+    let chevron = [upload[0] - 8.0 - 34.0, y, 34.0, h];
+    let primary = [x, y, (chevron[0] - 2.0 - x).max(0.0), h];
+    let shown = if primary[2] < width(&label) {
+        primary_label(host)
+    } else {
+        &label
+    };
+    pen.button(Stop::Primary, primary, shown, ButtonKind::Primary, false);
     pen.button(Stop::Chevron, chevron, "", ButtonKind::Primary, false);
     pen.icon(
         [chevron[0] + 17.0, y + h * 0.5],
         Icon::ChevronDown,
         tokens::ON_LENS,
     );
-    pen.button(Stop::Upload, upload, UPLOAD, ButtonKind::Secondary, !open);
-    pen.button(
-        Stop::Download,
-        download,
-        DOWNLOAD,
-        ButtonKind::Secondary,
-        !open,
-    );
+    for (stop, rect, label, glyph) in [
+        (Stop::Upload, upload, UPLOAD, Glyph::Upload),
+        (Stop::Download, download, DOWNLOAD, Glyph::Download),
+    ] {
+        pen.button(
+            stop,
+            rect,
+            if compact { "" } else { label },
+            ButtonKind::Secondary,
+            !open,
+        );
+        if compact {
+            let ink = if open { pen.colors.text } else { second };
+            pen.glyph([rect[0] + rect[2] * 0.5, y + h * 0.5], glyph, ink);
+        }
+    }
     pen.hit(Stop::Dots, dots);
     if contains(dots, pen.pointer) {
         let wash = tokens::hover(pen.colors.dark);
@@ -382,10 +444,35 @@ fn hint(pen: &mut Pen<'_>, [x, y, w]: [f32; 3], words: &str) {
 fn tabs(app: &App, pen: &mut Pen<'_>, host: &Host, [x, y, w, h]: UiRect) {
     let colors = pen.colors;
     pen.fill([x, y, w, h], 10.0, tokens::tray(colors.dark));
-    let labels = tab_labels(app, host);
+    let mut labels = tab_labels(app, host);
+    let measure = |labels: &[String], size: f32| -> f32 {
+        labels
+            .iter()
+            .map(|l| kit::text_width_w(l, size, Weight::Medium))
+            .sum()
+    };
+    // In a narrow panel the words get smaller, then lose their counts, before any is cut:
+    // Settings, the last tab, must stay whole.
+    let room = w - 6.0 - 2.0 * labels.len() as f32;
+    let fits =
+        |labels: &[String], size: f32| measure(labels, size) + 6.0 * labels.len() as f32 <= room;
+    let mut size = 12.5;
+    for next in [12.5, 12.0] {
+        size = next;
+        if fits(&labels, size) {
+            break;
+        }
+    }
+    if !fits(&labels, size) {
+        labels = TAB_NAMES.map(str::to_owned);
+    }
+    let words_w = measure(&labels, size);
     let mut left = x + 3.0;
+    let pad = ((w - 6.0 - words_w - 2.0 * labels.len() as f32) / (2.0 * labels.len() as f32))
+        .clamp(1.0, 11.0);
     for (i, label) in labels.iter().enumerate() {
-        let width = (kit::text_width_w(label, 12.5, Weight::Medium) + 22.0).min(x + w - 3.0 - left);
+        let width =
+            (kit::text_width_w(label, size, Weight::Medium) + 2.0 * pad).min(x + w - 3.0 - left);
         let item = [left, y + 3.0, width.max(0.0), h - 6.0];
         let on = i == app.cx.panel.tab;
         if on {
@@ -394,14 +481,20 @@ fn tabs(app: &App, pen: &mut Pen<'_>, host: &Host, [x, y, w, h]: UiRect) {
         pen.hits.push(Hit {
             stop: Stop::Tabs,
             rect: item,
+            text: None,
             tab: i,
             body: false,
         });
         let ink = if on { colors.text } else { pen.second() };
         pen.text(
-            [item[0] + 11.0, y + 8.0, (width - 16.0).max(0.0), 18.0],
+            [
+                item[0] + pad,
+                y + 8.0,
+                (width - 2.0 * pad + 6.0).max(0.0),
+                18.0,
+            ],
             label,
-            12.5,
+            size,
             ink,
             Weight::Medium,
         );
@@ -412,586 +505,46 @@ fn tabs(app: &App, pen: &mut Pen<'_>, host: &Host, [x, y, w, h]: UiRect) {
     }
 }
 
-// ---------------------------------------------------------------- fields
-
-/// What a box holds.
-struct Box_<'a> {
-    stop: Stop,
-    value: String,
-    placeholder: &'a str,
-    mono: bool,
-    read_only: bool,
-    invalid: bool,
-    /// Words at the right, and their colour.
-    note: Option<(String, UiColor)>,
-    chevron: bool,
-}
-
-impl<'a> Box_<'a> {
-    fn new(stop: Stop, value: String) -> Self {
-        Self {
-            stop,
-            value,
-            placeholder: "",
-            mono: false,
-            read_only: false,
-            invalid: false,
-            note: None,
-            chevron: false,
-        }
-    }
-}
-
-fn label(pen: &mut Pen<'_>, at: [f32; 2], width: f32, text: &str) {
-    let second = pen.second();
-    pen.text(
-        [at[0], at[1], width, 17.0],
-        text,
-        12.0,
-        second,
-        Weight::Semibold,
-    );
-}
-
-/// The ground of a box: its fill, and the outline of the keyboard or of a refusal.
-fn ground(app: &App, pen: &mut Pen<'_>, stop: Stop, rect: UiRect, invalid: bool) {
-    let colors = pen.colors;
-    pen.hit(stop, rect);
-    pen.fill(rect, 9.0, tokens::field(colors.dark));
-    let here = view::focus(app) == Column::Panel && app.cx.panel.stop == stop;
-    if invalid {
-        pen.outline(rect, 9.0, colors.danger, 1.5);
-        pen.ring(stop, rect);
-    } else if here {
-        pen.outline(rect, 9.0, colors.accent, 2.0);
-    }
-}
-
-/// The text of a typed box, with the caret while it has the keyboard.
-fn entry(app: &App, pen: &mut Pen<'_>, rect: UiRect, item: &Box_<'_>) {
-    let [x, y, w, _] = rect;
-    let here = view::focus(app) == Column::Panel
-        && app.cx.panel.stop == item.stop
-        && !item.read_only
-        && app
-            .cx
-            .panel
-            .menu
-            .as_ref()
-            .is_none_or(|_| menu::filters(app));
-    let ink = if item.read_only {
-        pen.second()
-    } else {
-        pen.colors.text
-    };
-    let size = if item.mono { 12.5 } else { 13.0 };
-    let line = [x, y + 8.0, w.max(0.0), 18.0];
-    if item.value.is_empty() && !item.placeholder.is_empty() && (!here || app.preedit.is_empty()) {
-        let faint = tokens::text_tertiary(pen.colors.dark);
-        pen.cut(
-            [x + if here { 3.0 } else { 0.0 }, y + 8.0, w - 3.0, 18.0],
-            item.placeholder,
-            size,
-            faint,
-            Weight::Regular,
-        );
-        if !here {
-            return;
-        }
-    }
-    let caret = app.cx.panel.caret.min(item.value.chars().count());
-    let text = if here && !app.preedit.is_empty() {
-        let mut chars: Vec<char> = item.value.chars().collect();
-        chars.splice(caret..caret, app.preedit.chars());
-        chars.into_iter().collect()
-    } else {
-        item.value.clone()
-    };
-    if let Some(scene) = pen.scene.as_deref_mut()
-        && w > 0.0
-    {
-        scene.text(UiText {
-            rect: line,
-            text,
-            color: ink,
-            size,
-            mono: item.mono,
-            caret: here,
-            caret_index: here.then_some(caret + app.preedit.chars().count()),
-            ellipsize_start: here,
-            clip: Some(line),
-            ..UiText::default()
-        });
-    }
-}
-
-/// One box with one value.
-fn boxed(app: &App, pen: &mut Pen<'_>, rect: UiRect, item: Box_<'_>) {
-    let [x, y, w, h] = rect;
-    ground(app, pen, item.stop, rect, item.invalid);
-    let second = pen.second();
-    let mut right = x + w - 11.0;
-    if item.chevron {
-        pen.icon([right - 6.0, y + h * 0.5], Icon::ChevronDown, second);
-        right -= 20.0;
-    }
-    if let Some((note, color)) = &item.note {
-        let width = (kit::text_width(note, 12.0) + 2.0).min(w * 0.6);
-        right -= width;
-        pen.cut(
-            [right, y + 9.0, width, 17.0],
-            note,
-            12.0,
-            *color,
-            Weight::Regular,
-        );
-        right -= 8.0;
-    }
-    let room = (right - x - 11.0).max(0.0);
-    if item.chevron {
-        // A chosen value, not typed.
-        if let Some(scene) = pen.scene.as_deref_mut() {
-            let size = if item.mono { 12.5 } else { 13.0 };
-            scene.text(UiText {
-                rect: [x + 11.0, y + 8.0, room + 1.0, 18.0],
-                text: kit::fit_end(&item.value, size, Weight::Regular, room),
-                color: pen.colors.text,
-                size,
-                mono: item.mono,
-                ..UiText::default()
-            });
-        }
-    } else {
-        entry(app, pen, [x + 11.0, y, room, h], &item);
-    }
-}
-
-/// The rule under a refused field: a warning mark and the words, wrapped.
-fn rule(pen: &mut Pen<'_>, x: f32, y: f32, w: f32, why: &str) -> f32 {
-    let danger = pen.colors.danger;
-    if let Some(scene) = pen.scene.as_deref_mut() {
-        let mid = [x + 7.0, y + 8.0];
-        let point = |dx: f32, dy: f32| [mid[0] + dx, mid[1] + dy];
-        for (a, b) in [
-            (point(0.0, -5.5), point(6.0, 5.0)),
-            (point(6.0, 5.0), point(-6.0, 5.0)),
-            (point(-6.0, 5.0), point(0.0, -5.5)),
-            (point(0.0, -1.5), point(0.0, 1.5)),
-            (point(0.0, 3.2), point(0.1, 3.2)),
-        ] {
-            scene.shape(UiShape::stroke(a, b, 1.4, danger));
-        }
-    }
-    let mut at = y;
-    for line in kit::wrap_lines(why, w - 20.0, 12.0, 4) {
-        pen.text(
-            [x + 20.0, at, w - 16.0, HELP],
-            &line,
-            12.0,
-            danger,
-            Weight::Regular,
-        );
-        at += HELP;
-    }
-    at - y
-}
-
-/// The words of the refusal of a field, if it has one.
-fn refused<'a>(app: &'a App, record: &Record, field: Field) -> Option<&'a str> {
-    app.cx.panel.drafts.get(&record.id, field)?.error.as_deref()
-}
-
-/// What a field shows when the host follows the SSH config and is not edited here: the value
-/// saved here, else the one the config gives.
-fn effective(app: &App, record: &Record, field: Field) -> String {
-    let read = app.cx.panel.effective.get(&record.id);
-    let found = read.and_then(Option::as_ref);
-    let saved = record.saved(field);
-    // A read that failed says so; an empty field would claim the file sets nothing.
-    let failed = matches!(read, Some(None));
-    let from = |get: fn(&fields::Effective) -> &str| {
-        let missing = if failed { NOT_READ } else { "" };
-        found.map_or(missing, get).to_owned()
-    };
-    match field {
-        Field::Address => found
-            .map(|e| e.host.clone())
-            .filter(|h| !h.is_empty())
-            .unwrap_or(saved),
-        _ if !saved.is_empty() => saved,
-        Field::User => from(|e| &e.user),
-        Field::Port => from(|e| &e.port),
-        _ => saved,
-    }
-}
-
-fn typed_box<'a>(
-    app: &App,
-    record: &Record,
-    field: Field,
-    locked: bool,
-    placeholder: &'a str,
-) -> Box_<'a> {
-    // Under `ssh_alias` the address is the config's: it is shown, not typed.
-    let locked = locked || (field == Field::Address && record.ssh_alias.is_some());
-    let value = if locked {
-        effective(app, record, field)
-    } else {
-        text_of(app, record, field)
-    };
-    let mut item = Box_::new(Stop::Field(field), value);
-    item.placeholder = placeholder;
-    item.mono = matches!(field, Field::Address | Field::User | Field::Port);
-    item.read_only = locked;
-    item.invalid = refused(app, record, field).is_some();
-    item
-}
-
-/// Chips, then the entry, wrapping; returns the box's height.
-fn chip_box(
-    app: &App,
-    pen: &mut Pen<'_>,
-    [x, y, w]: [f32; 3],
-    chips: &[String],
-    item: Box_<'_>,
-    chevron: bool,
-) -> f32 {
-    let room = w - 22.0 - if chevron { 20.0 } else { 0.0 };
-    let typed = kit::text_width(&item.value, 13.0) + 24.0;
-    // Where each chip and the entry go.
-    let (mut left, mut line) = (0.0, 0usize);
-    let mut places = Vec::new();
-    for chip in chips {
-        let width = (kit::text_width(chip, 11.5) + 14.0).min(room);
-        if left > 0.0 && left + width > room {
-            (left, line) = (0.0, line + 1);
-        }
-        places.push((left, line, width));
-        left += width + 4.0;
-    }
-    if left > 0.0 && left + typed.min(room).max(40.0) > room {
-        (left, line) = (0.0, line + 1);
-    }
-    let height = BOX + line as f32 * 26.0;
-    ground(app, pen, item.stop, [x, y, w, height], item.invalid);
-    let colors = pen.colors;
-    let second = pen.second();
-    for (chip, (at, row, width)) in chips.iter().zip(&places) {
-        let top = y + 6.0 + *row as f32 * 26.0;
-        pen.fill(
-            [x + 11.0 + at, top, *width, 22.0],
-            6.0,
-            tokens::field(colors.dark),
-        );
-        pen.cut(
-            [x + 18.0 + at, top + 3.0, width - 12.0, 17.0],
-            chip,
-            11.5,
-            second,
-            Weight::Regular,
-        );
-    }
-    let top = y + line as f32 * 26.0;
-    let gap = if left > 0.0 { 4.0 } else { 0.0 };
-    entry(
-        app,
-        pen,
-        [x + 11.0 + left + gap, top, room - left - gap, BOX],
-        &item,
-    );
-    if chevron {
-        pen.icon([x + w - 17.0, y + 17.0], Icon::ChevronDown, second);
-    }
-    height
-}
-
-/// The host a hop names, else the hop itself.
-fn hop_name(app: &App, hop: &str) -> String {
-    view::hosts(app)
-        .iter()
-        .find(|h| menu::hop_of(app, h) == hop)
-        .map_or_else(|| hop.to_owned(), |h| h.label.clone())
-}
-
-fn environment_words(app: &App, host: &Host, record: &Record) -> (String, bool) {
-    let shown = |name: &str| {
-        view::labels(app)
-            .iter()
-            .find(|l| l.name == name)
-            .map_or_else(|| name.to_owned(), |l| l.display.clone())
-    };
-    match &record.environment {
-        Some(own) => (shown(own), false),
-        None => match &host.env {
-            Some(env) => (env.display.clone(), true),
-            None => ("None".to_owned(), false),
-        },
-    }
-}
-
-fn key_words(app: &App, record: &Record) -> (String, Option<&'static str>) {
-    let read = app.cx.panel.effective.get(&record.id);
-    let found = read.and_then(Option::as_ref);
-    let path = record
-        .identity_file
-        .as_deref()
-        .or_else(|| found.and_then(|e| e.key.as_deref()));
-    // A host of the SSH config whose key was not read is not said to use the default.
-    let unread = match read {
-        Some(None) => Some(NOT_READ),
-        Some(Some(e)) if !e.key_read => Some(CONFIG_KEY),
-        _ => None,
-    };
-    match path {
-        Some(path) => (
-            fields::leaf(path).to_owned(),
-            app.cx
-                .panel
-                .keys
-                .iter()
-                .find(|k| k.path == path)
-                .map(|k| k.state),
-        ),
-        None => (unread.unwrap_or(DEFAULT_KEY).to_owned(), None),
-    }
-}
-
-/// What an empty port means: 22, or for a host that follows the SSH config what the config
-/// gives, when that was read.
-fn unset_port(app: &App, record: &Record) -> String {
-    if record.ssh_alias.is_none() {
-        return "22".to_owned();
-    }
-    let found = app.cx.panel.effective.get(&record.id);
-    let found = found.and_then(Option::as_ref);
-    let port = found.map(|e| e.port.clone()).filter(|p| !p.is_empty());
-    port.unwrap_or_else(|| FROM_CONFIG.to_owned())
-}
-
-/// The Details tab's fields from `y` down; returns their height.
-fn details(app: &App, pen: &mut Pen<'_>, [x, y, w]: [f32; 3], host: &Host, record: &Record) -> f32 {
-    let second = pen.second();
-    let locked = read_only(app, record);
-    let mut at = y;
-    if record.ssh_alias.is_some() {
-        at += config_card(app, pen, [x, at, w], record) + GAP;
-    }
-    // Address, user and port on one line.
-    let port = unset_port(app, record);
-    // Wider where it says in words that the port is not known here, so they are read whole.
-    let port_w = if port == FROM_CONFIG && record.port.is_none() {
-        kit::text_width(FROM_CONFIG, 13.0) + 24.0
-    } else {
-        PORT_W
-    };
-    let address = w - USER_W - port_w - 16.0;
-    let columns = [
-        (Field::Address, x, address, ""),
-        // Its box is narrow: the words above the fields say the rest.
-        (Field::User, x + address + 8.0, USER_W, "SSH config"),
-        (Field::Port, x + w - port_w, port_w, port.as_str()),
-    ];
-    for (field, left, width, placeholder) in columns {
-        label(pen, [left, at], width, field.label());
-        let item = typed_box(app, record, field, locked, placeholder);
-        boxed(app, pen, [left, at + CAP, width, BOX], item);
-    }
-    at += CAP + BOX;
-    for field in [Field::Address, Field::User, Field::Port] {
-        if let Some(why) = refused(app, record, field) {
-            let why = why.to_owned();
-            at += 6.0;
-            at += rule(pen, x, at, w, &why);
-        }
-    }
-    at += GAP;
-    // Connect through.
-    label(pen, [x, at], w, Field::Through.label());
-    at += CAP;
-    let hops: Vec<String> = match (&record.proxy_jump, locked) {
-        (None, true) => app
-            .cx
-            .panel
-            .effective
-            .get(&record.id)
-            .and_then(Option::as_ref)
-            .and_then(|e| e.through.clone())
-            .into_iter()
-            .collect(),
-        _ => record.hops().iter().map(|h| hop_name(app, h)).collect(),
-    };
-    let mut through = typed_box(app, record, Field::Through, false, "");
-    through.read_only = locked;
-    at += chip_box(app, pen, [x, at, w], &hops, through, !locked) + 6.0;
-    for line in kit::wrap_lines(CHAIN_HELP, w, 12.0, 3) {
-        pen.text([x, at, w + 4.0, HELP], &line, 12.0, second, Weight::Regular);
-        at += HELP;
-    }
-    if let Some(why) = refused(app, record, Field::Through) {
-        let why = why.to_owned();
-        at += 6.0;
-        at += rule(pen, x, at, w, &why);
-    }
-    at += GAP;
-    // Key.
-    label(pen, [x, at], w, Field::Key.label());
-    at += CAP;
-    let (name, loaded) = key_words(app, record);
-    let mut key = Box_::new(Stop::Field(Field::Key), name);
-    key.mono = record.identity_file.is_some() || loaded.is_some();
-    key.chevron = true;
-    key.invalid = refused(app, record, Field::Key).is_some();
-    key.note = loaded.map(|state| {
-        let ink = if state == "Loaded" {
-            pen.colors.status_color(Status::Succeeded)
-        } else {
-            second
-        };
-        (state.to_owned(), ink)
-    });
-    boxed(app, pen, [x, at, w, BOX], key);
-    at += BOX;
-    if let Some(why) = refused(app, record, Field::Key) {
-        let why = why.to_owned();
-        at += 6.0;
-        at += rule(pen, x, at, w, &why);
-    }
-    if app.cx.panel.applies.contains(&record.id) && !host.panes.is_empty() {
-        at += 6.0;
-        pen.text([x, at, w, HELP], APPLIES, 12.0, second, Weight::Regular);
-        at += HELP;
-    }
-    at += GAP;
-    let line = pen.line();
-    pen.fill([x, at, w, 1.0], 0.0, line);
-    at += 1.0 + GAP;
-    // Group and environment.
-    let half = (w - 8.0) * 0.5;
-    label(pen, [x, at], half, Field::Group.label());
-    label(pen, [x + half + 8.0, at], half, Field::Environment.label());
-    at += CAP;
-    let mut group = Box_::new(
-        Stop::Field(Field::Group),
-        host.group.clone().unwrap_or_else(|| "None".to_owned()),
-    );
-    group.chevron = true;
-    boxed(app, pen, [x, at, half, BOX], group);
-    let (words, inherited) = environment_words(app, host, record);
-    let mut environment = Box_::new(Stop::Field(Field::Environment), words);
-    environment.chevron = true;
-    environment.note = inherited.then(|| (FROM_GROUP.to_owned(), second));
-    boxed(app, pen, [x + half + 8.0, at, half, BOX], environment);
-    at += BOX;
-    for field in [Field::Group, Field::Environment] {
-        if let Some(why) = refused(app, record, field) {
-            let why = why.to_owned();
-            at += 6.0;
-            at += rule(pen, x, at, w, &why);
-        }
-    }
-    at += GAP;
-    // Tags.
-    label(pen, [x, at], w, Field::Tags.label());
-    at += CAP;
-    let mut tags = typed_box(app, record, Field::Tags, false, "");
-    tags.read_only = locked;
-    at += chip_box(app, pen, [x, at, w], &record.tags, tags, false);
-    if let Some(why) = refused(app, record, Field::Tags) {
-        let why = why.to_owned();
-        at += 6.0;
-        at += rule(pen, x, at, w, &why);
-    }
-    at += GAP;
-    at += more(app, pen, [x, at, w], record, locked);
-    at - y
-}
-
-fn more(app: &App, pen: &mut Pen<'_>, [x, y, w]: [f32; 3], record: &Record, locked: bool) -> f32 {
-    let second = pen.second();
-    let colors = pen.colors;
-    let row = [x, y, w, 28.0];
-    pen.hit(Stop::MoreOptions, row);
-    let chevron = if app.cx.panel.more {
-        Icon::ChevronDown
-    } else {
-        Icon::ChevronRight
-    };
-    pen.icon([x + 7.0, y + 14.0], chevron, second);
-    let width = kit::text_width_w(MORE, 13.0, Weight::Medium);
-    pen.text(
-        [x + 20.0, y + 5.0, width + 4.0, 18.0],
-        MORE,
-        13.0,
-        colors.text,
-        Weight::Medium,
-    );
-    pen.cut(
-        [x + 28.0 + width, y + 6.0, (w - 28.0 - width).max(0.0), 17.0],
-        MORE_WORDS,
-        12.0,
-        second,
-        Weight::Regular,
-    );
-    pen.ring(Stop::MoreOptions, row);
-    let mut at = y + 28.0;
-    if !app.cx.panel.more {
-        return at - y;
-    }
-    at += GAP;
-    label(pen, [x, at], w, Field::UploadDir.label());
-    at += CAP;
-    let upload = typed_box(app, record, Field::UploadDir, locked, "~");
-    boxed(app, pen, [x, at, w, BOX], upload);
-    at += BOX;
-    if let Some(why) = refused(app, record, Field::UploadDir) {
-        let why = why.to_owned();
-        at += 6.0;
-        at += rule(pen, x, at, w, &why);
-    }
-    at += GAP;
-    let mut switches = vec![(Field::ForwardAgent, record.forward_agent)];
-    if record.identity_file.is_some() {
-        switches.push((Field::IdentitiesOnly, record.identities_only));
-    }
-    for (field, on) in switches {
-        let stop = Stop::Field(field);
-        let row = [x, at, w, 28.0];
-        pen.hit(stop, row);
-        pen.cut(
-            [x, at + 5.0, w - 46.0, 18.0],
-            field.label(),
-            13.0,
-            colors.text,
-            Weight::Regular,
-        );
-        if let Some(scene) = pen.scene.as_deref_mut() {
-            let knob = [x + w - 34.0, at + 4.0, 34.0, 20.0];
-            for shape in kit::switch_shapes(knob, if on { 1.0 } else { 0.0 }, colors) {
-                scene.shape(shape);
-            }
-        }
-        pen.ring(stop, row);
-        at += 28.0;
-        if let Some(why) = refused(app, record, field) {
-            let why = why.to_owned();
-            at += 4.0;
-            at += rule(pen, x, at, w, &why);
-        }
-        at += 6.0;
-    }
-    at - y
-}
-
 // ---------------------------------------------------------------- footer and the whole
 
 fn footer_height(app: &App) -> f32 {
-    if app.cx.panel.tab != 0 {
+    if app.cx.panel.tab != SETTINGS {
         return 0.0;
     }
     FOOT
 }
 
-fn footer(pen: &mut Pen<'_>, host: &Host, [x, y, w, _]: UiRect) {
+/// What the footer says of saving: that it happens by itself and, once something was saved,
+/// the chord that undoes the last edit.
+fn saves_words(undo: bool) -> String {
+    if !undo {
+        return SAVES.to_owned();
+    }
+    format!("Saved. {} undoes it", undo_chord())
+}
+
+fn undo_chord() -> String {
+    kit::format_chord(
+        if cfg!(target_os = "macos") {
+            "cmd+z"
+        } else {
+            "ctrl+z"
+        },
+        kit::MAC,
+    )
+}
+
+/// The footer's words for `room` points: the whole sentence, or when the face is too wide for
+/// it (a long chord such as Ctrl+Z in a wide sans-serif), just the chord that matters.
+fn saves_words_in(undo: bool, room: f32) -> String {
+    let words = saves_words(undo);
+    if undo && kit::text_width_w(&words, 12.0, Weight::Regular) > room {
+        return format!("{} undoes it", undo_chord());
+    }
+    words
+}
+
+fn footer(pen: &mut Pen<'_>, host: &Host, undo: bool, [x, y, w, _]: UiRect) {
     let colors = pen.colors;
     let second = pen.second();
     let line = pen.line();
@@ -1021,9 +574,10 @@ fn footer(pen: &mut Pen<'_>, host: &Host, [x, y, w, _]: UiRect) {
         Weight::Medium,
     );
     let start = test[0] + test[2] + 8.0;
+    let room = (remove[0] - 8.0 - start).max(0.0);
     pen.cut(
-        [start, y + 17.0, (remove[0] - 8.0 - start).max(0.0), 17.0],
-        SAVES,
+        [start, y + 17.0, room, 17.0],
+        &saves_words_in(undo, room),
         12.0,
         second,
         Weight::Regular,
@@ -1064,21 +618,24 @@ fn layout(app: &App, scene: Option<&mut UiScene>, rect: UiRect) -> (Vec<Hit>, f3
     } else {
         app.logical_pointer()
     };
+    let body = body_area(app, rect);
     let mut pen = Pen {
         scene,
         colors: app.chrome_colors(),
         hits: Vec::new(),
         body: true,
+        body_clip: body,
         ring,
         pointer,
     };
     let [x, _, w, _] = rect;
-    let body = body_area(app, rect);
     let mut height = 0.0;
     let start = pen.scene.as_ref().map_or(0, |s| s.len());
-    if app.cx.panel.tab == 0 {
-        let at = [x + SIDE, body[1] - app.cx.panel.scroll, w - 2.0 * SIDE];
+    let at = [x + SIDE, body[1] - app.cx.panel.scroll, w - 2.0 * SIDE];
+    if app.cx.panel.tab == SETTINGS {
         height = details(app, &mut pen, at, &host, &record) + 4.0;
+    } else if app.cx.panel.tab == OVERVIEW {
+        height = overview::overview(app, &mut pen, at, &host) + 4.0;
     } else if let Some(scene) = pen.scene.as_deref_mut() {
         super::pages::host_tab(app, scene, &host.id, TABS[app.cx.panel.tab], body);
     }
@@ -1089,7 +646,13 @@ fn layout(app: &App, scene: Option<&mut UiScene>, rect: UiRect) -> (Vec<Hit>, f3
     header(app, &mut pen, &host, rect);
     let foot = footer_height(app);
     if foot > 0.0 {
-        footer(&mut pen, &host, [x, rect[1] + rect[3] - foot, w, foot]);
+        let undo = super::can_undo(app, &host.id);
+        footer(
+            &mut pen,
+            &host,
+            undo,
+            [x, rect[1] + rect[3] - foot, w, foot],
+        );
     }
     (pen.hits, height)
 }
@@ -1105,6 +668,13 @@ pub(super) fn rect_of(app: &App, stop: Stop) -> Option<UiRect> {
     hits.iter()
         .find(|h| h.stop == stop && (stop != Stop::Tabs || h.tab == app.cx.panel.tab))
         .map(|h| h.rect)
+}
+
+/// The text area of a field, after allowing room for its insets, notes and chips.
+pub(super) fn text_area(app: &App, stop: Stop) -> Option<(UiRect, crate::app::text_edit::Face)> {
+    let area = view::panel_rect(app)?;
+    let (hits, _) = layout(app, None, area);
+    hits.iter().find(|hit| hit.stop == stop)?.text
 }
 
 /// The control under `point`, and the tab when it is one.
@@ -1264,11 +834,45 @@ fn lines(app: &App) -> Vec<(Press, String, bool)> {
         let state = if selected { ", selected" } else { "" };
         out.push((
             Press::Tab(i),
-            format!("{name}, tab, {} of 4{state}", i + 1),
+            format!("{name}, tab, {} of 5{state}", i + 1),
             on(Stop::Tabs) && selected,
         ));
     }
-    if app.cx.panel.tab != 0 {
+    if app.cx.panel.tab == OVERVIEW {
+        let (enter, alt) = overview::chords();
+        let off = |words: &str, off: bool| {
+            if off {
+                format!("{words}, dimmed, {NEED_PANE}")
+            } else {
+                format!("{words}, button")
+            }
+        };
+        let chord = if open {
+            String::new()
+        } else {
+            format!(" {enter}")
+        };
+        out.push((
+            Press::Stop(Stop::NewPane),
+            format!("{}{chord}, button", overview::pane_label(&host)),
+            on(Stop::NewPane),
+        ));
+        out.push((
+            Press::Stop(Stop::NewSplit),
+            format!("{} {alt}, button", overview::NEW_SPLIT),
+            on(Stop::NewSplit),
+        ));
+        out.push((
+            Press::Stop(Stop::CopyFiles),
+            off(overview::COPY_FILES, !open),
+            on(Stop::CopyFiles),
+        ));
+        for fact in overview::facts(app, &host) {
+            out.push((Press::Nothing, fact, false));
+        }
+        return out;
+    }
+    if app.cx.panel.tab != SETTINGS {
         let tab = TABS[app.cx.panel.tab];
         let rows = super::pages::host_tab_accessible(app, &host.id, tab);
         for (i, (words, lit)) in rows.into_iter().enumerate() {
@@ -1283,7 +887,9 @@ fn lines(app: &App) -> Vec<(Press, String, bool)> {
     let applies = app.cx.panel.applies.contains(&record.id) && !host.panes.is_empty();
     let mut notes = [
         (Field::Through, Some(CHAIN_HELP)),
+        (Field::Key, Some(KEY_HELP)),
         (Field::Key, applies.then_some(APPLIES)),
+        (Field::Environment, Some(LABEL_HELP)),
     ];
     let note = |words: &str| (Press::Nothing, words.to_owned(), false);
     for stop in stops(app) {
@@ -1329,7 +935,7 @@ fn lines(app: &App) -> Vec<(Press, String, bool)> {
         format!("{TEST}, button"),
         on(Stop::Test),
     ));
-    out.push(note(SAVES));
+    out.push(note(&saves_words(can_undo(app, &host.id))));
     out.push((
         Press::Stop(Stop::Remove),
         off(REMOVE, CLOSE_FIRST, open),
@@ -1389,8 +995,12 @@ fn spoken_field(app: &App, host: &Host, record: &Record, field: Field) -> String
 
 /// What a screen reader is told of the panel and its menu: `(id offset, words, selected)`.
 pub(in super::super) fn accessible(app: &App) -> Vec<(u64, String, bool)> {
-    lines(app)
-        .into_iter()
+    let told = lines(app);
+    let go = told.iter().any(|(press, words, _)| {
+        matches!(press, Press::Stop(Stop::Primary)) && words.starts_with(GO_TO_PANE)
+    });
+    app.cx.panel.spoke_go.set(go);
+    told.into_iter()
         .enumerate()
         .map(|(i, (_, words, on))| (i as u64, words, on))
         .collect()
@@ -1406,7 +1016,7 @@ pub(in super::super) fn keys(app: &App) -> Vec<(u64, String)> {
     } else {
         Vec::new()
     };
-    let content = if app.cx.panel.tab == 0 {
+    let content = if app.cx.panel.tab == OVERVIEW || app.cx.panel.tab == SETTINGS {
         Vec::new()
     } else {
         super::pages::host_tab_keys(app, &host.id, TABS[app.cx.panel.tab])
@@ -1429,8 +1039,17 @@ pub(in super::super) fn keys(app: &App) -> Vec<(u64, String)> {
 }
 
 pub(in super::super) fn accessible_click(app: &mut App, offset: u64) {
+    let was_go = app.cx.panel.spoke_go.get();
     let press = lines(app).into_iter().nth(offset as usize).map(|l| l.0);
     match press {
+        Some(Press::Stop(Stop::Primary)) if was_go => {
+            app.cx.panel.menu = None;
+            view::set_focus(app, Column::Panel);
+            app.cx.panel.stop = Stop::Primary;
+            if let Some((host, _)) = shown(app) {
+                view::go_to_host_pane(app, &host.id);
+            }
+        }
         Some(Press::Row(at)) => menu::run(app, at),
         Some(Press::Tab(tab)) => switch_tab(app, tab),
         Some(Press::Content(at)) => {

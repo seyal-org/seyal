@@ -3,6 +3,7 @@
 
 use super::{
     record::{Disposition, Record, encoded_size},
+    task_projection::project_task_event,
     valid_id,
 };
 use crate::{
@@ -217,7 +218,9 @@ impl Runtime {
                 }
                 let args: Get = params(p.clone())?;
                 let row = self.run_record(&args.run_id)?;
-                Ok(self.redact_value(&row.view(quiet)))
+                let mut view = row.view(quiet);
+                self.project_current_run_tasks(&mut view);
+                Ok(self.redact_value(&view))
             }
             "run.reply" => self.run_reply(p),
             "run.changes" => self.run_changes(p),
@@ -234,8 +237,13 @@ impl Runtime {
                 let mut events = row.events.iter().filter(|event| event.seq > after);
                 let mut items = Vec::new();
                 let mut bytes = 0usize;
-                for event in events.by_ref().take(args.limit.unwrap_or(50).clamp(1, 128)) {
-                    let size = encoded_size(event);
+                for event in events
+                    .by_ref()
+                    .take(args.limit.unwrap_or(50).clamp(1, 128))
+                    .cloned()
+                    .map(project_task_event)
+                {
+                    let size = encoded_size(&event);
                     if !items.is_empty() && bytes.saturating_add(size) > PAGE_BYTES {
                         break;
                     }
@@ -404,7 +412,14 @@ impl Runtime {
         let mut runs = Vec::new();
         for row in &rows {
             let mut detail = row.view(quiet);
-            detail["events"] = json!(row.events);
+            self.project_current_run_tasks(&mut detail);
+            detail["events"] = json!(
+                row.events
+                    .iter()
+                    .cloned()
+                    .map(project_task_event)
+                    .collect::<Vec<_>>()
+            );
             runs.push(self.redact_value(&detail));
         }
         runs.sort_unstable_by_key(|r| (r["run_id"] != args.run_id, r["started_ms"].as_u64()));
@@ -426,7 +441,9 @@ impl Runtime {
         let projections = rows
             .iter()
             .map(|row| {
-                let mut projection = self.redact_value(&row.view(quiet));
+                let mut projection = row.view(quiet);
+                self.project_current_run_tasks(&mut projection);
+                let mut projection = self.redact_value(&projection);
                 // These fields depend only on the wall clock and can change between pages
                 // without any run mutation. Keep paged exports stable across that boundary.
                 if let Some(fields) = projection.as_object_mut() {
@@ -494,7 +511,7 @@ impl Runtime {
             if event.seq <= previous {
                 return Err(err("internal", "run export event sequence did not advance"));
             }
-            let projection = self.redact_value(&json!(event));
+            let projection = self.redact_value(&json!(project_task_event(event.clone())));
             if projection["seq"].as_u64() != Some(event.seq) {
                 return Err(err(
                     "internal",

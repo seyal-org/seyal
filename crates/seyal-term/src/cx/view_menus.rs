@@ -122,6 +122,7 @@ pub(super) fn items(app: &App, kind: &MenuKind) -> Vec<Item> {
         MenuKind::Pages => rail::entries(app)
             .into_iter()
             .filter_map(|e| match e {
+                Entry::Section { page, .. } if !page.lists_hosts() => None,
                 Entry::Section {
                     page,
                     title,
@@ -147,7 +148,7 @@ pub(super) fn items(app: &App, kind: &MenuKind) -> Vec<Item> {
         ],
         MenuKind::Selection(_) | MenuKind::Typed(_) => Vec::new(),
         MenuKind::Group(key) => {
-            if key.is_empty() {
+            if key.is_empty() || key == list::OPEN_NOW {
                 return Vec::new();
             }
             let mut out = vec![item(RENAME, None, Glyph::Pen, Act::Rename(key.clone()))];
@@ -711,6 +712,25 @@ fn ask_to_unprotect(app: &mut App, count: usize, label: &str, action: &str, para
     );
 }
 
+pub(in crate::app::cx) fn set_group(app: &mut App, id: &str, group: Option<&str>) {
+    settings_choice(app, id, panel::Field::Group, group);
+}
+
+pub(in crate::app::cx) fn set_environment(app: &mut App, id: &str, label: Option<&str>) {
+    settings_choice(app, id, panel::Field::Environment, label);
+}
+
+fn settings_choice(app: &mut App, id: &str, field: panel::Field, value: Option<&str>) {
+    let (action_name, key) = if field == panel::Field::Group {
+        (SET_GROUP, "group")
+    } else {
+        (SET_LABEL, "environment")
+    };
+    let mut params = json!({"ids": [id]});
+    params[key] = json!(value.unwrap_or(""));
+    action(app, action_name, &params);
+}
+
 /// `host.edit` for each host; the first refusal is shown.
 fn edit_each(app: &mut App, ids: &[String], key: &str, value: &Value) {
     // Every refusal names its host.
@@ -718,8 +738,9 @@ fn edit_each(app: &mut App, ids: &[String], key: &str, value: &Value) {
     for id in ids {
         let mut params = json!({"host_id": id});
         params[key] = value.clone();
-        if let Err(e) = call(app, "host.edit", params) {
-            failed.push((id.clone(), e));
+        match call(app, "host.edit", params) {
+            Ok(reply) => panel::saved_edit(app, id, &reply),
+            Err(e) => failed.push((id.clone(), e)),
         }
     }
     read_hosts(app);
@@ -770,7 +791,8 @@ pub(super) fn action(app: &mut App, name: &str, params: &Value) -> bool {
             let to = (!group.is_empty()).then_some(group);
             match losing_protection(app, &ids, None, Some(to)) {
                 Some((count, label)) if !confirmed => {
-                    let params = json!({"ids": ids, "group": group, "confirmed": true});
+                    let mut params = params.clone();
+                    params["confirmed"] = json!(true);
                     ask_to_unprotect(app, count, &label, SET_GROUP, params);
                 }
                 _ => edit_each(app, &ids, "group", &json!(to)),
@@ -781,7 +803,8 @@ pub(super) fn action(app: &mut App, name: &str, params: &Value) -> bool {
             let own = (!label.is_empty()).then_some(label);
             match losing_protection(app, &ids, Some(own), None) {
                 Some((count, shown)) if !confirmed => {
-                    let params = json!({"ids": ids, "environment": label, "confirmed": true});
+                    let mut params = params.clone();
+                    params["confirmed"] = json!(true);
                     ask_to_unprotect(app, count, &shown, SET_LABEL, params);
                 }
                 _ => edit_each(app, &ids, "environment", &json!(own)),

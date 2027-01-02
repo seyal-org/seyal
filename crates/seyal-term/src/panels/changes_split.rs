@@ -317,10 +317,10 @@ pub(in crate::app) fn name_room(width: f32, counts: Option<(u32, u32)>, comments
     let counted: f32 = [removed, added]
         .into_iter()
         .filter(|&n| n > 0)
-        .map(|n| kit::text_width(&format!("+{n}"), 11.0) + 8.0)
+        .map(|n| kit::text_width(&format!("+{n}"), 12.0) + 8.0)
         .sum();
     let mark = if comments > 0 {
-        kit::text_width(&comments.to_string(), 11.0) + 20.0
+        kit::text_width(&comments.to_string(), 12.0) + 20.0
     } else {
         0.0
     };
@@ -342,7 +342,7 @@ pub(in crate::app) fn cut_name(
         let file = state.selected_file()?;
         let (name, folder) = split_name(&file.path);
         let cut = kit::text_width(name, 13.0) > head.name[2]
-            || kit::text_width(folder, 11.0) > head.folder[2];
+            || kit::text_width(folder, 12.0) > head.folder[2];
         let rect = [head.name[0], head.name[1], head.folder[2], 34.0];
         return (cut && contains(rect, point)).then(|| (file.path.clone(), rect));
     }

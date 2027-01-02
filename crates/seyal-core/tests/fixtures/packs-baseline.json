@@ -3139,6 +3139,16 @@
    }
   },
   {
+   "default": 30,
+   "key": "ui.away_minutes",
+   "type": {
+    "int": [
+     0,
+     1440
+    ]
+   }
+  },
+  {
    "default": 18,
    "key": "ui.pane_padding",
    "type": {
@@ -3753,6 +3763,11 @@
      "bottom_left"
     ]
    }
+  },
+  {
+   "default": true,
+   "key": "notify.show_words",
+   "type": "bool"
   },
   {
    "default": "chime",

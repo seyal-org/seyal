@@ -17,11 +17,12 @@ fn opened() -> App {
     app
 }
 
-/// The rows that are not a jump to a tab.
+/// The rows that are not a jump to a tab, nor the rows that lead for this place (P20 I1.1).
 fn actions_only(app: &App) -> Vec<Value> {
     app.filtered
         .iter()
         .filter(|row| !row["tab"].is_object())
+        .filter(|row| !row["section"].as_str().unwrap_or("").starts_with("For "))
         .cloned()
         .collect()
 }
@@ -37,8 +38,13 @@ fn titles(app: &App) -> Vec<String> {
 fn the_empty_palette_offers_popular_commands_by_their_titles() {
     let app = opened();
     assert!(!app.filtered.is_empty());
-    // The open tabs come first, then the actions.
-    assert_eq!(app.filtered[0]["section"], "Tabs");
+    // What fits this place leads, then the open tabs, then the actions.
+    let after_place = app
+        .filtered
+        .iter()
+        .find(|row| !row["section"].as_str().unwrap_or("").starts_with("For "))
+        .expect("rows after the place's");
+    assert_eq!(after_place["section"], "Tabs");
     let actions = actions_only(&app);
     assert_eq!(actions[0]["section"], "Popular");
     for row in &actions {
@@ -1336,7 +1342,11 @@ fn an_advanced_favorite_is_listed_when_browsing() {
 #[test]
 fn a_tab_row_is_not_made_a_favorite() {
     let mut app = opened();
-    assert_eq!(app.filtered[app.selected]["section"], "Tabs");
+    app.selected = app
+        .filtered
+        .iter()
+        .position(|row| row["section"] == "Tabs")
+        .expect("a tab row");
     press(&mut app, ch("d"), ModifiersState::CONTROL);
     let stored = app.call("settings.get", json!({"key": "palette.favorites"}));
     assert_eq!(stored["value"], "");

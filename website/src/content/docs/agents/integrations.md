@@ -9,6 +9,8 @@ The [agent support matrix](https://github.com/seyal-org/seyal/blob/main/docs/age
 
 ## Install lifecycle hooks
 
+**Not in release 1.0.0.** The first time you start an agent that Seyal can connect to, in a profile with no agent hooks yet, one card asks **Show what agents report?** It lists what Seyal reads (state, approval requests, the tool and files when the agent reports them, the agent's last reply, and the path of its transcript file), what it never reads (what you type to an agent: only a fingerprint of the text, never the words) and what it never touches (an agent's talk with its AI service). **Yes, Turn On** installs the hook for that agent. **No** installs nothing and is remembered for every agent, so the question does not come back. If you already had a hook from release 1.0.0, Seyal never asks. Change it any time in Settings, Agents.
+
 Built-in profiles can report status through their lifecycle hooks. With Seyal open, preview the changes for your installed agent. For example:
 
 ```sh
@@ -26,6 +28,8 @@ warning: no seyalctl was found next to this program or at the path in SEYAL_CLI,
 
 **Not in release 1.0.0.** 1.0.0 installs hooks for `claude`, `codex` and `bob` only. Later builds install all the hooks below. Substitute the listed kind in `seyal --ctl hook install <kind>` or `seyalctl hook install <kind>`. Post-tool events marked opt-in require `agent.hook_post_tool` to be enabled.
 
+**Not in release 1.0.0.** Of these, only Claude Code reports the files it edits, which Review uses to mark who changed a file. For every other agent the change shows as **You, or not known**, and with several agents you choose who gets a comment.
+
 | Agent | Kind | File written | Events |
 |---|---|---|---|
 | Claude Code | `claude` | `~/.claude/settings.json` | `UserPromptSubmit`, `Notification`, `PermissionRequest`, `Stop`, `Interrupt`, `SessionEnd`, `PostToolUse` (opt-in), `StopFailure`, `PermissionDenied`, `SubagentStart`, `SubagentStop` |
@@ -42,6 +46,8 @@ warning: no seyalctl was found next to this program or at the path in SEYAL_CLI,
 **Not in release 1.0.0.** Restart Amp or run its **Reload Configuration** command to load its plugin. The plugin reports the focused thread's ID and turn status. Reading that thread with `thread.transcript` runs `amp threads export` on demand using your Amp sign-in.
 
 **Not in release 1.0.0.** When Seyal can still see an Amp approval dialog or queued approval but cannot verify the full menu, it holds managed prompts and leaves the decision to you in the pane.
+
+**Not in release 1.0.0.** A prompt-submit hook sends only session, turn and path metadata. If the profile uses turn correlation, the helper also sends a fingerprint of the prompt. Seyal discards prompt text even if an older installed helper still sends it.
 
 A managed task can use a provider hook reply only when the active profile declares submit/stop correlation and the submitted bytes include that task's unique Core ID. The hook helper sends a digest of the provider's prompt text, never the raw prompt. Core matches the provider session and turn key to that exact task generation, then uses the reply only after independent settlement. Manual prompts and older unstructured hook profiles remain unbound; hook replies never settle a turn or clear approval and input guards. Without a qualified reply, task reply text is unavailable; unbound transcript or screen tails are not used as a task result. See [coordinate agents](/agents/coordination/).
 
@@ -97,7 +103,15 @@ An agent kind with a manifest entry can carry a `hooks` profile, and then `hook 
 }}}}
 ```
 
-Hooks are mapped by the daemon with the manifest in effect, for built-in kinds as well, so an override of a built-in kind's events, fields or transcript field applies to what the installed hook reports. Seyal reads only the fields the rules of an event name, and `transcript_field`, wherever they are in the payload: string fields up to 8 KiB, and for a `background` field up to 32 unfinished task objects with their short `type`, `status`, `description` and `summary` (finished tasks are left out before that limit, so they never hide running ones). A payload with at most 32 string or list fields that fits one control frame (64 KiB) is forwarded with only these limits applied. Otherwise the hook process asks Seyal which fields the event's rules read and cuts only what cannot change the outcome. A fitted report carries the profile revision. If the profile changes before the report arrives, Seyal refuses it with `hook_profile_changed` and the hook process retries within its deadline. A value a `when` compares is sent exactly as it is, or left out only when it cannot equal any listed value (longer than 256 bytes or containing a control character). Every unfinished task in a `background` list is kept, though its text may be shortened or left out, so the count stays the same. The transcript path is sent whole or not at all. Other text, such as a `detail`, `reply` or `failed` field, is shortened first and left out last. If the event still does not fit, or Seyal cannot say which fields it reads, the hook reports nothing rather than a different state, and the agent's state comes from its screen until the next report. A valid profile always fits. Everything else, such as tool input, is dropped before it leaves the hook process. The install keeps the same safeguards as for Claude Code and Codex: a diff first, a `.before-seyal` backup, no change when repeated. Adding a kind with a `hooks` profile or changing an existing profile needs the `approve` scope, and `hook install` is an authority action that shows its diff and waits for `--yes`. A hook still reports through `$SEYAL_CLI`, so the note below about `SEYAL_CLI` applies.
+**Not in release 1.0.0.** Use `UserPromptSubmit`, `UserPromptSubmitted`, `PromptSubmit`, `PromptSubmitted`, `BeforeSubmitPrompt` or `BeforePromptSubmit` for uncorrelated prompt-submit events. Case and separators can vary. To use a different event name without correlation, add it to the profile’s `hooks.prompt_submit_events` list. For a correlated hook the active profile’s `submit_event` identifies the event. Map the submission lifecycle using the event itself or its session, turn and path fields. The prompt fields are unavailable to mapping rules.
+
+Hooks are mapped by the service with the manifest in effect. An override of a built-in kind’s events, fields or transcript path applies to installed hooks too.
+
+**Not in release 1.0.0.** The hook helper asks the service which fields each event needs before forwarding it. The current helper sends those fields and the event’s structured receipts. The current service asks the 1.0.0 helper to omit Antigravity’s `lastUserInput` and Gemini’s `prompt` when unused, and discards any other unlisted fields before mapping or recording the event. A custom profile can set `legacy_omit_field` to one top-level field to omit when the event has no use for it and needs no correlation digest. A prompt submission carries its declared correlation fields. With a current helper and service, fields used only for matching travel as fingerprints. A profile that joins the submission to a reply sends a fingerprint in place of the prompt. For a 1.0.0 service, the current helper sends a submit matcher’s scalar value only when it matches a rule in a local profile with the same revision. Submit rules for profiles loaded only into the old service’s memory can therefore need a local profile copy. The 1.0.0 helper drops boolean fields, so a hook that relies on one needs the current helper to report that state.
+
+Each report must fit one 64 KiB control frame. The helper bounds strings and keeps up to 32 unfinished background tasks with short types, statuses, descriptions and summaries. It drops finished tasks before applying that limit. The 1.0.0 service can read the unfinished task count. If a report still needs to shrink, the helper keeps compared values and paths whole or drops them when safe, and shortens display text first. The service asks the helper to retry if the profile changes between the field request and the report. When the helper can’t get the field list or fit a report without changing the mapped outcome, the screen remains the source of state until another report arrives.
+
+The installer shows a diff, writes a `.before-seyal` backup and makes no changes when repeated. Adding or changing a profile with hooks needs the `approve` scope. Run `hook install` with `--yes` to approve the diff. Installed hooks use `$SEYAL_CLI`.
 
 Two more manifest entries let a kind take part in `thread.transcript`. `hooks.transcript_field` names the payload field that holds the path of the agent's transcript file (built in: `transcript_path` for Claude Code and Codex). `transcript` says where that file may be and which lines are assistant text: `roots` (one to four absolute or `~/` directories; the file must lie under one of them after links are resolved, and a `~/` root is under your home directory), `select` (`{"path":["message","role"],"equals":"assistant"}`: a line counts when the value at the key path equals the string) and `text` (`{"path":["message","content"],"item_types":["text"],"field":"text"}`: the items of that type contribute their `field`; a plain string at the path is taken whole). Built in for Claude Code: root `~/.claude/projects`, role at `message.role`, text items of type `text`; for Codex: root `~/.codex/sessions`, role at `payload.role`, items of type `output_text`. Only a hook from the agent's own pane can name the file, only `.jsonl` regular files you own are read, and tool calls, tool results and thinking are never returned. Adding or changing `transcript` or `hooks.transcript_field` needs the `approve` scope, like the rest of the profile. Live loopback sessions verified Codex's transcript reader and Antigravity's conversation-directory transcript binding.
 
@@ -218,3 +232,19 @@ For `run.resume`, the adapter must advertise ACP `session/resume`. Support for `
 A changed profile or checkout, a consumed continuation or an uncertain stop can prevent recovery. Check the receipt and the new session before issuing more work. A successful terminal launch alone cannot prove that the provider restored its conversation.
 
 A worker started with a pane’s grant cannot switch to a terminal while that grant owns the live adapter. Wait for the current turn to end and close the worker first. Once the stop is confirmed, the local owner can take over a compatible saved session. The terminal keeps the run ID and gets a new session under the owner’s control. Revoking the original pane’s grant leaves that terminal running.
+
+
+### Report completed file edits
+
+**Not in release 1.0.0.** A hook profile can declare an edit event and the field holding its path. The helper sends the path only for a matched edit, without the file content, tool input or typed text. For example, a profile with a declared `PostToolUse` hook can select its successful edit tools with a filter.
+
+```toml
+[integration.hooks.edit]
+event = "PostToolUse"
+path_field = "tool_input.file_path"
+when = { field = "tool_name", values = ["Edit", "Write"] }
+```
+
+An ACP profile can declare `[drivers.acp.edit]` with `event = "tool_call"` and `path_field = "/content/*/path"`. Seyal records explicit diff paths from completed edit, delete or move calls. Tool locations can include files the agent only read. Until Seyal knows the tool kind, the update carries only routing information. A profile without an edit declaration contributes no per-file evidence.
+
+Hooks installed by 1.0.0 continue reporting the events already installed. Seyal offers to update managed hooks through the existing install flow. If the profile puts the edit event behind `agent.hook_post_tool`, enable that setting to install the event.

@@ -26,7 +26,12 @@ mod call;
 #[cfg(test)]
 mod call_path_tests;
 pub mod capability;
+mod closed_items;
+mod closed_restore;
+mod closed_store;
 mod closed_tabs;
+mod edit_history;
+pub(super) use closed_tabs::{ClosedPane, ClosedTab};
 mod cwd_save;
 mod discovery;
 pub(crate) mod embedder;
@@ -51,6 +56,7 @@ pub mod scripting;
 mod scripting_specs;
 mod sessions;
 pub(crate) use sessions::PanePlacement;
+pub(crate) use sessions::placement::PlacementAttempt;
 mod shutdown;
 mod specs;
 pub mod state;
@@ -197,6 +203,12 @@ pub struct Runtime {
     layout_ids_blocked: Option<String>,
     pub(crate) model: crate::lockrank::Ranked<Model>,
     undo_closed: Mutex<VecDeque<ClosedPane>>,
+    pub(crate) closed_store: closed_store::Store,
+    edit_history: edit_history::History,
+    layout_choices: layout_call::chooser::Leases,
+    layout_dismissed: layout_call::show_agent::Dismissed,
+    pub(crate) workflows: crate::workflows::actions::Workflows,
+    layout_move_undo: Mutex<Option<layout_call::move_action::MoveUndo>>,
     pub(crate) state_file: Option<std::path::PathBuf>,
     pub(crate) st: crate::runtime::state::State,
     pub(crate) access_notices: crate::access_notice::Notices,
@@ -279,30 +291,6 @@ pub(crate) enum SessionStartCheckpoint {
     /// The session is in the table and the publication's locks are released.
     Published,
 }
-
-#[derive(Clone)]
-struct ClosedPane {
-    pane: Pane,
-    tab: String,
-    before: Tab,
-    after: Tab,
-    expires: Instant,
-    /// Set when the whole tab was closed: one entry per pane shares it, so one reopen brings the
-    /// tab back with all of them.
-    tab_info: Option<ClosedTab>,
-}
-
-/// Where a closed tab sat, and what is left of it when it stayed as the workspace's empty tab.
-#[derive(Clone)]
-struct ClosedTab {
-    workspace: String,
-    index: usize,
-    /// `Some` when the tab stayed behind empty (`mux.last_tab_behavior`): reopening fills it again.
-    kept_empty: Option<Tab>,
-    /// One id per close, shared by the group's entries: two closes of one tab stay two groups.
-    group: u64,
-}
-const MAX_UNDO_CLOSED: usize = 16;
 
 thread_local! {
     /// Events this thread emitted while dispatch was deferred (`Runtime::defer_dispatch`).
@@ -441,6 +429,21 @@ impl Runtime {
     /// The check does not create directories or claim unmarked custom profiles.
     pub fn check_default_state_channel() -> Result<(), ErrorBody> {
         crate::statelock::check_profile_channel(&Self::default_state_dir())
+    }
+
+    /// The agent profiles a separate process (a hook) sees: the bundled ones, the saved loads of
+    /// the default state directory and the files in `<config>/agents`, read-only. The saved
+    /// loads are left out when the state directory belongs to another channel.
+    pub(crate) fn default_read_only_agent_profiles() -> crate::agents::manifest::Store {
+        let state = Self::check_default_state_channel()
+            .ok()
+            .map(|()| Self::default_state_dir());
+        let config =
+            crate::userconfig::path().and_then(|path| path.parent().map(|d| d.join("agents")));
+        crate::agents::manifest::Store::with_read_only_overrides(
+            state.as_deref(),
+            config.as_deref(),
+        )
     }
 
     pub(crate) fn home_state_parent() -> Option<std::path::PathBuf> {
@@ -602,6 +605,12 @@ impl Runtime {
             extension_actions: Mutex::new(Default::default()),
             model: crate::lockrank::Ranked::new(crate::lockrank::rank::MODEL, "model", model),
             undo_closed: Mutex::new(VecDeque::new()),
+            closed_store: closed_store::Store::open(state_file.as_deref()),
+            edit_history: edit_history::History::default(),
+            layout_choices: layout_call::chooser::Leases::default(),
+            layout_dismissed: Default::default(),
+            workflows: Default::default(),
+            layout_move_undo: Mutex::new(None),
             st: crate::runtime::state::State::new(
                 state_file.as_ref().and_then(|f| f.parent()).map(Into::into),
                 revision,
@@ -780,6 +789,9 @@ impl Runtime {
             });
         }
         runtime.supervisor_pass("expire closed", || runtime.expire_closed());
+        if tick.is_multiple_of(5) {
+            runtime.supervisor_pass("recently closed store", || runtime.maintain_closed_store());
+        }
         runtime.supervisor_pass("sweep closing sessions", || {
             runtime.sweep_closing_sessions()
         });
@@ -948,6 +960,8 @@ impl Runtime {
     pub(crate) fn release_state_lock(&self) {
         // What a failed save left unwritten goes to disk first: the successor reads the files.
         self.flush_stores();
+        self.maintain_closed_store();
+        self.closed_store.set_handed_off(true);
         self.flush_runs();
         self.tokens().retry_save();
         self.more.retry_saves();
@@ -1090,6 +1104,7 @@ impl Runtime {
                 // after a handoff requires actually getting the state directory back.
                 if held {
                     self.history.set_handed_off(false);
+                    self.closed_store.set_handed_off(false);
                 }
             }
             Err(e) => {
@@ -1306,6 +1321,7 @@ impl Runtime {
 
     fn write_layout(&self, mut snap: Model, ticket: u64) {
         let Some(f) = &self.state_file else { return };
+        self.add_hidden_agents(&mut snap);
         self.note_cwds(&mut snap);
         // Leaf lock: serialises the disk writes and nothing else.
         let mut written = self.save_written.locked();
@@ -1365,29 +1381,6 @@ impl Runtime {
         }
         let r = crate::persistence::persist::write(f, &snap, self.layout_revision());
         self.st.persist.locked().write_error = r.err().map(|e| format!("{:?}", e.kind()));
-    }
-
-    /// Records each pane's current working directory in the snapshot being saved. The session
-    /// handles are taken under the table lock (a non-blocking try: a busy table keeps the previous
-    /// values) and that lock is released before any filesystem work, because resolving a cwd can
-    /// block on a hung network mount and must not freeze the session table (nor, through callers,
-    /// the model lock).
-    fn note_cwds(&self, snap: &mut Model) {
-        let handles: Vec<(usize, Arc<Session>)> = {
-            let Ok(sessions) = self.sessions.try_lock() else {
-                return;
-            };
-            snap.panes
-                .iter()
-                .enumerate()
-                .filter_map(|(i, p)| sessions.get(&p.session).map(|s| (i, Arc::clone(s))))
-                .collect()
-        };
-        for (i, s) in handles {
-            if let Some(c) = crate::runtime::state::verified_cwd(&s) {
-                snap.panes[i].cwd = Some(c);
-            }
-        }
     }
 }
 

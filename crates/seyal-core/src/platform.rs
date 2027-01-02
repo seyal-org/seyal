@@ -6,7 +6,9 @@ use serde_json::{Value, json};
 
 pub(crate) mod process;
 pub(crate) mod sys;
-pub(crate) mod zone;
+// The one implementation lives in the client crate, so a window that never links Core reads
+// the same zone.
+pub(crate) use seyal_client::zone;
 
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 pub use process::SERVICE_MALLOC_ARENAS;

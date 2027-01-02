@@ -236,6 +236,12 @@ fn authority_pending() -> ErrorBody {
     )
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Every method this thread's window called on Core, for tests of what Return may do.
+    pub(crate) static CALLED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 pub(crate) struct ConnectionChange(Arc<Remote>);
 
 impl ConnectionChange {
@@ -268,6 +274,8 @@ impl Drop for ConnectionChange {
 )]
 impl Backend {
     pub(crate) fn call(&self, method: &str, params: Value) -> CallResult {
+        #[cfg(test)]
+        CALLED.with(|log| log.borrow_mut().push(method.to_owned()));
         match self {
             #[cfg(feature = "embedded")]
             Backend::Local(rt) => rt.call_within_class(method, params),
@@ -279,6 +287,8 @@ impl Backend {
     }
 
     pub(crate) fn call_on_window_connection(&self, method: &str, params: Value) -> CallResult {
+        #[cfg(test)]
+        CALLED.with(|log| log.borrow_mut().push(method.to_owned()));
         match self {
             #[cfg(feature = "embedded")]
             Backend::Local(rt) => rt.call_within_class(method, params),
@@ -331,6 +341,7 @@ impl Backend {
                 | "forward.open"
                 | "forward.close"
                 | "kube.pods"
+                | "kube.namespaces"
                 | "kube.open_pane"
                 | "kube.exec_pane"
                 | "kube.logs_pane"
@@ -556,7 +567,7 @@ impl Backend {
         match self {
             #[cfg(feature = "embedded")]
             Backend::Local(rt) => EventSource::Local(rt.clone(), rt.last_seq()),
-            Backend::Remote(r) => EventSource::Remote(r.socket.clone(), None, None, None),
+            Backend::Remote(r) => EventSource::Remote(r.socket.clone(), None, None, None, 0),
         }
     }
 }
@@ -608,7 +619,7 @@ pub(crate) fn normalize_poll(v: &Value, after: &mut u64) -> Value {
 pub(crate) enum EventSource {
     #[cfg(feature = "embedded")]
     Local(Arc<Runtime>, u64),
-    Remote(PathBuf, Option<Client>, Option<String>, Option<u64>),
+    Remote(PathBuf, Option<Client>, Option<String>, Option<u64>, u64),
 }
 
 /// Tag replayed alerts so they can still update the UI without requesting native attention.
@@ -634,6 +645,24 @@ fn mark_replayed_alerts(mut batch: Value, live_after: &mut u64) -> Value {
             }
             *live_after = (*live_after).max(seq);
         }
+    }
+    batch
+}
+
+/// A startup storage warning is relevant even if it was raised before the desktop attached.
+/// Skip warnings already shown by this event stream when reconnecting to the same service.
+fn new_storage_warnings(mut batch: Value, latest: &mut u64) -> Value {
+    if let Some(events) = batch.as_array_mut() {
+        events.retain(|event| {
+            if event["kind"] != "closed.storage_warning" {
+                return true;
+            }
+            let Some(seq) = event["seq"].as_u64().filter(|seq| *seq > *latest) else {
+                return false;
+            };
+            *latest = seq;
+            true
+        });
     }
     batch
 }
@@ -687,7 +716,7 @@ impl EventSource {
                     },
                     |v| mark_replayed_alerts(normalize_poll(&v, after), live_after),
                 ),
-            EventSource::Remote(path, conn, boot, live_after) => {
+            EventSource::Remote(path, conn, boot, live_after, storage_after) => {
                 if conn.is_none() {
                     *conn = connect_window(path).ok();
                     *after = 0;
@@ -708,10 +737,12 @@ impl EventSource {
                             }
                             *boot = id;
                             *after = 0;
+                            *storage_after = 0;
                         }
                         let batch = normalize_poll(&v, after);
                         let live_after = live_after
                             .get_or_insert_with(|| v["last_seq"].as_u64().unwrap_or(*after));
+                        let batch = new_storage_warnings(batch, storage_after);
                         coordinate_desktop_alerts(mark_replayed_alerts(batch, live_after), c)
                     }
                     Ok(Err(_)) => {
@@ -735,6 +766,20 @@ mod poll_tests {
 
     fn ev(seq: u64) -> Value {
         json!({"seq": seq, "kind": "k", "data": {}})
+    }
+
+    #[test]
+    fn recently_closed_storage_warning_is_delivered_once_per_service() {
+        let warning = json!({"seq": 1, "kind": "closed.storage_warning", "replayed": true});
+        let mut latest = 0;
+        assert_eq!(
+            new_storage_warnings(json!([warning, ev(2)]), &mut latest),
+            json!([warning, ev(2)])
+        );
+        assert_eq!(
+            new_storage_warnings(json!([warning, ev(2)]), &mut latest),
+            json!([ev(2)])
+        );
     }
 
     #[test]
@@ -897,7 +942,7 @@ mod lost_reply_tests {
                 write_frame(&mut conn, &reply).unwrap();
             });
 
-            let mut source = EventSource::Remote(path.clone(), None, None, None);
+            let mut source = EventSource::Remote(path.clone(), None, None, None, 0);
             let batch = source.poll(&mut 0);
             service.join().unwrap();
             assert_eq!(batch[0]["replayed"], true);

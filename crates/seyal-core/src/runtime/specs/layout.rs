@@ -4,10 +4,34 @@ use super::super::ActionSpec;
 
 pub(super) const SPECS: &[ActionSpec] = &[
     ActionSpec {
-        name: "workspace.create",
-        description: "Create a workspace, optionally with a start directory and environment for its shells; without a name it gets a generated adjective-noun one (quiet-harbor) that no workspace uses; unique_name:true adds a number to a given name if needed and focus:true selects it",
+        name: "closed.list",
+        description: "List panes and tabs closed in the last seven days with names, folders, layout and whether they return as they were, as a conversation, as a new shell or by reconnecting; never returns terminal text, environment values or command arguments",
+        scope: "read",
+        params: "{}",
+    },
+    ActionSpec {
+        name: "closed.reopen",
+        description: "Reopen one recently closed item by id. A person must confirm before reconnecting saved hosts; ended commands return as fresh shells and are never run again",
         scope: "control",
-        params: "{name?, cwd?, env?:object, focus?, unique_name?:bool}",
+        params: "{id:string, confirm?:bool}",
+    },
+    ActionSpec {
+        name: "closed.reopen_last",
+        description: "Reopen the newest recently closed item without opening the list. A person must confirm before reconnecting saved hosts; ended commands return as fresh shells and are never run again",
+        scope: "control",
+        params: "{confirm?:bool}",
+    },
+    ActionSpec {
+        name: "layout.move",
+        description: "Move a live pane or tab to an indexed new tab, beside a pane, into a tab, or to a new workspace. With focus:true it selects the destination. Returns previous place and an immediate restore receipt",
+        scope: "control",
+        params: "{source?:object, destination?:object, focus?:bool, restore?:integer, expected_revision?:integer}",
+    },
+    ActionSpec {
+        name: "workspace.create",
+        description: "Create a workspace, optionally with a start directory and environment for its shells; without a name it gets a generated adjective-noun one (quiet-harbor) that no workspace uses; unique_name:true adds a number to a given name if needed and focus:true selects it. suppress_initial_notice records a one-time notice with the first workspace",
+        scope: "control",
+        params: "{name?, cwd?, env?:object, focus?, unique_name?:bool, suppress_initial_notice?:string}",
     },
     ActionSpec {
         name: "workspace.close",
@@ -77,9 +101,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "pane.report",
-        description: "The program in a pane reports what it is doing (a claim, shown as the agent state of that pane); a pane token may call it for its own pane. With hook instead of state, the daemon maps an agent hook event with the hooks profile of that kind's manifest entry (bounded fields; an event with no rule changes nothing; needs:true only lists the payload fields the profile reads for that event and its revision. A fitted report carries that revision and is refused with hook_profile_changed if the profile changed)",
+        description: "The program in a pane reports its state or a profile-declared hook event. Its own pane token can report to that pane. A declared edit event can carry an edit_path for Core to fingerprint, reading files only, in a repository recorded for that agent. needs:true lists the fields and profile revision. A fitted report for an older profile is refused with hook_profile_changed",
         scope: "input",
-        params: "{pane, state?:working|idle|blocked|done|failed, message?, seq?, reply?, submission?:{session, generation}, wait?:{kind:approval|input|background|error, confidence?, detail?, background?:{count, types}}, hook?:{kind, event, fields?, needs?:bool, revision?}}",
+        params: "{pane, state?:working|idle|blocked|done|failed, message?, seq?, reply?, submission?:{session, generation}, wait?:{kind:approval|input|background|error, confidence?, detail?, background?:{count, types}}, hook?:{kind, event, fields?, needs?:bool, revision?, edit_path?}}",
     },
     ActionSpec {
         name: "pane.reopen",
@@ -347,9 +371,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "layout.template.save",
-        description: "Save a named layout template",
+        description: "Save a named layout template. create_if_absent:true refuses an existing name",
         scope: "control",
-        params: "{name, tab}",
+        params: "{name, tab, create_if_absent?:bool}",
     },
     ActionSpec {
         name: "layout.template.list",
@@ -367,6 +391,6 @@ pub(super) const SPECS: &[ActionSpec] = &[
         name: "layout.template.delete",
         description: "Delete a layout template",
         scope: "control",
-        params: "{name}",
+        params: "{name, lease?:string}",
     },
 ];

@@ -95,7 +95,7 @@ impl super::PaneRow {
     /// says nothing, and an outcome the person cleared or snoozed is dropped.
     pub(in crate::app) fn header_status(&self) -> Option<(super::Status, String)> {
         if let Some(status) = self.agent_status() {
-            return Some((status, status.label()));
+            return Some((status, self.agent_label(status)));
         }
         self.attention
             .hidden

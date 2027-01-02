@@ -5,18 +5,15 @@ description: Find blocked agents, finished work, and recent changes.
 
 ## Check the bell
 
-Click the bell or press **Cmd+Shift+B** (**Ctrl+Shift+B** on Linux and Windows) to open the inbox. The number on the bell counts the entries under **Needs you**. The inbox has four groups.
+**Not in release 1.0.0.** The inbox opens under the Bell in each tab placement. Click the Bell or press **Cmd+Shift+B** (**Ctrl+Shift+B** on Linux and Windows). The badge and **Needs you** heading count pending requests across tabs, agents waiting for input, problems and [mail that didn’t wake its recipient](/agents/coordination/#read-agent-mail). An input wait with a pending request appears through that request.
 
-- **Needs you** lists requests, agents waiting for input, problems and [mail that didn’t wake its recipient](/agents/coordination/#read-agent-mail). Use **Review** to open an approval or **Reject** to decline it. A question has **Answer**. **Show** opens the agent’s pane without acknowledging mail.
-- **Working** lists agents marked as working and background processes associated with an agent. Use the right panel’s **Activity** for other terminal programs and running jobs.
-- **Failed** lists failed agents. If an agent has mail that did not wake it, its row stays under **Needs you**.
-- **Done** lists agents that finished and unread alerts for finished turns. Core raises a finished-turn alert on a Working-to-Idle transition when the idle state was reported or the preceding work lasted at least three seconds. The inbox lists an eligible unread turn alert only while its agent remains idle. Seeing or clearing the alert removes the entry.
+Use **Review** to open an approval or **Reject** to decline it. A question has **Answer**. **Show** opens the agent’s pane without acknowledging mail. Clearable agent outcomes appear under **Failed** or **Done**. Follow live work in the sidebar and open **Activity** for background work or run history.
 
 A finished or failed agent row also has **Snooze** and **Clear**. **Clear** hides that outcome until something new happens in the pane. **Snooze** hides it for `ui.attention_snooze_minutes` (default 60), and it returns quietly. A hidden outcome stops marking the pane's edge. An agent's header still shows it. To show it again, right-click the pane's header or its row in the sidebar and choose **Show Status Again**. Waiting agents cannot be snoozed or cleared.
 
 A long list scrolls by whole entries. An empty inbox says “You're all caught up”.
 
-Scroll to reach pending requests below the visible rows. Use Up and Down to move between entries, Left and Right to move between buttons, **Enter** to activate the focused button or a row without buttons, and **Esc** to close. **Cmd+J** visits both blocked agents and panes with pending requests. If nothing is waiting, Seyal shows brief feedback. An alert about an agent can offer **Jump** to that agent or **Later** to dismiss the pop-up.
+Scroll to reach pending requests below the visible rows. Use Up and Down to move between entries, Left and Right to move between buttons, **Enter** to activate the focused button or a row without buttons, and **Esc** to close. **Cmd+J** visits panes with pending requests, agents waiting for input and recipients of mail that did not wake them. If nothing is waiting, Seyal shows brief feedback. An alert about an agent can offer **Jump** to that agent or **Later** to dismiss the pop-up.
 
 ![Seyal activity view with one agent blocked, one working, and one finished](/images/release-1-0-0/agent-activity.png)
 
@@ -29,6 +26,19 @@ Core suppresses an agent’s alerts when a focused window shows its tab, even if
 The default `notify.channel = "in_app"` shows agent pop-ups at the bottom right without waiting for `notify.delay_ms`. On macOS, if no window is attached, the service sends a desktop notification for an approval, a question, or an agent failure. The service waits for the configured delay and only uses the desktop fallback while the alert is unread and no window can show it. If a window shows the alert first, the service skips the fallback. After the fallback, the item stays in the inbox when you reopen the window. With `notify.channel = "system"`, the background service can notify when an agent needs you, fails or finishes. It also skips an emitted alert if the agent’s pane is active in a focused window when the service receives it. The default delay of zero sends eligible alerts immediately. With a positive `notify.delay_ms`, the service waits and sends only if the alert is still unread. A window with its own embedded runtime sends eligible system alerts immediately.
 
 When an open Seyal window is behind another app or minimized, a new alert asking for input or approval can bounce the Dock icon once on macOS or mark the window as urgent on Linux. On Wayland this depends on compositor support for `xdg_activation_v1`. The cue is immediate and leaves focus where it is. Set `notify.channel = "off"` or `ui.toasts = "off"` to silence the cue.
+
+## Notifications that take you there, and go away
+
+**Not in release 1.0.0.** System notifications and the Dock number come from the same place as the bell, so they never disagree.
+
+- A notification is sent only when Seyal is not in front and an agent needs you or failed. Finished agents stay off until you turn them on.
+- A question notifies once while it is open, also after you close and reopen the window.
+- Answer a question anywhere (in the window, with the command line or in the agent) and it no longer counts. Several open questions become one notification, such as “3 agents need you”.
+- On macOS the Dock icon shows how many need you. It is the same number as the bell.
+- A notification is text and a sound only. It has no buttons, so a server command is never allowed from a notification: open Seyal and answer the request there.
+- Turn off **Show the words in notifications** in Settings (`notify.show_words`) before you share your screen. A notification then says only “An agent needs you” and the workspace. It never carries what you typed, secrets or a command line either way.
+
+Seyal asks macOS for permission to send notifications only as before. Clicking a notification only brings Seyal forward. It does not open the exact agent or question, and a notification already on screen is not withdrawn when the question is answered.
 
 ## Answer a request or approval
 
@@ -96,10 +106,17 @@ Select a run and press **Enter** to open its saved details, even when the run ha
 | --- | --- |
 | **Live** | The run is still going |
 | **Finished** or **Failed** | The run recorded this outcome |
+| **Cancelled** | The run was cancelled |
 | **Ended** | It closed without a recorded outcome, so it may have unfinished work |
 | **Ended at restart** | The service restarted under it |
 
-A run opens on its **Summary**. It shows the agent’s name, a state such as **Waiting for you** or **Working**, and a line of known facts. A **Needs you** card appears when an approval or question is pending. When the card offers review, click it or press **K**.
+Open a live run from its agent row’s **Open Run Details** menu. When the sidebar can’t show the agent list, **Agent runs** also offers the live run directly. A run opens on its **Summary**. It shows the agent’s name, a state such as **Waiting for you** or **Working**, and a line of known facts. A **Needs you** card appears when an approval or question is pending. When the card offers review, click it or press **K**.
+
+When a task failed, the Summary shows a card in that slot with the task's name, the reason Core recorded, and three choices. **Try Again** (key **A**) gives the same text to the same agent as a new task. It is dimmed, with the reason, when Seyal restarted and no longer holds the text, which it keeps in memory only. **Give to Another Agent…** (key **G**) opens the hand-over form with the text filled in. For each task that waited for the failed one, **Start** and the task's name **without it** (key **S**) delivers that task now, even though the failed task would have held it or already stopped it. A task that still waits shows **Next:** and the task's name, who it waits for, and **Start Now** (key **S**). **Not in release 1.0.0.**
+
+### While you were away
+
+**Not in release 1.0.0.** After `ui.away_minutes` minutes (default 30; `0` turns it off) without any input or focus in the window, the next time you move the pointer or return to the window one card lists what needs you, what failed, what finished and what still runs. It is built from the Activity list the window already shows and stores nothing. It appears only when something happened. **Esc** or the first key you type closes it, and it moves to the other half of the window, or waits, rather than cover the line you are typing on. A row's button (**Answer**, **Show**, **Review**) takes you to that agent's place.
 
 Below that are rows for what the run recorded:
 

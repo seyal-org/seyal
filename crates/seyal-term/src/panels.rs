@@ -4,7 +4,7 @@
 //! `panel_ctl.rs`.
 
 use super::agent_ui::{Dot, Wait, WaitKind, state_text};
-use super::appearance::Status;
+use super::appearance::{StateMark, Status};
 use super::{
     chrome::{ChromeColors, label, shape},
     gpu::{UiColor, UiScene, UiText},
@@ -16,6 +16,8 @@ use serde_json::{Value, json};
 pub(super) mod draw;
 #[path = "panels/navigator.rs"]
 mod navigator;
+#[path = "panels/pane_state.rs"]
+mod pane_state;
 #[path = "panels/right.rs"]
 mod right;
 pub(super) use right::agent_changes::{
@@ -23,8 +25,9 @@ pub(super) use right::agent_changes::{
 };
 pub(super) use right::{
     ACT_ROW, ActItem, DIFF_LINE, LIST_ROW, RightHit, RightLayout, act_hit, act_keep_visible,
-    panel_layout, right_hit, right_layout,
+    button_rects, panel_layout, right_hit, right_layout,
 };
+pub(super) use right::{local_time, story};
 #[path = "panels/sidebar_layout.rs"]
 mod sidebar_layout;
 pub(super) use navigator::{NavigatorRow, TreeDepth, navigator_rows};
@@ -36,9 +39,13 @@ pub(super) use sidebar_layout::{SidebarHit, SidebarMetrics, sidebar_hit};
 use sidebar_layout::{SidebarLayout, sidebar_layout_shaped};
 #[path = "panels/activity.rs"]
 mod activity;
+#[path = "panels/owned_tasks.rs"]
+mod owned_tasks;
 pub(super) use activity::{order_run_tree, parse_runs};
 #[path = "panels/agents.rs"]
 pub(in crate::app) mod agents;
+#[path = "panels/request_fold.rs"]
+mod request_fold;
 pub(in crate::app) use activity::*;
 
 /// What separates the parts of a row's detail line.
@@ -52,14 +59,17 @@ pub(super) use agents::{
 #[path = "panels/tests.rs"]
 mod tests;
 #[cfg(test)]
+pub(in crate::app) use self::bell::Tile;
+#[cfg(test)]
 use self::bell::age_text;
 pub(in crate::app) use self::bell::{
-    Act, BELL_MAX_ROWS, InboxEntry, InboxView, draw_inbox, draw_popups, entries as inbox_entries,
-    inbox_first, inbox_layout, inbox_wheel,
+    Act, BELL_MAX_ROWS, Group, InboxBounds, InboxEntry, InboxView, agent_needs_you, agent_pane,
+    draw_inbox, draw_popups, entries as inbox_entries, inbox_first, inbox_layout, inbox_wheel,
+    unwoken_mail,
 };
 #[cfg(test)]
-pub(in crate::app) use self::bell::{Group, Tile};
-pub(super) use self::draw::{draw_sidebar_with, draw_workspace_menu};
+pub(super) use self::draw::draw_workspace_menu;
+pub(super) use self::draw::{draw_sidebar_with, draw_workspace_menu_with};
 pub(super) use self::right::draw_right;
 const NONE: UiColor = [0; 4];
 
@@ -185,10 +195,18 @@ pub(super) fn plan(window_width: f32, ask: PanelAsk) -> PanelPlan {
         if left_min + right_min > room {
             return None;
         }
-        // The sidebar gives first, then the right panel.
-        let left = (room - right_want).clamp(left_min, left_want);
-        let right = (room - left).clamp(right_min, right_want);
-        Some((left, right))
+        // The right panel gives first, then the sidebar (unless the right panel was asked for
+        // last: then the sidebar gives first and the right panel keeps its room).
+        if ask.right_first {
+            let left = (room - right_want).clamp(left_min, left_want);
+            let right = (room - left).clamp(right_min, right_want);
+            return Some((left, right));
+        }
+        // The sidebar keeps the width it was asked for while the panel is shown.
+        if left_want + right_min > room {
+            return None;
+        }
+        Some((left_want, (room - left_want).min(right_want)))
     };
     if let Some((left, right)) = shrunk(left_want, left_min) {
         return PanelPlan {
@@ -196,6 +214,19 @@ pub(super) fn plan(window_width: f32, ask: PanelAsk) -> PanelPlan {
             right,
             rail: false,
         };
+    }
+    // The right panel gives way before the sidebar does: the full sidebar alone, at whatever
+    // width the terminal leaves, as long as it stays a full sidebar. The panel comes back when
+    // the window grows again (the settings are never rewritten).
+    if ask.sidebar && !ask.rail && !ask.right_first {
+        let room = room_for(true, false);
+        if room >= left_min {
+            return PanelPlan {
+                left: left_want.min(room),
+                right: 0.0,
+                rail: false,
+            };
+        }
     }
     // The full sidebar steps down to the rail (agent tiles stay reachable) when the
     // rail, the right panel at its minimum and the terminal all fit.
@@ -257,6 +288,8 @@ pub(super) fn right_visible(pref: RightPref, has_agent: bool, has_changes: bool)
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct AgentChip {
+    pub has_projection: bool,
+    pub projection: Option<StateMark>,
     pub name: String,
     /// The kind Core reports for the agent (`claude`, `codex`, a custom one), which picks its tile.
     pub kind: Option<String>,
@@ -306,6 +339,8 @@ pub(super) struct PaneRow {
     pub titled: bool,
     /// The title to use in an agent row when Core removed a terminal-title spinner.
     pub agent_title: Option<String>,
+    /// `agent_title` says what the agent works on (a task title or the task's words).
+    pub agent_title_task: bool,
     pub folder: String,
     pub cwd: Option<String>,
     pub repo: Option<String>,
@@ -349,115 +384,6 @@ pub(super) struct PaneRow {
     pub exited: bool,
     /// Why the saved host's ssh in this pane likely ended (`ended`).
     pub ended: Option<Ended>,
-}
-
-impl PaneRow {
-    pub(super) fn agent_status(&self) -> Option<Status> {
-        self.agent.as_ref()?;
-        match self.status_source.as_deref() {
-            // The agent's process ended with code 0: over, not proof the work succeeded.
-            Some("session_exit") if self.attention.class == "exited" => Some(Status::Exited),
-            Some("agent_report" | "runtime_approval" | "session_exit") => self.status,
-            // No stated status: only an ended process or a lapsed report is worth a word, and
-            // neither claims the work went well. A guess at working or asking is not shown.
-            _ => match self.attention.class.as_str() {
-                "exited" => Some(Status::Exited),
-                "stale" => Some(Status::Stale),
-                _ => None,
-            },
-        }
-    }
-
-    /// What is inferred or unverified about this pane, in words (identity, then attention).
-    pub(super) fn inference_note(&self) -> Option<String> {
-        let notes: Vec<String> = [self.identity.note(), self.attention.note()]
-            .into_iter()
-            .flatten()
-            .collect();
-        (!notes.is_empty()).then(|| notes.join(". "))
-    }
-
-    /// The status word, with when the wait began when Core said (for a spoken name).
-    fn status_words(&self, status: Status) -> String {
-        let mut text = status.label();
-        if let Some(clock) = self
-            .wait
-            .as_ref()
-            .and_then(|w| w.since_unix)
-            .map(super::agent_ui::clock_text)
-        {
-            text.push_str(&format!(" since {clock}"));
-        }
-        text
-    }
-
-    pub(super) fn process_description(
-        &self,
-        show_process: bool,
-        show_status: bool,
-    ) -> Option<String> {
-        let process = self.process.as_deref().filter(|_| show_process);
-        let status = self.agent_status().filter(|_| show_status).map(|status| {
-            let source = match self.status_source.as_deref() {
-                Some("agent_report") => "agent report",
-                Some("runtime_approval") => "runtime approval request",
-                Some("session_exit") => "session exit",
-                _ => return self.status_words(status),
-            };
-            format!("{} ({source})", self.status_words(status))
-        });
-        // A pane with no agent: its header words, with how Core knows.
-        let status = status.or_else(|| {
-            let (_, words) = self.header_status().filter(|_| show_status)?;
-            let source = match self.status_source.as_deref() {
-                Some("shell_integration") => "shell integration",
-                _ => "session exit",
-            };
-            Some(format!("{words} ({source})"))
-        });
-        let task = self.agent.as_ref().and_then(|agent| {
-            agent.task_id.as_ref().map(|id| {
-                let state = agent
-                    .task_status
-                    .as_ref()
-                    .map_or_else(String::new, |status| format!(" · {status}"));
-                let sender = agent
-                    .task_parent
-                    .as_ref()
-                    .map_or_else(String::new, |parent| format!(" · from {parent}"));
-                let thread = agent
-                    .task_thread
-                    .as_ref()
-                    .map_or_else(String::new, |thread| format!(" · follows task {thread}"));
-                format!("Task {id}{state}{sender}{thread}")
-            })
-        });
-        let run = self.agent.as_ref().and_then(|agent| {
-            agent.run_id.as_ref().map(|id| {
-                let parent = agent
-                    .parent_run_id
-                    .as_ref()
-                    .map_or_else(String::new, |value| format!(" · parent run {value}"));
-                let root = agent
-                    .root_run_id
-                    .as_ref()
-                    .map_or_else(String::new, |value| format!(" · root run {value}"));
-                let driver = agent
-                    .driver
-                    .as_ref()
-                    .map_or_else(String::new, |value| format!(" · driver {value}"));
-                format!("Run {id}{parent}{root}{driver}")
-            })
-        });
-        let mut details = Vec::new();
-        if let Some(process) = process {
-            details.push(format!("Process {process}"));
-        }
-        details.extend(status);
-        details.extend(task);
-        details.extend(run);
-        (!details.is_empty()).then(|| details.join(" · "))
-    }
 }
 
 /// Keeps printable text only: what a terminal wrote may not carry controls into a label.
@@ -511,155 +437,9 @@ fn opt(value: &Value, max: usize) -> Option<String> {
 
 /// The label a pane row shows: the pane's own, unless only the destination of a typed `ssh`
 /// protects it.
-fn pane_environment(row: &Value) -> Option<super::environment_tag::EnvTag> {
-    let own = super::environment_tag::parse(&row["environment"]);
-    let typed = super::environment_tag::parse(&row["identity"]["typed"]["environment"]);
-    match (own, typed) {
-        (Some(own), Some(typed)) if typed.protected && !own.protected => Some(typed),
-        (own, typed) => own.or(typed),
-    }
-}
-
-pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
-    // The runtime accepts pane titles up to 256 bytes. Keep the supported title for hover
-    // details and accessibility, and let narrow rows shorten it when drawn.
-    const TITLE_CHARS: usize = 256;
-    state["rows"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|row| {
-            let pane = opt(&row["pane"], 64)?;
-            let real = opt(&row["title"], TITLE_CHARS).filter(|title| title != &pane);
-            let titled = real.is_some() && row["title_source"].as_str() != Some("none");
-            let title = real.unwrap_or_else(|| "Terminal".into());
-            let agent_title = row["agent_title"]
-                .as_str()
-                .map(|title| plain(title, TITLE_CHARS));
-            // The general row fallback is its title. For a cleaned agent title, that would
-            // put the terminal's spinner or repeated location back during disambiguation.
-            let folder = opt(&row["folder"], 120).unwrap_or_else(|| {
-                if agent_title.is_some() {
-                    String::new()
-                } else {
-                    title.clone()
-                }
-            });
-            let wait = Wait::parse(&row["agent"]["wait"])
-                .or_else(|| Wait::parse(&row["agent"]["current_task"]["needs_attention"]));
-            let agent = row["agent"].is_object().then(|| AgentChip {
-                name: opt(&row["agent"]["agent"], 48).unwrap_or_else(|| "agent".into()),
-                kind: opt(&row["agent"]["kind"], 48),
-                state: opt(&row["agent"]["state"], 24).unwrap_or_else(|| "unknown".into()),
-                source: opt(&row["agent"]["source"], 24).unwrap_or_else(|| "unknown".into()),
-                message: opt(&row["agent"]["message"], 160),
-                run_id: opt(&row["agent"]["run_id"], 96),
-                parent_run_id: opt(&row["agent"]["parent_run_id"], 96),
-                root_run_id: opt(&row["agent"]["root_run_id"], 96),
-                driver: opt(&row["agent"]["driver"], 64),
-                task_id: opt(&row["agent"]["current_task"]["id"], 96),
-                task_status: opt(&row["agent"]["current_task"]["status"], 32),
-                task_parent: opt(&row["agent"]["current_task"]["parent"], 96),
-                task_thread: opt(&row["agent"]["current_task"]["thread"], 96),
-            });
-            let id = &row["identity"];
-            let identity = Identity {
-                connection: match id["connection"].as_str() {
-                    Some("local") => Connection::Local,
-                    Some("remote") => Connection::Remote,
-                    _ => Connection::Unknown,
-                },
-                basis: opt(&id["connection_basis"], 32),
-                cwd_verified: id["cwd_source"].as_str().map(|s| s == "process"),
-                stale: id["stale"] == true,
-                typed: opt(&id["typed"]["saved_label"], 64)
-                    .or_else(|| opt(&id["typed"]["destination"], 64)),
-            };
-            let a = &row["attention"];
-            let attention = Attention {
-                class: opt(&a["class"], 24).unwrap_or_default(),
-                inferred: a["inferred"] == true,
-                code: a["code"].as_i64(),
-                key: opt(&a["key"], 256),
-                hidden: a["hidden"]
-                    .is_object()
-                    .then(|| a["hidden"]["until_ms"].as_u64()),
-            };
-            Some(PaneRow {
-                identity,
-                attention,
-                tab: opt(&row["tab"], 64).unwrap_or_default(),
-                workspace: opt(&row["workspace"], 64).unwrap_or_default(),
-                cwd: opt(&row["cwd"], 4096),
-                repo: opt(&row["repo"], 4096),
-                project: opt(&row["project"], 4096),
-                branch: opt(&row["branch"], 80),
-                focused: row["focused"] == true,
-                pane,
-                title,
-                titled,
-                agent_title,
-                folder,
-                agent,
-                process: opt(&row["process"], 128),
-                argv: Argv(
-                    row["process_argv"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|word| opt(word, ARGV_WORD_CHARS))
-                        .take(ARGV_WORDS)
-                        .collect(),
-                ),
-                tile: None,
-                status: {
-                    // The count of tasks comes from the agent's wait, not the status word.
-                    let count = wait
-                        .as_ref()
-                        .filter(|w| w.kind == WaitKind::Background)
-                        .and_then(|w| w.background)
-                        .filter(|n| *n >= 1);
-                    match row["process_status"].as_str().and_then(Status::parse) {
-                        Some(Status::Background(_)) => Some(Status::Background(count)),
-                        // Core keeps `idle` for background work and says why only in the wait.
-                        Some(Status::Idle)
-                            if wait
-                                .as_ref()
-                                .is_some_and(|w| w.kind == WaitKind::Background) =>
-                        {
-                            Some(Status::Background(count))
-                        }
-                        Some(Status::Idle)
-                            if wait
-                                .as_ref()
-                                .is_some_and(|w| w.kind != WaitKind::Background) =>
-                        {
-                            wait.as_ref().map(Wait::status)
-                        }
-                        None => wait.as_ref().map(Wait::status),
-                        other => other,
-                    }
-                },
-                status_source: opt(&row["process_status_source"], 32),
-                wait,
-                host: opt(&row["host"], 255),
-                endpoint_unknown: row["endpoint"] == "unknown",
-                environment: pane_environment(row),
-                saved_host: row["saved_host"].as_object().and_then(|_| {
-                    Some(super::connections::SavedLocation {
-                        id: opt(&row["saved_host"]["id"], 32)?,
-                        label: opt(&row["saved_host"]["label"], 64)?,
-                    })
-                }),
-                kube: super::connections_kube::row_place(&row["kube"]),
-                typed_ssh: TypedSsh::parse(&row["identity"]["typed"]),
-                exited: row["exited"] == true,
-                ended: Ended::parse(&row["ended"]),
-                kube_tool: row["kube_tool"] == true,
-            })
-        })
-        .collect()
-}
+#[path = "panels/pane_rows.rs"]
+mod pane_rows;
+pub(super) use pane_rows::pane_rows;
 
 pub(super) fn evidence_text(source: &str) -> &'static str {
     match source {
@@ -671,6 +451,8 @@ pub(super) fn evidence_text(source: &str) -> &'static str {
 
 // ---------------------------------------------------------------- changes
 
+#[path = "panels/failed_task.rs"]
+pub(in crate::app) mod failed_task;
 #[path = "panels/run.rs"]
 mod run;
 pub(super) use run::{
@@ -790,12 +572,26 @@ pub(super) enum SidebarMenuAction {
     RenameTab,
     RenamePane,
     MovePaneToTab,
+    /// The tab goes beside a pane, into another tab, or to a workspace of its own.
+    MoveTab,
+    CloseTab,
+    CloseOtherTabs,
+    /// The terminal's own menu (a right-click in the pane, not on its header).
+    CopySelection,
+    PasteText,
+    FindInPane,
+    SplitPaneRight,
+    SplitPaneDown,
+    ZoomPane,
+    ClosePane,
     SetObjective,
     ViewObjective,
     ClearObjective,
     HandoffAgent,
+    GiveToAgent,
     /// Opens Changes for the agent: its home repository, then the others it entered.
     ShowAgentChanges,
+    ShowAgentRun,
     /// Copies a file from the pane's saved host (`host.copy_from`, CONN-013).
     DownloadFromHost,
     /// Clears the pane's failed, exited or finished status (`inbox.dismiss`).
@@ -845,12 +641,24 @@ impl SidebarMenuAction {
             Self::RevealDirectory => "Show in File Manager",
             Self::RenameTab => "Rename Tab…",
             Self::RenamePane => "Rename Pane…",
-            Self::MovePaneToTab => "Move Pane to Tab…",
-            Self::SetObjective => "Set Objective…",
-            Self::ViewObjective => "View Objective",
-            Self::ClearObjective => "Clear Objective",
-            Self::HandoffAgent => "Hand Off Work…",
+            Self::MovePaneToTab => "Move Pane\u{2026}",
+            Self::MoveTab => "Move into Another Tab\u{2026}",
+            Self::CloseTab => "Close Tab",
+            Self::CloseOtherTabs => "Close Other Tabs",
+            Self::CopySelection => "Copy",
+            Self::PasteText => "Paste",
+            Self::FindInPane => "Find\u{2026}",
+            Self::SplitPaneRight => "Split Right",
+            Self::SplitPaneDown => "Split Down",
+            Self::ZoomPane => "Make Pane Large",
+            Self::ClosePane => "Close Pane",
+            Self::SetObjective => "Note What It Is For…",
+            Self::ViewObjective => "Show What It Is For",
+            Self::ClearObjective => "Clear the Note",
+            Self::HandoffAgent => "Pass This Task to Another Agent…",
+            Self::GiveToAgent => "Give to Agent…",
             Self::ShowAgentChanges => "Show Changes",
+            Self::ShowAgentRun => "Open Run Details",
             Self::DownloadFromHost => "Download from Host…",
             Self::ClearStatus => "Clear Status",
             Self::SnoozeStatus => "Snooze Status",
@@ -871,16 +679,24 @@ impl SidebarMenuAction {
             Self::CloseWorkspace => 2,
             Self::RenameTab
             | Self::RenamePane
+            | Self::MoveTab
+            | Self::CopySelection
+            | Self::PasteText
+            | Self::FindInPane
             | Self::MovePaneToTab
             | Self::SetObjective
             | Self::ViewObjective
             | Self::HandoffAgent
+            | Self::GiveToAgent
             | Self::DownloadFromHost
             | Self::NewTab
-            | Self::ShowAgentChanges => 0,
+            | Self::ShowAgentChanges
+            | Self::ShowAgentRun => 0,
             Self::ClearStatus | Self::SnoozeStatus | Self::RestoreStatus | Self::ClearObjective => {
                 2
             }
+            Self::SplitPaneRight | Self::SplitPaneDown | Self::ZoomPane => 1,
+            Self::CloseTab | Self::CloseOtherTabs | Self::ClosePane => 3,
             Self::MoveTabsToTitleBar
             | Self::MoveTabsToSidebar
             | Self::CollapseToRail
@@ -889,7 +705,10 @@ impl SidebarMenuAction {
     }
 
     pub(super) fn destructive(self) -> bool {
-        self == Self::CloseWorkspace
+        matches!(
+            self,
+            Self::CloseWorkspace | Self::CloseTab | Self::ClosePane
+        )
     }
 
     /// The default chord shown beside the item, as Core writes it.
@@ -897,6 +716,14 @@ impl SidebarMenuAction {
         let mac = cfg!(target_os = "macos");
         match self {
             Self::NewTab => Some(if mac { "cmd+t" } else { "ctrl+shift+t" }),
+            Self::CopySelection => Some(if mac { "cmd+c" } else { "ctrl+shift+c" }),
+            Self::PasteText => Some(if mac { "cmd+v" } else { "ctrl+shift+v" }),
+            Self::FindInPane => Some(if mac { "cmd+f" } else { "ctrl+shift+f" }),
+            Self::SplitPaneRight => Some(if mac { "cmd+d" } else { "ctrl+shift+d" }),
+            Self::SplitPaneDown => Some(if mac { "cmd+shift+d" } else { "ctrl+shift+e" }),
+            Self::ZoomPane => mac.then_some("cmd+shift+enter"),
+            Self::ClosePane => Some(if mac { "cmd+w" } else { "ctrl+shift+w" }),
+            Self::MovePaneToTab | Self::MoveTab => Some(if mac { "cmd+i" } else { "ctrl+shift+i" }),
             Self::CollapseToRail | Self::ExpandSidebar => {
                 Some(if mac { "cmd+\\" } else { "ctrl+shift+\\" })
             }
@@ -909,6 +736,8 @@ pub(super) struct SidebarMenu {
     pub target: super::accessibility::NavigationTarget,
     pub anchor: Point,
     pub actions: Vec<SidebarMenuAction>,
+    /// The run represented when the agent's menu was opened.
+    pub run_id: Option<String>,
     /// The workspace the menu is about: its colour and name, for the caption.
     pub caption: Option<(UiColor, String)>,
     /// Which swatch is the workspace's colour now (it gets the ring).
@@ -1042,11 +871,14 @@ pub(super) struct PanelsState {
     pub rail: bool,
     /// The window is too narrow for the full sidebar, so the rail is shown (the setting is kept).
     pub rail_fit: std::cell::Cell<bool>,
+    pub sidebar_fits: std::cell::Cell<bool>,
     /// Where the title-bar tab capsules and the sidebar's rows were drawn in the scene last
     /// frame (`start..end`), so a workspace switch can slide them.
     pub slide_spans: [std::cell::Cell<(usize, usize)>; 2],
     /// The right panel was the last panel the person asked for; it wins a squeeze.
     pub right_first: bool,
+    /// `ui.right_panel` has been read once: the first read is the saved choice, not a request.
+    pub pref_read: bool,
     /// `ui.tabs` is `titlebar`.
     pub tabs_titlebar: bool,
     /// The Agents section is folded to its header.
@@ -1055,6 +887,8 @@ pub(super) struct PanelsState {
     pub agents_height: f32,
     /// The first entry of the section that is scrolled into view.
     pub agents_first: usize,
+    pub(in crate::app) fold: request_fold::RequestFold,
+    pub agent_keyboard: Option<AgentSelection>,
     /// A divider drag: where the pointer pressed and the section's height then.
     pub agents_drag: Option<(f32, f32)>,
     pub tree_depth: TreeDepth,
@@ -1068,7 +902,7 @@ pub(super) struct PanelsState {
     pub mode: RightMode,
     pub rows: Vec<PaneRow>,
     pane_indices: std::collections::HashMap<String, usize>,
-    tab_statuses: std::collections::HashMap<String, Status>,
+    tab_statuses: std::collections::HashMap<String, (Status, (bool, u8))>,
     /// The tile token of each tab's focused pane, for the tab tiles.
     tab_processes: std::collections::HashMap<String, String>,
     /// The program each tab's focused pane runs, for subtitles and search.
@@ -1089,6 +923,8 @@ pub(super) struct PanelsState {
     pub run_io_tickets: std::collections::HashSet<u64>,
     pub run_update_inflight: bool,
     pub run_update_pending: Option<String>,
+    /// A live run that changed while its detail was hidden: read anew when the panel is opened.
+    pub run_reopen: Option<String>,
     /// First item of the Activity list shown, and the selected row (background work, then runs).
     pub act_first: usize,
     pub act_sel: usize,
@@ -1145,12 +981,16 @@ impl PanelsState {
             sidebar_on: true,
             rail: false,
             rail_fit: std::cell::Cell::new(false),
+            sidebar_fits: std::cell::Cell::new(true),
             slide_spans: Default::default(),
             right_first: false,
+            pref_read: false,
             tabs_titlebar: false,
             agents_collapsed: false,
             agents_height: AGENTS_DEFAULT,
             agents_first: 0,
+            fold: Default::default(),
+            agent_keyboard: None,
             agents_drag: None,
             tree_depth: TreeDepth::Panes,
             sidebar_width: 255.0,
@@ -1177,6 +1017,7 @@ impl PanelsState {
             run_io_tickets: Default::default(),
             run_update_inflight: false,
             run_update_pending: None,
+            run_reopen: None,
             act_first: 0,
             act_sel: 0,
             live: Default::default(),
@@ -1211,6 +1052,36 @@ impl PanelsState {
         }
     }
 
+    pub(in crate::app) fn keep_attention_entries(&self, entries: &mut Vec<InboxEntry>) {
+        let mut requests = std::collections::HashSet::new();
+        let pending = self
+            .bell
+            .iter()
+            .filter(|row| row["type"] == "request")
+            .collect::<Vec<_>>();
+        entries.retain(|entry| {
+            let Some(row) = self.bell.get(entry.source) else {
+                return false;
+            };
+            match row["type"].as_str() {
+                Some("request") => row["request_id"]
+                    .as_str()
+                    .is_some_and(|id| requests.insert(id)),
+                Some("notice") => row["error"] == true,
+                Some("mail") => entry.group == bell::Group::NeedsYou,
+                // Keep clearable outcomes, even when they no longer need an answer.
+                None => {
+                    row["attention_key"].is_string()
+                        || bell::agent_needs_you(
+                            row,
+                            pending.iter().filter_map(|r| r["pane"].as_str()),
+                        )
+                }
+                _ => false,
+            }
+        });
+    }
+
     pub(super) fn navigator_len(&self) -> usize {
         self.navigator.len()
     }
@@ -1233,9 +1104,13 @@ impl PanelsState {
                 self.tab_programs.insert(row.tab.clone(), process.clone());
             }
             if let Some(status) = row.agent_status() {
-                let current = self.tab_statuses.entry(row.tab.clone()).or_insert(status);
-                if current.priority() <= status.priority() {
-                    *current = status;
+                let rank = row.agent_rank(status);
+                let current = self
+                    .tab_statuses
+                    .entry(row.tab.clone())
+                    .or_insert((status, rank));
+                if current.1 <= rank {
+                    *current = (status, rank);
                 }
             }
         }
@@ -1264,7 +1139,7 @@ impl PanelsState {
     }
 
     pub(super) fn tab_status(&self, tab: &str) -> Option<Status> {
-        self.tab_statuses.get(tab).copied()
+        self.tab_statuses.get(tab).map(|(status, _)| *status)
     }
 
     pub(super) fn tab_tile(&self, tab: &str) -> Option<&str> {
@@ -1468,5 +1343,4 @@ pub(super) use review::{
 mod accessible;
 pub(super) use accessible::{
     A11Y_RUN_PANEL, AccessiblePanel, RunControl, RunControlState, accessible_panels, goto_actions,
-    needs_you_count,
 };

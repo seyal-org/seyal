@@ -19,10 +19,13 @@ pub(in crate::app) const AGENTS_HEADER: f32 = 34.0;
 /// "automatic": it follows its content. Any other saved height was dragged and is kept.
 pub(in crate::app) const AGENTS_DEFAULT: f32 = 224.0;
 /// The least the open section keeps: an agent row and padding.
-const MIN_BODY: f32 = AGENT_ROW + PAD;
-/// An agent row has a third line (workspace and branch, then the folder), so it is taller.
-const AGENT_ROW: f32 = 62.0;
+const MIN_BODY: f32 = AGENT_ROW + PAD + 4.0;
+/// Two lines, with the full location available from the row card.
+const AGENT_ROW: f32 = 44.0;
+/// An agent working away from its home folder takes one more line.
+const AGENT_AWAY_ROW: f32 = 60.0;
 const PAD: f32 = 8.0;
+pub(super) const ROW_INSET: f32 = 8.0;
 /// A rail item: a 28 pt tile with room around it.
 const RAIL_ROW: f32 = 44.0;
 /// The most the rail's section keeps while the tab list is long (agents and "+N").
@@ -67,15 +70,26 @@ impl PanelsState {
     /// else the title somebody or something set on the pane it runs in, else the name derived
     /// from its kind. A pane with no title (Core's `title_source` is `none`) names nothing.
     fn agent_base_label(&self, agent: &AgentNode) -> String {
-        if agent.named {
+        let works_on = |row: &PaneRow| row.agent_title_task;
+        if agent.named
+            && !agent
+                .place
+                .as_ref()
+                .and_then(|place| self.pane_metadata(&place.pane))
+                .is_some_and(works_on)
+        {
             return agent.title.clone();
         }
         agent
             .place
             .as_ref()
             .and_then(|place| self.pane_metadata(&place.pane))
-            .filter(|row| row.titled)
-            .map(|row| row.agent_title.as_deref().unwrap_or(&row.title).trim())
+            .and_then(|row| {
+                row.agent_title
+                    .as_deref()
+                    .or_else(|| row.titled.then_some(row.title.as_str()))
+            })
+            .map(str::trim)
             .filter(|title| !title.is_empty())
             .map_or_else(|| agent.title.clone(), str::to_owned)
     }
@@ -176,12 +190,14 @@ impl PanelsState {
         if self.rail_shown() {
             return count.max(1) as f32 * RAIL_ROW + 14.0;
         }
-        let body = if count == 0 {
-            40.0
-        } else {
-            count as f32 * AGENT_ROW
-        };
-        AGENTS_HEADER + body + PAD
+        AGENTS_HEADER
+            + self
+                .activity
+                .tree
+                .iter()
+                .map(|&index| self.agent_row_height(index))
+                .sum::<f32>()
+            + PAD
     }
 
     pub(in crate::app) fn agents_count(&self) -> usize {
@@ -198,6 +214,8 @@ impl PanelsState {
         let rail = self.rail_shown();
         let section = if self.tabs_titlebar {
             h
+        } else if self.agents_count() == 0 && !rail {
+            AGENTS_HEADER.min(h)
         } else if self.agents_collapsed && !rail {
             AGENTS_HEADER + PAD
         } else {
@@ -287,6 +305,9 @@ impl PanelsState {
             return layout;
         }
         layout.header = [x, y, w, AGENTS_HEADER];
+        if agents.is_empty() {
+            return layout;
+        }
         if !self.tabs_titlebar && !self.agents_collapsed {
             layout.divider = [x, y - GRAB, w, GRAB * 2.0];
         }
@@ -295,34 +316,84 @@ impl PanelsState {
         }
         let body_top = y + AGENTS_HEADER;
         let body_bottom = (y + h - PAD).max(body_top);
-        let row_rect = |top, height| [x + PAD, top, (w - 2.0 * PAD).max(0.0), height];
+        let row_rect = |top, height| [x + ROW_INSET, top, (w - 2.0 * ROW_INSET).max(0.0), height];
         let mut cursor = body_top;
-        if agents.is_empty() {
-            let height = (body_bottom - cursor).min(40.0);
-            if height >= 20.0 {
-                layout.empty = Some([x + 14.0, cursor + 4.0, (w - 28.0).max(0.0), height - 4.0]);
-            }
+        let room = body_bottom - body_top;
+        let total = agents.len();
+        let heights: Vec<f32> = agents.iter().map(|&i| self.agent_row_height(i)).collect();
+        let overflow = heights.iter().sum::<f32>() > room;
+        let cue = if overflow && room >= AGENT_ROW + MORE_CUE {
+            MORE_CUE
         } else {
-            let room = body_bottom - body_top;
-            let total = agents.len();
-            let overflow = total as f32 * AGENT_ROW > room;
-            let cue = if overflow && room >= AGENT_ROW + MORE_CUE {
-                MORE_CUE
-            } else {
-                0.0
-            };
-            let shown = (((room - cue) / AGENT_ROW).floor() as usize).min(total);
-            let first = self.agents_first.min(total.saturating_sub(shown));
-            for &index in agents.iter().skip(first).take(shown) {
-                layout.rows.push((row_rect(cursor, AGENT_ROW), Item(index)));
-                cursor += AGENT_ROW;
+            0.0
+        };
+        // How many rows from `first` fit; rows differ in height.
+        let fit = |first: usize| {
+            let mut used = 0.0;
+            let mut count = 0;
+            for height in &heights[first..] {
+                if used + height > room - cue {
+                    break;
+                }
+                used += height;
+                count += 1;
             }
-            layout.visible = layout.rows.len();
-            if cue > 0.0 {
-                layout.more = Some((row_rect(cursor, cue), total - layout.visible));
-            }
+            count
+        };
+        let mut first = self.agents_first.min(total.saturating_sub(1));
+        let mut shown = fit(first);
+        while first > 0 && first + shown == total && first - 1 + fit(first - 1) == total {
+            first -= 1;
+            shown = fit(first);
+        }
+        for (&index, &height) in agents.iter().zip(&heights).skip(first).take(shown) {
+            layout.rows.push((row_rect(cursor, height), Item(index)));
+            cursor += height;
+        }
+        layout.visible = layout.rows.len();
+        if cue > 0.0 {
+            layout.more = Some((row_rect(cursor, cue), total - layout.visible));
         }
         layout
+    }
+
+    /// The row's height: the agent's own two lines, plus one while it works away.
+    fn agent_row_height(&self, index: usize) -> f32 {
+        if self
+            .activity
+            .agents
+            .get(index)
+            .is_some_and(|agent| self.agent_away(agent).is_some())
+        {
+            AGENT_AWAY_ROW
+        } else {
+            AGENT_ROW
+        }
+    }
+
+    /// A verified process location while away; afterwards only the repositories Core saw.
+    fn agent_away(&self, agent: &AgentNode) -> Option<String> {
+        let home = agent.home.as_deref()?;
+        if !agent.exited {
+            return agent
+                .current_dir
+                .as_deref()
+                .filter(|dir| *dir != home)
+                .map(|dir| format!("Working in {}", tabstrip::tilde_path(dir)));
+        }
+        agent
+            .repos
+            .iter()
+            .rev()
+            .find(|repo| Some(repo.as_str()) != agent.home_repo.as_deref())
+            .map(|repo| format!("also worked in {}", tabstrip::tilde_path(repo)))
+    }
+
+    /// The extra line of an away row. The home folder and branch are in the hover card and
+    /// the spoken row, so the line never repeats them.
+    fn agent_away_line(&self, agent: &AgentNode) -> Option<String> {
+        let away = self.agent_away(agent)?;
+        Some(away[..1].to_uppercase() + &away[1..])
     }
 
     /// The agent kind and its workspace, then its branch and claimed subagent count.
@@ -336,10 +407,21 @@ impl PanelsState {
             (None, Some(workspace)) => Some(format!("In {workspace}")),
             (kind, None) => kind,
         };
-        let mut parts: Vec<String> = [identity, row.and_then(|row| row.branch.clone())]
-            .into_iter()
-            .flatten()
-            .collect();
+        let mut parts: Vec<String> = [
+            identity,
+            agent.home_branch.clone().or_else(|| {
+                row.filter(|pane| {
+                    agent
+                        .home
+                        .as_deref()
+                        .is_none_or(|home| !agent.exited && pane.cwd.as_deref() == Some(home))
+                })
+                .and_then(|pane| pane.branch.clone())
+            }),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         match agent.subagents.len() {
             0 => {}
             1 => parts.push("1 subagent".into()),
@@ -348,21 +430,42 @@ impl PanelsState {
         parts.join(super::SEPARATOR)
     }
 
-    /// The third line of an agent row: the folder it works in, cut in the middle when long.
+    /// The location announced when the agent row is read: its fixed home, not the pane's
+    /// changing directory.
     fn agent_path(&self, agent: &AgentNode) -> String {
         agent
-            .place
-            .as_ref()
-            .and_then(|place| self.pane_metadata(&place.pane))
-            .and_then(|row| row.cwd.as_deref())
+            .home
+            .as_deref()
+            .or_else(|| {
+                agent
+                    .place
+                    .as_ref()
+                    .and_then(|place| self.pane_metadata(&place.pane))
+                    .and_then(|row| row.cwd.as_deref())
+            })
             .map(tabstrip::tilde_path)
             .unwrap_or_default()
     }
 
     /// The same status the row exposes to assistive technology, with background counts when known.
     pub(in crate::app) fn agent_state_words(&self, agent: &AgentNode) -> (String, Status) {
+        if let Some(mark) = &agent.projection {
+            let word = agent
+                .place
+                .as_ref()
+                .and_then(|place| self.pane_metadata(&place.pane))
+                .filter(|pane| pane.agent_mark() == Some(mark))
+                .map_or_else(
+                    || mark.word.clone(),
+                    |pane| pane.agent_status_detail(mark.status),
+                );
+            return (word, mark.status);
+        }
+        if agent.has_projection {
+            return (String::new(), Status::Idle);
+        }
         match agent.dot {
-            Dot::Unknown => (UNKNOWN_WORD.into(), Status::Idle),
+            Dot::Unknown => (String::new(), Status::Idle),
             Dot::Background => {
                 let count = agent
                     .place
@@ -381,6 +484,50 @@ impl PanelsState {
         }
     }
 
+    /// The card distinguishes an absent report from a reported Idle state.
+    pub(in crate::app) fn agent_card_state(&self, agent: &AgentNode) -> (String, Status) {
+        let (word, status) = self.agent_state_words(agent);
+        if word.is_empty() {
+            ("Status unreported".into(), Status::Idle)
+        } else {
+            (word, status)
+        }
+    }
+
+    fn run_for_agent(&self, agent: &AgentNode) -> Option<&RunEvidence> {
+        let place = agent.place.as_ref()?;
+        let chip = self.pane_metadata(&place.pane)?.agent.as_ref()?;
+        let run = self.run_evidence.as_ref()?;
+        (chip.name == agent.name
+            && chip.run_id.as_deref() == Some(run.run_id.as_str())
+            && !run.details_loading
+            && !run.stale)
+            .then_some(run)
+    }
+
+    fn task_progress(&self, agent: &AgentNode) -> Option<String> {
+        if let Some(tasks) = &agent.owned_tasks {
+            return Some(format!("{} of {} done", tasks.done, tasks.count));
+        }
+        let run = self.run_for_agent(agent)?;
+        if run.tasks_truncated || run.task_count != Some(run.tasks.len()) {
+            return None;
+        }
+        let mut tasks = run
+            .tasks
+            .iter()
+            .filter(|task| task.run_id.as_ref().is_some_and(|id| id != &run.run_id))
+            .peekable();
+        tasks.peek()?;
+        let mut count = 0;
+        let mut done = 0;
+        for task in tasks {
+            count += 1;
+            done += usize::from(task.status == "done");
+        }
+        Some(format!("{done} of {count} done"))
+    }
+
     pub(in crate::app) fn agent_hover_details(
         &self,
         agent: &AgentNode,
@@ -395,6 +542,16 @@ impl PanelsState {
             Some(kind) => format!("Agent · {kind}"),
             None => format!("Agent · {}", agent.name),
         }];
+        if !self.agent_state_words(agent).0.is_empty()
+            && let Some(seconds) = agent.state_secs
+        {
+            let (amount, unit) = match seconds {
+                0..=59 => (seconds, "sec"),
+                60..=3599 => (seconds / 60, "min"),
+                _ => (seconds / 3600, "hr"),
+            };
+            details.push(format!("In this state for {amount} {unit}"));
+        }
         let pane = agent
             .place
             .as_ref()
@@ -420,11 +577,44 @@ impl PanelsState {
         if let Some(pane) = pane {
             append_agent_location(&mut details, pane, agent.kind.as_deref());
         }
+        if let Some(home) = agent.home.as_deref() {
+            details.push(match agent.home_branch.as_deref() {
+                Some(branch) => format!("Home · {}, branch {branch}", tabstrip::tilde_path(home)),
+                None => format!("Home · {}", tabstrip::tilde_path(home)),
+            });
+        }
+        if let Some(away) = self.agent_away(agent) {
+            details.push(away[..1].to_uppercase() + &away[1..]);
+        }
         if !agent.subagents.is_empty() {
             details.push(format!("Subagents · {}", agent.subagents.len()));
         }
-        if let Some(message) = &agent.message {
-            details.push(format!("Last report · {message}"));
+        if let Some(run) = self.run_for_agent(agent) {
+            if let Some((_, asked)) = run.submission_generation.and_then(|generation| {
+                run.prompt_excerpts
+                    .iter()
+                    .find(|(current, _)| *current == generation)
+            }) {
+                details.push(format!("Asked · {asked}"));
+            }
+            if let Some(now) = run.reported_activity.as_ref().or(agent.message.as_ref()) {
+                details.push(format!("Now · {now}"));
+            }
+            if let Some(plan) = &run.reported_plan {
+                details.push(format!("Then · {plan}"));
+            }
+        } else if let Some(message) = &agent.message {
+            details.push(format!("Now · {message}"));
+        }
+        if let Some(question) = pane
+            .and_then(|pane| pane.wait.as_ref())
+            .filter(|wait| wait.kind == WaitKind::Input)
+            .and_then(|wait| wait.detail.as_deref())
+        {
+            details.push(format!("Question · {question}"));
+        }
+        if let Some(tasks) = &agent.owned_tasks {
+            tasks.append_details(&mut details);
         }
         details
     }
@@ -463,18 +653,32 @@ impl PanelsState {
             .min_by_key(|agent| urgency(agent))
     }
 
-    /// The word in a tab row's status badge, from its most urgent agent when present.
+    /// The most urgent reported state in a tab, if there is one.
     pub(in crate::app) fn tab_word(
         &self,
         tab: &super::navigator::TabRow,
     ) -> Option<(Status, String)> {
+        if let Some(status @ (Status::Exited | Status::Succeeded)) = tab.status {
+            return Some((status, status.tag()));
+        }
+        if tab.has_projection {
+            let status = tab.status?;
+            let word = tab
+                .state_mark
+                .as_ref()
+                .map_or_else(|| status.tag(), |mark| mark.word.clone());
+            return Some((status, word));
+        }
+        if let Some(agent) = self.tab_agent(tab).filter(|agent| agent.has_projection) {
+            let mark = agent.projection.as_ref()?;
+            return Some((mark.status, mark.word.clone()));
+        }
         let (word, status) = self
             .tab_agent(tab)
-            .map(chip_word)
-            // A live agent pane Core's capped (or not yet read) activity list does not hold: its
-            // reported status if the pane has one, else the row's Unknown.
-            .or_else(|| tab.status.map(|status| (status.tag(), status)))
-            .or_else(|| tab.has_agent.then(|| dot_word(Dot::Unknown)))?;
+            .filter(|agent| agent.dot != Dot::Unknown)
+            .map(|agent| dot_word(agent.dot))
+            // A capped activity list is not evidence of a reported state; the pane may have one.
+            .or_else(|| tab.status.map(|status| (status.tag(), status)))?;
         Some((status, word))
     }
 
@@ -483,6 +687,15 @@ impl PanelsState {
     /// its count ("Waiting on background (3)").
     pub(in crate::app) fn tab_spoken_word(&self, tab: &super::navigator::TabRow) -> Option<String> {
         let (status, word) = self.tab_word(tab)?;
+        if status == Status::Waiting
+            && tab.has_projection
+            && let Some(row) = self
+                .rows
+                .iter()
+                .find(|row| row.tab == tab.id && row.agent_mark() == tab.state_mark.as_ref())
+        {
+            return Some(row.agent_status_detail(status));
+        }
         Some(match (status, tab.status) {
             (Status::Background(_), Some(reported @ Status::Background(_))) => reported.label(),
             (Status::Background(_) | Status::Approval | Status::AwaitingInput, _) => status.label(),
@@ -523,8 +736,27 @@ impl PanelsState {
     }
 
     /// What the agent says its state is: the chip's word and status.
+    fn show_typing_outline(&self, agent: &AgentNode) -> bool {
+        self.focus != Some(PanelFocus::Sidebar)
+            && self.agent_is_in_focused_pane(agent)
+            && self
+                .activity
+                .agents
+                .iter()
+                .filter(|candidate| {
+                    candidate.place == agent.place && self.agent_is_in_focused_pane(candidate)
+                })
+                .take(2)
+                .count()
+                == 1
+    }
+
     pub(in crate::app) fn agent_status(agent: &AgentNode) -> Option<Status> {
-        Self::dot_status(agent.dot)
+        if agent.has_projection {
+            agent.projection.as_ref().map(|mark| mark.status)
+        } else {
+            Self::dot_status(agent.dot)
+        }
     }
 
     /// The status a dot stands for; an unknown state has none.
@@ -562,6 +794,7 @@ impl PanelsState {
         let (state, _) = self.agent_state_words(agent);
         let detail = self.agent_detail(agent);
         let path = self.agent_path(agent);
+        let away = self.agent_away(agent).unwrap_or_default();
         let parent = agent
             .parent
             .as_deref()
@@ -575,6 +808,7 @@ impl PanelsState {
                 state.as_str(),
                 detail.as_str(),
                 path.as_str(),
+                away.as_str(),
             ]
             .into_iter()
             .filter(|part| !part.is_empty())
@@ -654,11 +888,6 @@ pub(in crate::app) fn tag_width(word: &str) -> f32 {
     crate::app::chrome::status_pill_width_for(word)
 }
 
-/// The short state word shared with the sidebar's tab rows.
-pub(in crate::app) fn chip_word(agent: &AgentNode) -> (String, Status) {
-    dot_word(agent.dot)
-}
-
 /// The word of an agent whose state is not known.
 pub(in crate::app) const UNKNOWN_WORD: &str = "Unknown";
 
@@ -684,7 +913,7 @@ pub(in crate::app) fn draw_agents(
     let t2 = tokens::text_secondary(colors.dark);
     let t3 = tokens::text_tertiary(colors.dark);
     // The line that sets the section off from the tabs.
-    if !state.tabs_titlebar {
+    if !state.tabs_titlebar || layout.entries == 0 {
         shape(
             scene,
             [x + 10.0, y, (w - 20.0).max(0.0), 1.0],
@@ -733,12 +962,12 @@ pub(in crate::app) fn draw_agents(
         );
     }
     let title = "Agents";
-    let title_w = crate::app::kit::text_width_w(title, 11.5, crate::app::kit::Weight::Semibold);
+    let title_w = crate::app::kit::text_width_w(title, 12.0, crate::app::kit::Weight::Semibold);
     label(
         scene,
         [hx + 14.0, hy + 8.0, title_w + 4.0, 18.0],
         title,
-        11.5,
+        12.0,
         t2,
         true,
     );
@@ -748,7 +977,7 @@ pub(in crate::app) fn draw_agents(
             scene,
             [hx + 14.0 + title_w + 10.0, hy + 8.0, 30.0, 18.0],
             &count.to_string(),
-            11.5,
+            12.0,
             t2,
             false,
         );
@@ -756,16 +985,13 @@ pub(in crate::app) fn draw_agents(
     icon(
         scene,
         [hx + hw - 20.0, hy + hh * 0.5],
-        if state.agents_collapsed && !state.tabs_titlebar {
+        if count == 0 || (state.agents_collapsed && !state.tabs_titlebar) {
             Icon::ChevronRight
         } else {
             Icon::ChevronDown
         },
         t3,
     );
-    if let Some(rect) = layout.empty {
-        label(scene, rect, "No agents to show", 12.0, t2, false);
-    }
     let labels = state.agent_labels();
     for &(rect, item) in &layout.rows {
         draw_row(
@@ -779,7 +1005,7 @@ pub(in crate::app) fn draw_agents(
             scene,
             [rect[0] + 6.0, rect[1] + 2.0, rect[2] - 12.0, rect[3] - 2.0],
             &format!("{hidden} more"),
-            11.0,
+            12.0,
             t2,
             false,
         );
@@ -805,7 +1031,7 @@ pub(in crate::app) fn rail_more_tile(
     scene.text(UiText {
         rect: tile,
         text: format!("+{hidden}"),
-        size: 11.0,
+        size: 12.0,
         color: tokens::text_on_tray(colors.dark),
         weight: true,
         align_center: true,
@@ -826,20 +1052,20 @@ fn draw_rail_agent(
     let Some(agent) = state.activity.agents.get(item.0) else {
         return;
     };
-    // Same mark as the full list: the agent in the focused pane sits in the raised card.
-    if state.agent_is_in_focused_pane(agent) {
-        scene.shape(tokens::raised_shape(rect, 12.0, colors.dark));
+    if state.show_typing_outline(agent) {
+        crate::app::kit::row_focus_ring(scene, rect, colors);
     } else if contains(rect, pointer) {
         shape(scene, rect, 12.0, tokens::row_hover(colors.dark), NONE);
     }
     let process = agent_tile(state, agent);
-    let status = PanelsState::agent_status(agent);
+    let status = PanelsState::agent_status(agent)
+        .map(|status| crate::app::kit::lifecycle_mark(status).unwrap_or(status));
     let size = crate::app::icon_metrics::TILE_RAIL;
     let at = [
         rect[0] + (rect[2] - size) * 0.5,
         rect[1] + (rect[3] - size) * 0.5,
     ];
-    // The dot is the state: the rail has no room for a chip.
+    // The rail carries the shared state silhouette.
     super::draw::tile(
         scene,
         at,
@@ -864,20 +1090,29 @@ fn draw_row(
     appearance: &super::super::appearance::Appearance,
 ) {
     use crate::app::tokens;
-    let [x, y, w, h] = rect;
+    let [x, y, w, _] = rect;
     let hovered = contains(rect, pointer);
     let Some(agent) = state.activity.agents.get(item.0) else {
         return;
     };
-    // The agent in the focused pane sits in the raised card the selected tab uses, so the list
-    // says which agent the pane in view is.
-    if state.agent_is_in_focused_pane(agent) {
-        scene.shape(tokens::raised_shape(
+    let focused = state.show_typing_outline(agent);
+    if focused {
+        shape(
+            scene,
             rect,
-            colors.metrics.radius,
-            colors.dark,
-        ));
-    } else if hovered {
+            tokens::RADIUS_LENS,
+            tokens::line_select(colors.accent, colors.dark),
+            NONE,
+        );
+        crate::app::kit::row_focus_ring(scene, rect, colors);
+    } else if hovered
+        || (state.focus == Some(PanelFocus::Sidebar)
+            && state.keyboard_focus
+            && state
+                .agent_keyboard
+                .as_ref()
+                .is_some_and(|selected| selected.matches(agent)))
+    {
         shape(
             scene,
             rect,
@@ -887,16 +1122,36 @@ fn draw_row(
         );
     }
     let t2 = tokens::text_secondary(colors.dark);
-    let title = labels.get(item.0).cloned().unwrap_or_default();
-    let detail = state.agent_detail(agent);
-    let path = state.agent_path(agent);
+    let title = labels.get(item.0).map_or("", String::as_str);
+    let base_title = title.split(super::SEPARATOR).next().unwrap_or(title);
+    let name = (!base_title.eq_ignore_ascii_case(&agent.name)).then_some(agent.name.as_str());
+    let kind = agent_kind(agent).filter(|kind| !base_title.eq_ignore_ascii_case(kind));
+    let mut detail = match (name, kind) {
+        (Some(name), Some(kind)) if !kind.eq_ignore_ascii_case(name) => format!("{name}, {kind}"),
+        (_, Some(kind)) => kind,
+        (Some(name), None) => name.to_owned(),
+        (None, None) => String::new(),
+    };
+    if let Some(note) = state.folded_note(agent) {
+        detail = if detail.is_empty() {
+            note
+        } else {
+            format!("{note} · {detail}")
+        };
+    } else if let Some(progress) = state.task_progress(agent) {
+        detail = if detail.is_empty() {
+            progress
+        } else {
+            format!("{progress} · {detail}")
+        };
+    }
     let process = agent_tile(state, agent);
     let tile_size = crate::app::icon_metrics::TILE_ROW;
-    let indent = agent.depth as f32 * INDENT;
+    let indent = (agent.depth as f32 * INDENT).min((w - 114.0).max(0.0));
     let tile_x = x + 8.0 + indent;
     super::draw::tile(
         scene,
-        [tile_x, y + (h - tile_size) * 0.5],
+        [tile_x, y + (AGENT_ROW - tile_size) * 0.5],
         tile_size,
         Some(&process),
         None,
@@ -908,31 +1163,53 @@ fn draw_row(
     let right = x + w - 8.0;
     let full_w = (right - text_x).max(0.0);
     let muted = if hovered { t2 } else { colors.sidebar_muted };
+    use crate::app::kit::{self, Weight};
+
+    let status = PanelsState::agent_status(agent).filter(|_| appearance.show_status);
+    let title_size = colors.metrics.name_size().min(17.0);
+    let subtitle_size = colors.metrics.info_size().min(16.0);
+    let full_w = kit::trailing_tab_mark(scene, [text_x, y, full_w, AGENT_ROW], status, colors);
+    kit::state_row(
+        scene,
+        [text_x, y + 4.0, full_w, 19.0],
+        title,
+        None,
+        title_size,
+        false,
+        colors,
+    );
     scene.text(UiText {
-        rect: [text_x, y + 6.0, full_w, 18.0],
-        text: title,
-        color: colors.sidebar_text,
-        size: 13.0,
-        medium: true,
-        ellipsize_middle: true,
-        ..UiText::default()
-    });
-    // The second line ends in an ellipsis; an agent's third line (the folder) is cut in the middle.
-    scene.text(UiText {
-        rect: [text_x, y + 24.0, full_w, 15.0],
-        text: detail,
+        rect: [
+            text_x,
+            y + 23.0,
+            full_w,
+            if agent.owned_tasks.is_some() {
+                15.0
+            } else {
+                17.0
+            },
+        ],
+        text: kit::fit_end(&detail, subtitle_size, Weight::Regular, full_w),
         color: muted,
-        size: 11.0,
+        size: subtitle_size,
         ..UiText::default()
     });
-    scene.text(UiText {
-        rect: [text_x, y + 40.0, full_w, 15.0],
-        text: path,
-        color: muted,
-        size: 11.0,
-        ellipsize_middle: true,
-        ..UiText::default()
-    });
+    if let Some(away) = state.agent_away_line(agent) {
+        scene.text(UiText {
+            rect: [text_x, y + 41.0, full_w, 15.0],
+            text: away,
+            color: muted,
+            size: subtitle_size,
+            ellipsize_middle: true,
+            ..UiText::default()
+        });
+    }
+    super::owned_tasks::draw_segments(
+        scene,
+        agent,
+        [text_x, y + AGENT_ROW - 5.0, full_w, 2.0],
+        colors,
+    );
 }
 
 /// The tile token of an agent kind: the kind's own name when `manifest` has an entry for it, else

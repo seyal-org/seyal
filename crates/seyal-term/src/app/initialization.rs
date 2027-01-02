@@ -10,11 +10,15 @@ impl App {
         let (palette_tx, palette_rx) = std::sync::mpsc::channel();
         let (pane_search_tx, pane_search_rx) = std::sync::mpsc::channel();
         let (prep_tx, prep_rx) = std::sync::mpsc::channel();
-        let keys = reread::answer_of("keys.list", rt.call("keys.list", json!({})));
-        let keys_unanswered = keys.is_none();
-        let key_bindings = keys
-            .and_then(|v| v["bindings"].as_array().cloned())
-            .unwrap_or_default();
+        // A window that ended while a theme was being tried leaves it in the service, where it would
+        // colour every new terminal. A refusal changes nothing: the colours stay as they are.
+        let _ = rt.call("theme.revert", json!({}));
+        let keys = reread::answer_of(
+            "keys.list",
+            rt.call("keys.list", json!({"include_disabled":true})),
+        );
+        let key_bindings = keys.and_then(|v| v["bindings"].as_array().cloned());
+        let bindings_loaded = key_bindings.is_some();
         let input_dispatch = proxy
             .as_ref()
             .and_then(|_| Dispatch::start(rt.clone(), "terminal-input"));
@@ -74,6 +78,8 @@ impl App {
             confirm_arrived: None,
             lit_list: Default::default(),
             paste_summary: None,
+            commands: Default::default(),
+            waiting: Default::default(),
             paste_focus: request_layout::Target::NotNow,
             event_seq: 0,
             selecting: None,
@@ -137,6 +143,7 @@ impl App {
             themed_sessions: HashSet::new(),
             theme_sync: Default::default(),
             font_size: 14.0,
+            zoom_base: ui_zoom::BASE_FONT,
             font_family: "monospace".into(),
             ui_font: "system".into(),
             tab_strip: tabstrip::StripScroll::default(),
@@ -166,17 +173,23 @@ impl App {
             initial_window_size: (900, 600),
             snapshot_mode: false,
             scale: 1.0,
+            device_scale: 1.0,
             dismissed_approvals: HashSet::new(),
             pointer: (-1., -1.),
             overlay: Overlay::None,
+            layout_picker: layout_picker::State::default(),
+            layout_picker_keys: Default::default(),
             attention_focused: false,
             attention_query: String::new(),
+            attention_edit: Default::default(),
             focus_follows_pointer: false,
             option_as_alt: false,
             #[cfg(target_os = "macos")]
             option_as_alt_retry: None,
             window_mode: false,
             last_header_click: None,
+            reported_grid: Default::default(),
+            jump_attempt: None,
             attention_shown_at: None,
             drawn_approval: std::cell::RefCell::new(None),
             last_announcement: String::new(),
@@ -186,6 +199,10 @@ impl App {
             restore_notices: Default::default(),
             restore_offer: None,
             restore_offered: false,
+            first_steps: Default::default(),
+            handover_fill: None,
+            away: Default::default(),
+            agent_reports: Default::default(),
             service_interruption: None,
             scene_interruption: None,
             layout_notice: None,
@@ -199,10 +216,9 @@ impl App {
             priority_announcement: None,
             fade_due: None,
             query: String::new(),
+            query_edit: Default::default(),
             preedit: String::new(),
             pending_action: None,
-            workspace_name_selected: false,
-            workspace_name_caret: 0,
             form: None,
             pick: None,
             list_before: Default::default(),
@@ -253,7 +269,7 @@ impl App {
             keep_awake: None,
             key_conflicts: vec![],
             key_problems: vec![],
-            user_bindings: key_bindings,
+            user_bindings: key_bindings.unwrap_or_default(),
             reread: Default::default(),
             pending_key_sequence: None,
             search_results: vec![],
@@ -309,7 +325,8 @@ impl App {
             close_window: false,
             profiler: perf::FrameProfiler::new(std::env::var_os("SEYAL_PERF").is_some()),
         };
-        if keys_unanswered {
+        app.reread.bindings_loaded = bindings_loaded;
+        if !bindings_loaded {
             app.reread_failed(reread::what::BINDINGS);
         }
         app

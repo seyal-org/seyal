@@ -93,6 +93,7 @@ fn add_pane_agent(
             kind: "reported".into(),
             pane: Some(pane.to_string()),
             session: session.to_string(),
+            unplaced_start: false,
             discovered_pgid: None,
             parent: None,
             role: None,
@@ -111,6 +112,7 @@ fn add_pane_agent(
             transcript: None,
             created: now,
             state_since: now,
+            state_since_ms: crate::agents::now_ms(),
             observed_work_ended: None,
             last_state: crate::agent::State::Unknown,
             last_display_state: crate::agent::State::Unknown,
@@ -137,11 +139,7 @@ impl Runtime {
             return None;
         }
         let model = self.model.locked();
-        if !model
-            .panes
-            .iter()
-            .any(|p| p.id == pane && p.session == session)
-        {
+        if !model.pane_seats(pane, session) {
             return None;
         }
         let name = add_pane_agent(self, agents, pane, session);
@@ -203,6 +201,8 @@ impl Runtime {
         env: &mut Vec<(String, String)>,
         pane: PaneRef<'_>,
     ) -> Result<Vec<String>, crate::proto::ErrorBody> {
+        // Only the shell integration plan can enroll a PTY for private reports.
+        env.retain(|(name, _)| name != crate::pty::COMMAND_REPORT_OPT_IN);
         let mut argv = argv.to_vec();
         if argv.is_empty() && self.integration_on(env) {
             let borrowed: Vec<(&str, &OsStr)> = env
@@ -412,6 +412,7 @@ impl Runtime {
         pane: Option<&str>,
     ) -> Result<String, crate::proto::ErrorBody> {
         let subject = format!("{SUBJECT}{session}");
+        let by_person = pane.is_some() && !self.tool_placement();
         let mut tokens = self.tokens();
         let mut scopes = vec!["read".into(), "input".into()];
         if pane.is_some() {
@@ -419,7 +420,7 @@ impl Runtime {
         }
         let label = pane.map_or_else(|| format!("session {session}"), |p| format!("pane {p}"));
         tokens
-            .issue_pane(
+            .issue_pane_with_placement(
                 &label,
                 &subject,
                 scopes,
@@ -430,6 +431,7 @@ impl Runtime {
                 ),
                 TOKEN_TTL_SECS,
                 session,
+                by_person,
             )
             .map(|(_, secret)| secret)
             .map_err(|(code, message)| {
@@ -589,6 +591,7 @@ impl Runtime {
             #[serde(default)]
             ancestry_suppressed: bool,
             revision: Option<String>,
+            edit_path: Option<String>,
         }
         #[derive(Deserialize)]
         struct Rep {
@@ -605,14 +608,33 @@ impl Runtime {
         }
         let mut a: Rep = params(p)?;
         let report_session = || {
-            let session = self
-                .model
-                .locked()
-                .panes
-                .iter()
-                .find(|x| x.id == a.pane)
-                .map(|x| x.session.clone())
-                .ok_or_else(|| err("not_found", format!("no pane {}", a.pane)))?;
+            let (shown, held) = {
+                let model = self.model.locked();
+                (
+                    model
+                        .panes
+                        .iter()
+                        .find(|x| x.id == a.pane)
+                        .map(|x| x.session.clone()),
+                    model.held_session(&a.pane).map(str::to_owned),
+                )
+            };
+            let unknown = || err("not_found", format!("no pane {}", a.pane));
+            let session = match (shown, held) {
+                (Some(session), _) => session,
+                // A pane that is not in the layout (a hidden agent): only the token of its own
+                // session may speak for it, and only for an agent that exists. Anyone else is
+                // told what they are told of an id nobody holds.
+                (None, Some(session)) => {
+                    if self.caller_pane_token_session().as_deref() != Some(session.as_str())
+                        || !self.agents.locked().values().any(|x| x.session == session)
+                    {
+                        return Err(unknown());
+                    }
+                    session
+                }
+                (None, None) => return Err(unknown()),
+            };
             if let Some(caller) = crate::access::ambient()
                 && let Some(sessions) = caller.sessions
                 && !sessions.contains(&session)
@@ -622,7 +644,7 @@ impl Runtime {
             Ok(session)
         };
         let mut hooked_session = None;
-        let supplied_wait = a.details.wait.take();
+        let mut supplied_wait = a.details.wait.take();
         let mut mapped_wait = None;
         let mut hook_correlation: Option<(
             String,
@@ -630,10 +652,11 @@ impl Runtime {
             crate::agents::manifest::HookCorrelation,
             Value,
             String,
+            Option<String>,
         )> = None;
         // Only a declared, mapped provider hook can carry this identity.
         let mut hook_identity = None;
-        if let Some(h) = a.hook.take() {
+        if let Some(mut h) = a.hook.take() {
             if h.ancestry_suppressed {
                 let Some(session) = self.caller_pane_token_session() else {
                     return Err(err(
@@ -644,19 +667,22 @@ impl Runtime {
                 self.note_ignored_hook(&a.pane, &session, "client_ancestry_guard");
                 return Ok(json!({"applied":false,"ignored_reason":"client_ancestry_guard"}));
             }
-            let (profile, marker, hook_kinds) = self
+            let (profile, marker, hook_kinds, transcript_anchor) = self
                 .x_inner(|i| {
-                    i.manifest
-                        .active
-                        .kind(&h.kind)
-                        .and_then(|k| k.hooks.clone())
-                        .map(|profile| {
-                            (
-                                profile,
-                                i.manifest.active_marker.clone(),
-                                i.manifest.active.manifest.hook_profile_kinds(),
-                            )
-                        })
+                    i.manifest.active.kind(&h.kind).and_then(|kind| {
+                        let anchor = kind
+                            .transcript
+                            .as_ref()
+                            .and_then(|t| t.outcome.as_ref())
+                            .filter(|outcome| outcome.event == h.event)
+                            .map(|outcome| outcome.anchor_field.clone());
+                        Some((
+                            kind.hooks.clone()?,
+                            i.manifest.active_marker.clone(),
+                            i.manifest.active.manifest.hook_profile_kinds(),
+                            anchor,
+                        ))
+                    })
                 })
                 .ok_or_else(|| {
                     if h.revision.is_some() {
@@ -687,8 +713,21 @@ impl Runtime {
                 ));
             }
             if h.needs {
-                return Ok(crate::hooks::needs_answer(&profile, &h.event));
+                return Ok(crate::hooks::needs_answer_with_anchor(
+                    &profile,
+                    &h.event,
+                    transcript_anchor.as_deref(),
+                ));
             }
+            let (fields, submit_digest, submit) = crate::hooks::intake_fields(
+                &profile,
+                &h.event,
+                &h.fields,
+                transcript_anchor.as_deref(),
+            );
+            h.fields = fields;
+            a.message = None;
+            supplied_wait = None;
             let session = report_session()?;
             let kind_mismatch = self.agents.locked().values().any(|agent| {
                 agent.session == session
@@ -700,6 +739,16 @@ impl Runtime {
                 self.note_ignored_hook(&a.pane, &session, "hook_kind_mismatch");
                 return Ok(json!({"applied":false,"ignored_reason":"hook_kind_mismatch"}));
             }
+            let edit_event = profile
+                .edit
+                .as_ref()
+                .is_some_and(|edit| edit.event == h.event);
+            let edit_binding = (edit_event
+                && h.edit_path.is_some()
+                && h.revision.is_some()
+                && self.caller_pane_token_session().as_deref() == Some(session.as_str()))
+            .then(|| self.pane_edit_binding(&a.pane, &session, &h.kind))
+            .flatten();
             if let Some(peer) = crate::runtime::state::socket_peer()
                 && let Some(own_session) = self.caller_pane_token_session()
             {
@@ -744,13 +793,14 @@ impl Runtime {
             if report_session()? != session {
                 return Ok(json!({"applied":false,"reason":"pane occupant changed"}));
             }
+            if edit_event && let Some(path) = h.edit_path.as_deref() {
+                if let Some(binding) = edit_binding.as_ref() {
+                    self.record_pane_edit(binding, &session, path);
+                }
+                h.fields = Value::Null;
+            }
             hooked_session = Some(session);
-            // Only the fields the event's rules read, wherever they are in the payload: a cap on
-            // the other fields can never hide one.
-            let fields = Value::Object(crate::hooks::bound_named(
-                &h.fields,
-                &crate::hooks::fields_read(&profile, &h.event),
-            ));
+            let fields = &h.fields;
             if let Some(correlation) = profile.correlation.clone()
                 && (h.event == correlation.submit_event || h.event == correlation.stop_event)
             {
@@ -760,6 +810,7 @@ impl Runtime {
                     correlation,
                     fields.clone(),
                     crate::hooks::profile_revision(&profile),
+                    submit_digest,
                 ));
             }
             // Metadata receipts require a declared event and an existing pane occupant. They
@@ -769,7 +820,11 @@ impl Runtime {
                 .iter()
                 .any(|declared| declared.event == h.event)
             {
-                let mut receipt_fields = h.fields.clone();
+                let mut receipt_fields = if submit {
+                    json!({"cwd":fields["cwd"]})
+                } else {
+                    h.fields.clone()
+                };
                 if let Some(c) = &profile.correlation
                     && let Some(fields) = receipt_fields.as_object_mut()
                 {
@@ -778,13 +833,18 @@ impl Runtime {
                 }
                 self.record_pane_hook_receipt(&a.pane, &h.kind, &h.event, &receipt_fields);
             }
-            if let Some(queued) = self
-                .queue_transcript_outcome(&a.pane, &h.kind, &h.event, &h.fields, &fields, &profile)
+            if let Some(queued) =
+                self.queue_transcript_outcome(&a.pane, &h.kind, &h.event, fields, &profile)
             {
                 return queued;
             }
             // An unmapped event changes nothing.
-            let Some(m) = crate::hooks::map_event(&profile, &h.event, &fields) else {
+            let mapped = if submit {
+                crate::hooks::map_submit_event(&profile, &h.event, fields)
+            } else {
+                crate::hooks::map_event(&profile, &h.event, fields)
+            };
+            let Some(m) = mapped else {
                 return Ok(json!({"applied": false, "mapped": false}));
             };
             let session_field = profile
@@ -797,7 +857,7 @@ impl Runtime {
                 .filter(|id| crate::agents::launch::resume_id_ok(id))
                 .map(str::to_owned);
             let malformed_session = session_field.is_some() && provider_session.is_none();
-            let transcript = crate::hooks::transcript_field_value(&profile, &fields).map(|path| {
+            let transcript = crate::hooks::transcript_field_value(&profile, fields).map(|path| {
                 crate::agent::TranscriptRef {
                     kind: h.kind.clone(),
                     path,
@@ -892,7 +952,7 @@ impl Runtime {
         let mut result =
             self.apply_agent_report(report, Some((&a.pane, &session, created, hook_identity)))?;
         if result["applied"] == true
-            && let Some((kind, event, c, fields, revision)) = hook_correlation
+            && let Some((kind, event, c, fields, revision, submit_digest)) = hook_correlation
             && self.agents.locked().get(&name).is_some_and(|agent| {
                 agent.created == created && agent.session == session && agent.kind == kind
             })
@@ -909,8 +969,9 @@ impl Runtime {
                 profile_revision: &revision,
             };
             if event == c.submit_event {
-                let digest = fields[&c.prompt_field].as_str().unwrap_or("");
-                self.accept_hook_join_submit(event_binding, digest);
+                if let Some(digest) = submit_digest {
+                    self.accept_hook_join_submit(event_binding, &digest);
+                }
             } else {
                 let reply = fields[&c.reply_field].as_str().unwrap_or("");
                 self.accept_hook_join_stop(event_binding, reply);
@@ -945,6 +1006,54 @@ mod refused_names_tests {
 #[cfg(test)]
 mod report_race_tests {
     use super::*;
+
+    #[test]
+    fn pane_edit_binding_fences_a_reused_foreground_and_run() {
+        let rt = Runtime::new();
+        let dir = std::env::temp_dir().join(format!(
+            "seyal-edit-binding-{}",
+            crate::private::random_hex(8).unwrap()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let git = |args: &[&str]| {
+            crate::vcs::git(&dir, args, None).unwrap();
+        };
+        git(&["init", "-q"]);
+        git(&["commit", "--allow-empty", "-qm", "test"]);
+        std::fs::write(dir.join("edited.txt"), "changed").unwrap();
+        let start = rt
+            .call(
+                "agent.start",
+                json!({
+                    "name":"writer", "kind":"worker", "placement":"tab",
+                    "argv":["/bin/sh","-c","exec cat"], "cwd":dir
+                }),
+            )
+            .unwrap();
+        let pane = start["pane"].as_str().unwrap();
+        let session = start["session"].as_str().unwrap();
+        let binding = rt.pane_edit_binding(pane, session, "worker").unwrap();
+        // A detection for a previous foreground process cannot qualify this hook.
+        rt.agents
+            .locked()
+            .get_mut("writer")
+            .unwrap()
+            .discovered_pgid = Some(i32::MAX);
+        assert!(rt.pane_edit_binding(pane, session, "worker").is_none());
+        {
+            let mut agents = rt.agents.locked();
+            let agent = agents.get_mut("writer").unwrap();
+            agent.discovered_pgid = None;
+            agent.run =
+                crate::agents::runs::Identity::new(crate::agents::runs::fresh_id().unwrap(), None);
+        }
+        // The prior hook cannot claim a write under either occupancy after replacement.
+        rt.record_pane_edit(&binding, session, dir.join("edited.txt").to_str().unwrap());
+        let changes = rt.call("changes.get", json!({"path":dir})).unwrap();
+        assert!(changes["attribution"].is_null(), "{changes}");
+        rt.shutdown(std::time::Duration::from_secs(5));
+        let _ = crate::test_support::remove_own(&dir);
+    }
 
     #[test]
     fn a_custom_wrapper_without_hooks_accepts_its_clis_hook() {

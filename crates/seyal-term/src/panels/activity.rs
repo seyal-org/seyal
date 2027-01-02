@@ -1,6 +1,7 @@
 //! What `activity.state` parses to: agents with their lineage, and jobs and processes.
-use super::{Dot, Wait, opt, plain};
+use super::{Dot, StateMark, Wait, opt, path, plain};
 use serde_json::Value;
+use std::cmp::Reverse;
 
 /// Where something lives, so a click can take the person there.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -12,7 +13,7 @@ pub(in crate::app) struct Place {
 
 pub(in crate::app) fn place(x: &Value) -> Option<Place> {
     Some(Place {
-        pane: opt(&x["pane"], 64)?,
+        pane: opt(&x["pane"], 64).or_else(|| opt(&x["held_pane"], 64))?,
         tab: opt(&x["tab"], 64).unwrap_or_default(),
         workspace: opt(&x["workspace"], 64).unwrap_or_default(),
     })
@@ -22,6 +23,9 @@ pub(in crate::app) fn place(x: &Value) -> Option<Place> {
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::app) struct AgentNode {
     pub name: String,
+    pub session: Option<String>,
+    pub run_id: Option<String>,
+    pub(in crate::app) owned_tasks: Option<super::owned_tasks::OwnedTasks>,
     pub title: String,
     /// Whether the agent has a name of its own, not one Core generated from its kind.
     pub named: bool,
@@ -32,12 +36,52 @@ pub(in crate::app) struct AgentNode {
     /// indent. Rows stay in the flat list whatever the depth.
     pub depth: usize,
     pub message: Option<String>,
+    pub state_secs: Option<u64>,
+    /// When the state began on the wall clock (ms since the epoch); absent from a 1.0.0 service.
+    pub state_since_ms: Option<u64>,
     pub dot: Dot,
+    pub has_projection: bool,
+    pub projection: Option<StateMark>,
     pub parent: Option<String>,
     pub place: Option<Place>,
+    /// Core's scoped, fixed start folder (not the pane's current folder).
+    pub home: Option<String>,
+    pub home_repo: Option<String>,
+    pub home_branch: Option<String>,
+    /// Core's verified process directory, absent after exit or outside an authorized checkout.
+    pub current_dir: Option<String>,
+    pub repos: Vec<String>,
+    pub exited: bool,
     pub subagents: Vec<String>,
     /// Finished and not looked at yet.
     pub unseen: bool,
+}
+
+/// The exact agent row last selected with the keyboard.
+#[derive(Clone, Debug)]
+pub(in crate::app) struct AgentSelection {
+    pub name: String,
+    session: Option<String>,
+    run_id: Option<String>,
+    place: Option<Place>,
+}
+
+impl AgentSelection {
+    pub(in crate::app) fn new(agent: &AgentNode) -> Self {
+        Self {
+            name: agent.name.clone(),
+            session: agent.session.clone(),
+            run_id: agent.run_id.clone(),
+            place: agent.place.clone(),
+        }
+    }
+
+    pub(in crate::app) fn matches(&self, agent: &AgentNode) -> bool {
+        self.name == agent.name
+            && self.session == agent.session
+            && self.run_id == agent.run_id
+            && self.place == agent.place
+    }
 }
 
 /// A background job or process.
@@ -97,14 +141,15 @@ impl RunState {
 }
 
 /// How a run's disposition reads to a person (`closed` and `orphaned` are Core's words). A closed
-/// run can have unfinished work, so only a recorded outcome says Finished or Failed; the words
+/// run can have unfinished work, so only a recorded outcome says Done or Failed; the words
 /// match the Summary's state pill.
 pub(in crate::app) fn disposition_label(disposition: &str, state: RunState) -> String {
     match disposition {
         "live" => "Live".into(),
         "closed" => match state {
-            RunState::Completed => "Finished".into(),
+            RunState::Completed => "Done".into(),
             RunState::Failed => "Failed".into(),
+            RunState::Cancelled => "Cancelled".into(),
             _ => "Ended".into(),
         },
         "orphaned" => "Ended at restart".into(),
@@ -112,10 +157,22 @@ pub(in crate::app) fn disposition_label(disposition: &str, state: RunState) -> S
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::app) struct RunItem {
     pub run_id: String,
     pub started_ms: u64,
+    /// When the run ended, as Core recorded it; absent while it lives or for older service data.
+    pub ended_ms: Option<u64>,
+    /// What kind of agent it is, as Core names it; empty when not reported.
+    pub kind: String,
+    /// How many files the run's Git evidence says it changed; absent when Core did not say.
+    pub files: Option<u64>,
+    /// The title of the task the run was given, when Core kept it.
+    pub title: Option<String>,
+    /// Whether a task receipt names this run as the one a task was given to.
+    pub task_given: bool,
+    /// Whether a task given to this run is recorded as failed.
+    pub task_failed: bool,
     pub agent: String,
     pub state: RunState,
     pub disposition: String,
@@ -138,6 +195,12 @@ pub(in crate::app) fn parse_runs(value: &Value) -> Vec<RunItem> {
             Some(RunItem {
                 run_id: opt(&item["run_id"], 96)?,
                 started_ms: item["started_ms"].as_u64().unwrap_or(0),
+                ended_ms: item["ended_ms"].as_u64(),
+                kind: opt(&item["kind"], 24).unwrap_or_default(),
+                files: item["files_touched"].as_u64(),
+                title: opt(&item["title"], 48),
+                task_given: item["task_given"] == true,
+                task_failed: item["task_failed"] == true,
                 agent: opt(&item["agent"], 48).unwrap_or_else(|| "Run".into()),
                 state: RunState::parse(opt(&item["state"], 32).as_deref().unwrap_or("")),
                 disposition: opt(&item["disposition"], 24).unwrap_or_else(|| "live".into()),
@@ -328,11 +391,43 @@ pub(in crate::app) fn parse_activity(state: &Value) -> Activity {
                 depth: 0,
                 title,
                 name,
+                session: opt(&x["session"], 64),
+                run_id: opt(&x["run_id"], 96),
+                owned_tasks: super::owned_tasks::OwnedTasks::parse(&x["owned_tasks"]),
                 message: opt(&x["message"], 160).filter(|text| !text.trim().is_empty()),
+                state_secs: x["state_secs"].as_u64(),
+                state_since_ms: x["state_since_ms"].as_u64(),
                 dot: Dot::with_wait(state, x["unseen"] == true, wait.as_ref()),
+                has_projection: x.get("state_id").is_some(),
+                projection: StateMark::parse(x),
                 parent: opt(&x["parent"], 48),
                 unseen: x["unseen"] == true,
                 place: place(x),
+                home: x["home"]["path"]
+                    .as_str()
+                    .map(path)
+                    .filter(|s| !s.is_empty()),
+                // Core leaves the repository out when it is the home folder itself.
+                home_repo: x["home"]["repo"]
+                    .as_str()
+                    .or_else(|| x["home"]["path"].as_str())
+                    .map(path)
+                    .filter(|s| !s.is_empty()),
+                home_branch: opt(&x["home"]["worktree"]["branch"], 160)
+                    .or_else(|| opt(&x["home"]["branch"], 160)),
+                current_dir: x["current_dir"]
+                    .as_str()
+                    .map(path)
+                    .filter(|s| !s.is_empty()),
+                repos: x["repos"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .take(8)
+                    .chain(x.get("last_other_repo"))
+                    .filter_map(|r| r.as_str().map(path).filter(|s| !s.is_empty()))
+                    .collect(),
+                exited: x["exited"] == true,
                 subagents: x["subagents"]
                     .as_array()
                     .into_iter()
@@ -363,7 +458,18 @@ pub(in crate::app) fn parse_activity(state: &Value) -> Activity {
         .collect();
     Activity {
         subagent_total: agents.iter().map(|g| g.subagents.len()).sum(),
-        blocked: agents.iter().filter(|g| g.dot.needs_you()).count(),
+        blocked: agents
+            .iter()
+            .filter(|g| {
+                if g.has_projection {
+                    g.projection
+                        .as_ref()
+                        .is_some_and(|mark| mark.status.needs_you())
+                } else {
+                    g.dot.needs_you()
+                }
+            })
+            .count(),
         agents,
         background,
         runs: Vec::new(),
@@ -381,14 +487,23 @@ pub(in crate::app) fn parse_activity(state: &Value) -> Activity {
 /// The deepest indent a lineage draws; deeper agents stay listed at this depth.
 pub(in crate::app) const MAX_DEPTH: usize = 3;
 
-/// How urgent an agent is, as Core ranks it: needs you, then failed or unseen, then working.
-pub(in crate::app) fn urgency(agent: &AgentNode) -> u8 {
-    match agent.dot {
-        Dot::Approval | Dot::Blocked => 0,
-        Dot::Failed | Dot::Unseen => 1,
-        Dot::Working => 2,
-        _ => 3,
-    }
+/// Smaller keys come first in the tree. Use the legacy signal for older Core replies.
+pub(in crate::app) fn urgency(agent: &AgentNode) -> Reverse<(bool, u8)> {
+    Reverse(if let Some(mark) = &agent.projection {
+        mark.rank()
+    } else if agent.has_projection {
+        (false, 0)
+    } else {
+        (
+            false,
+            match agent.dot {
+                Dot::Approval | Dot::Blocked => 3,
+                Dot::Failed | Dot::Unseen => 2,
+                Dot::Working => 1,
+                _ => 0,
+            },
+        )
+    })
 }
 
 /// The sidebar's order of `agents`, and each agent's `depth`: lineage children right under their
@@ -428,18 +543,18 @@ pub(in crate::app) fn tree_order(agents: &mut [AgentNode]) -> Vec<usize> {
         agents: &[AgentNode],
         kids: &[Vec<usize>],
         seen: &mut Vec<bool>,
-    ) -> u8 {
+    ) -> Reverse<(bool, u8)> {
         if std::mem::replace(&mut seen[i], true) {
-            return u8::MAX;
+            return Reverse((false, 0));
         }
         kids[i]
             .iter()
             .map(|k| family_urgency(*k, agents, kids, seen))
             .chain([urgency(&agents[i])])
             .min()
-            .unwrap_or(3)
+            .unwrap_or(Reverse((false, 0)))
     }
-    let mut ranked: Vec<(u8, usize)> = roots
+    let mut ranked: Vec<_> = roots
         .iter()
         .map(|r| {
             let mut seen = vec![false; agents.len()];

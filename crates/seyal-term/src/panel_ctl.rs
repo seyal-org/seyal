@@ -2,7 +2,6 @@
 //! does. Every effect is a Core action (`panel.toggle`, `tab.activate`, `pane.focus`,
 //! `diff.view`, `files.list`, `session.insert_path`); the panels hold no behaviour of their own.
 
-use super::palette_rows;
 use super::reread::what;
 use super::{
     App, Overlay, UserEvent,
@@ -88,8 +87,12 @@ mod run_tasks;
 #[path = "panel_ctl/run_updates.rs"]
 mod run_updates;
 pub(super) use run_io::{RunIoOperation, RunIoReply, RunIoTicket};
+#[path = "panel_ctl/agent_keys.rs"]
+mod agent_keys;
 #[path = "panel_ctl/changes_split.rs"]
 mod changes_split;
+#[path = "panel_ctl/palette_entries.rs"]
+mod palette_entries;
 #[path = "panel_ctl/preferences.rs"]
 mod preferences;
 #[path = "panel_ctl/review.rs"]
@@ -98,12 +101,16 @@ pub(in crate::app) mod review;
 mod right_resize;
 #[path = "panel_ctl/sidebar_menu.rs"]
 mod sidebar_menu;
+#[path = "panel_ctl/sidebar_size.rs"]
+mod sidebar_size;
 pub(super) use right_resize::RightDrag;
 #[path = "panel_ctl/tree_click.rs"]
 mod tree_click;
 #[path = "panel_ctl/wheel_unit.rs"]
 mod wheel_unit;
-use preferences::{appearance_palette_entries, appearance_setting_params};
+#[cfg(test)]
+use preferences::appearance_palette_entries;
+use preferences::appearance_setting_params;
 
 impl App {
     pub(super) fn saves_portable_preferences(&self, method: &str) -> bool {
@@ -145,144 +152,8 @@ impl App {
             },
         );
         self.panels.rail_fit.set(planned.rail || yields.is_some());
+        self.panels.sidebar_fits.set(planned.left > 0.0);
         planned
-    }
-
-    pub(super) fn sidebar_resize_at_pointer(&self) -> bool {
-        if self.overlay != Overlay::None {
-            return false;
-        }
-        let geometry = self.geometry();
-        let Some([x, _, width, _]) = geometry.left_panel else {
-            return false;
-        };
-        let [px, py] = self.logical_pointer();
-        py >= geometry.workspace[1]
-            && py < geometry.viewport[3]
-            && (px - x - width).abs() <= SIDEBAR_RESIZE_TARGET
-    }
-
-    pub(super) fn begin_sidebar_drag(&mut self) -> bool {
-        if !self.sidebar_resize_at_pointer() {
-            return false;
-        }
-        let now = Instant::now();
-        if self
-            .last_sidebar_edge_click
-            .take()
-            .is_some_and(|at| now.saturating_duration_since(at) <= Duration::from_millis(450))
-        {
-            self.reset_sidebar_width();
-            return true;
-        }
-        self.last_sidebar_edge_click = Some(now);
-        let width = self.panel_plan().left;
-        self.sidebar_drag = Some(SidebarDrag {
-            origin: self.logical_pointer()[0],
-            start_width: width,
-            preview_width: width,
-            from_rail: self.panels.rail,
-            moved: false,
-        });
-        if let Some(window) = &self.window {
-            window.set_cursor(winit::window::CursorIcon::ColResize);
-        }
-        true
-    }
-
-    /// Double click on the edge: the default width, expanding the rail if that is what is shown.
-    fn reset_sidebar_width(&mut self) {
-        let before = self.panel_plan();
-        if self.panels.rail {
-            self.set_sidebar_state("expanded");
-        }
-        self.save_sidebar_cells(SIDEBAR_DEFAULT_CELLS as u32);
-        self.panels_resized(before);
-        self.sync();
-    }
-
-    /// Full sidebar and compact rail, one after the other; a hidden sidebar comes back in full.
-    pub(super) fn compact_sidebar(&mut self) {
-        let full = self.panels.sidebar_on && !self.panels.rail;
-        self.set_panel("compact", full, false);
-    }
-
-    pub(super) fn set_sidebar_state(&mut self, value: &str) {
-        let params = appearance_setting_params(
-            "ui.sidebar",
-            json!(value),
-            self.saves_portable_preferences("settings.set"),
-        );
-        match self.rt.call("settings.set", params) {
-            Ok(_) => {
-                self.read_panel_settings();
-            }
-            Err(error) => self.failed("Couldn\u{2019}t save the setting", error.message),
-        }
-    }
-
-    fn save_sidebar_cells(&mut self, cells: u32) {
-        let params = appearance_setting_params(
-            "ui.sidebar_width",
-            json!(cells),
-            self.saves_portable_preferences("settings.set"),
-        );
-        match self.rt.call("settings.set", params) {
-            Ok(_) => self.panels.sidebar_width = sidebar_width(cells as f32),
-            Err(error) => self.failed("Couldn\u{2019}t save the sidebar width", error.message),
-        }
-    }
-
-    pub(super) fn update_sidebar_drag(&mut self) {
-        let before = self.panel_plan();
-        let pointer = self.logical_pointer()[0];
-        let Some(drag) = &mut self.sidebar_drag else {
-            return;
-        };
-        drag.moved |= pointer != drag.origin;
-        let wanted = (drag.start_width + pointer - drag.origin)
-            .clamp(RAIL_WIDTH, sidebar_width(SIDEBAR_MAX_CELLS));
-        // Below the snap width the sidebar shows what it will become: the rail.
-        drag.preview_width = if wanted < RAIL_SNAP {
-            RAIL_WIDTH
-        } else {
-            wanted
-        };
-        if self.panels_resized(before) {
-            self.sync();
-        }
-    }
-
-    pub(super) fn end_sidebar_drag(&mut self, save: bool) {
-        let before = self.panel_plan();
-        let Some(drag) = self.sidebar_drag.take() else {
-            return;
-        };
-        if drag.moved {
-            // A drag is not the first click of a double click.
-            self.last_sidebar_edge_click = None;
-        }
-        let to_rail = before.left <= RAIL_WIDTH;
-        if save && before.left > 0.0 {
-            if to_rail && !drag.from_rail {
-                self.set_sidebar_state("collapsed");
-            } else if !to_rail {
-                let cells = (before.left / SIDEBAR_CELL_WIDTH)
-                    .round()
-                    .clamp(SIDEBAR_MIN_CELLS, SIDEBAR_MAX_CELLS) as u32;
-                if drag.from_rail {
-                    self.set_sidebar_state("expanded");
-                }
-                if before.left != drag.start_width {
-                    self.save_sidebar_cells(cells);
-                }
-            }
-        }
-        if let Some(window) = &self.window {
-            window.set_cursor(winit::window::CursorIcon::Default);
-        }
-        self.panels_resized(before);
-        self.sync();
     }
 
     /// Reads `ui.sidebar` and `ui.right_panel`; true when what is shown changed. Nothing changes
@@ -334,9 +205,15 @@ impl App {
         self.panels.right_width = number("ui.right_panel_width", right_resize::RIGHT_DEFAULT_WIDTH);
         let was_pref = self.panels.pref;
         self.panels.pref = RightPref::parse(&setting("ui.right_panel"));
-        if self.panels.pref != was_pref && self.panels.pref != RightPref::Hidden {
+        // The first read is the saved choice, not a request made in this session: after a restart
+        // the right panel still gives way first.
+        if self.panels.pref_read
+            && self.panels.pref != was_pref
+            && self.panels.pref != RightPref::Hidden
+        {
             self.panels.right_first = true;
         }
+        self.panels.pref_read = true;
         self.panels.mode = match self.panels.pref {
             RightPref::Files => RightMode::Files,
             RightPref::Activity => RightMode::Activity,
@@ -614,6 +491,7 @@ impl App {
             }
             if activity != self.panels.activity {
                 self.panels.activity = activity;
+                self.panels.fold_finished_requests();
                 if let Some(run_id) = selected_run.as_deref()
                     && let Some(index) = self
                         .panels
@@ -1077,6 +955,13 @@ impl App {
         self.panels.files.origin.clear();
         self.panels.refreshed = None;
         self.refresh_panels();
+        if matches!(self.panels.mode, RightMode::Changes | RightMode::Activity)
+            && self.panels.right_shown()
+            && let Some(run_id) = self.panels.run_reopen.take()
+            && self.panels.run_evidence.is_none()
+        {
+            self.open_run_changes(&run_id);
+        }
         self.force_dirty = true;
         self.sync();
     }
@@ -1100,6 +985,7 @@ impl App {
             let activated = match action {
                 RunControl::Segment(index) => self.click_run_segment(index),
                 RunControl::Needs => self.open_run_attention(),
+                RunControl::Action(_) | RunControl::Button(_) => self.activate_run_control(action),
                 RunControl::View(_) | RunControl::Details if run.view == panels::RunView::Now => {
                     let summary = panels::run_now::now_summary(run, 0);
                     summary
@@ -1179,6 +1065,21 @@ impl App {
     /// even when another pane is zoomed over it.
     /// A click on a row of the Agents section takes the person there.
     pub(super) fn activate_agent_item(&mut self, item: super::panels::AgentItem) {
+        if self.panels.open_folded_request(item) {
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
+        // An agent without a pane is shown beside its lead first (Core decides, see agent.show).
+        if let Some(name) = self
+            .panels
+            .activity
+            .agents
+            .get(item.0)
+            .map(|a| a.name.clone())
+        {
+            self.show_agent_beside_lead(&name);
+        }
         if let Some(place) = self.panels.item_place(item).cloned() {
             self.goto_place(&place);
         }
@@ -1362,83 +1263,12 @@ impl App {
             .flatten()
             .any(|r| contains(r, point))
     }
-
-    /// The palette's rows for the tabs and agents there are right now: each runs a Core action.
-    pub(super) fn palette_extras(&self) -> Vec<Value> {
-        let mut out = Vec::new();
-        // Every tab of every workspace: a jump to it.
-        for tab in super::tab_jump::tabs(self, true) {
-            out.push(palette_rows::jump_row(&tab));
-        }
-        for agent in &self.palette_agents {
-            let Some(name) = agent["agent"].as_str() else {
-                continue;
-            };
-            let name = super::panels::plain(name, 48);
-            let state = agent["state"].as_str().unwrap_or("unknown");
-            out.push(palette_rows::local_row(
-                &format!("Go to Agent: {name}"),
-                &format!("Focus this agent ({state})."),
-                "Agents",
-                json!({"action":"agent.focus","params":{"agent":agent["agent"]}}),
-            ));
-        }
-        out.extend(self.transfer_rows());
-        out.extend(self.review_palette_rows());
-        out.push(palette_rows::settings_row());
-        out.push(palette_rows::shortcuts_row());
-        out.push(palette_rows::local_row(
-            "Check for Updates",
-            "Look for a newer Seyal release.",
-            "Help",
-            json!({"action": super::update::ACTION, "params": {}}),
-        ));
-        out
-    }
-
-    pub(super) fn preset_rows(&self) -> Vec<Value> {
-        let portable_settings = self.action_accepts_param("settings.set", "config");
-        let portable_themes = self.saves_portable_preferences("theme.apply");
-        let legacy =
-            (!portable_settings).then(|| self.call("settings.list", json!({"section":"ui"})));
-        appearance_palette_entries(portable_settings && !self.snapshot_mode, portable_themes)
-            .filter(|preset| {
-                let key = &preset["run"]["params"]["key"];
-                key.is_null()
-                    || legacy.as_ref().is_none_or(|settings| {
-                        settings
-                            .as_array()
-                            .is_some_and(|rows| rows.iter().any(|row| row["key"] == *key))
-                    })
-            })
-            .map(|mut row| {
-                row["title"] = row["name"].clone();
-                row["group"] = json!("Appearance and settings");
-                row["description"] = json!("");
-                row["available"] = json!(true);
-                row
-            })
-            .collect()
-    }
-
-    /// Opens the palette: the form and query are cleared and the list is asked for.
-    pub(super) fn reset_palette_items(&mut self) {
-        self.scopes_reset();
-        self.form = None;
-        self.pick = None;
-        self.probing = false;
-        self.pending_action = None;
-        self.param_fields.clear();
-        self.palette_presets = self.preset_rows();
-        // The person's own opening: what the rows before it were is nothing to compare with.
-        self.scopes.listed = String::from("\n");
-        self.cx.quick.moved.by_person();
-        self.refilter();
-    }
 }
 
 #[path = "panel_ctl/inbox.rs"]
 mod inbox;
+#[path = "panel_ctl/inbox_attention.rs"]
+mod inbox_attention;
 
 #[cfg(test)]
 #[path = "panel_ctl/tests.rs"]

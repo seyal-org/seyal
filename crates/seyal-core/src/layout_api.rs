@@ -252,6 +252,96 @@ fn need<T>(v: Option<T>, what: &str) -> Result<T, ErrorBody> {
 }
 
 impl Runtime {
+    pub(crate) fn layout_ext_geometry(
+        &self,
+        model: &mut crate::layout::Model,
+        method: &str,
+        p: Value,
+        minimum_cells: u16,
+        presets: Vec<f32>,
+    ) -> CallResult {
+        let a: A = params(p)?;
+        match method {
+            "pane.break_out" => {
+                let tab = model
+                    .break_out_pane_with_name(&need(a.pane, "pane")?, a.name.as_deref())
+                    .map_err(le)?;
+                Ok(json!({"tab": tab}))
+            }
+            "pane.nudge" => {
+                let swapped = model
+                    .nudge(&need(a.pane, "pane")?, &need(a.direction, "direction")?)
+                    .map_err(le)?;
+                Ok(json!({"swapped_with": swapped}))
+            }
+            "pane.float" => {
+                let pane = need(a.pane, "pane")?;
+                let rect = model.float_pane(&pane, a.rect).map_err(le)?;
+                let tab = model.tab_id_of_pane(&pane);
+                Ok(json!({"pane": pane, "tab": tab, "floating": true, "rect": rect}))
+            }
+            "pane.dock" => {
+                let pane = need(a.pane, "pane")?;
+                model.dock_pane(&pane).map_err(le)?;
+                let tab = model.tab_id_of_pane(&pane);
+                Ok(json!({"pane": pane, "tab": tab, "floating": false}))
+            }
+            "pane.float_rect" => {
+                let pane = need(a.pane, "pane")?;
+                let rect = model
+                    .set_float_rect(&pane, need(a.rect, "rect")?)
+                    .map_err(le)?;
+                Ok(json!({"pane": pane, "rect": rect}))
+            }
+            "pane.float_toggle" => {
+                let pane = match a.pane {
+                    Some(p) => p,
+                    None => model
+                        .focused_pane()
+                        .ok_or_else(|| err("invalid_state", "no focused pane to pop out"))?,
+                };
+                let floating = model.toggle_float(&pane).map_err(le)?;
+                let tab = model.tab_id_of_pane(&pane);
+                Ok(json!({"pane": pane, "tab": tab, "floating": floating}))
+            }
+            "pane.resize_edge" => {
+                let min = a.min_cells.unwrap_or(minimum_cells);
+                let grid = (need(a.cols, "cols")?, need(a.rows, "rows")?);
+                if grid.0 == 0 || grid.1 == 0 {
+                    return Err(err("invalid_params", "cols and rows must be nonzero"));
+                }
+                let out = model
+                    .resize_edge(
+                        &need(a.pane, "pane")?,
+                        &need(a.edge, "edge")?,
+                        need(a.delta_cells, "delta_cells")?,
+                        grid,
+                        min,
+                    )
+                    .map_err(le)?;
+                Ok(out)
+            }
+            "layout.columns.cycle" => {
+                if presets.is_empty() {
+                    return Err(err(
+                        "invalid_state",
+                        "mux.column_presets has no valid width",
+                    ));
+                }
+                let tab = need(a.tab, "tab")?;
+                let now = model.tab_ref(&tab).map_err(le)?.column_width;
+                let next = presets
+                    .iter()
+                    .copied()
+                    .find(|w| *w > now + 1e-4)
+                    .unwrap_or(presets[0]);
+                model.set_columns(&tab, next).map_err(le)?;
+                Ok(json!({"width": next, "presets": presets}))
+            }
+            _ => Err(err("unknown_method", format!("no layout edit {method}"))),
+        }
+    }
+
     pub(crate) fn layout_ext_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
         let a: A = params(p)?;
         let shape_before = self.model.locked().shapes();
@@ -324,22 +414,6 @@ impl Runtime {
                     .map_err(le)?;
                 changed(Value::Null)
             }
-            "pane.break_out" => {
-                let tab = self
-                    .model
-                    .locked()
-                    .break_out_pane_with_name(&need(a.pane, "pane")?, a.name.as_deref())
-                    .map_err(le)?;
-                changed(json!({"tab": tab}))
-            }
-            "pane.nudge" => {
-                let swapped = self
-                    .model
-                    .locked()
-                    .nudge(&need(a.pane, "pane")?, &need(a.direction, "direction")?)
-                    .map_err(le)?;
-                changed(json!({"swapped_with": swapped}))
-            }
             "pane.split_preview" => Ok(self
                 .model
                 .locked()
@@ -356,6 +430,37 @@ impl Runtime {
                 .map_err(le)?),
             "pane.reveal" => {
                 let pane_id = need(a.pane, "pane")?;
+                // The id a hidden agent holds (a request, a question or a notice carries it):
+                // the person's reveal shows that agent, by the rules of agent.show. A tool is
+                // told there is no such pane.
+                let hidden = {
+                    let model = self.model.locked();
+                    (!model.panes.iter().any(|p| p.id == pane_id))
+                        .then(|| model.held_session(&pane_id).map(str::to_owned))
+                        .flatten()
+                };
+                if let Some(session) = hidden
+                    && crate::access::acts_for_person(&crate::access::current())
+                {
+                    if a.expected_session
+                        .as_deref()
+                        .is_some_and(|expected| expected != session)
+                    {
+                        return Err(err(
+                            "conflict",
+                            "the pane session changed; reopen the request",
+                        ));
+                    }
+                    let name = self
+                        .agents
+                        .locked()
+                        .values()
+                        .find(|agent| agent.session == session)
+                        .map(|agent| agent.name.clone());
+                    if let Some(name) = name {
+                        self.call("agent.show", json!({"agent": name}))?;
+                    }
+                }
                 let out = {
                     let mut model = self.model.locked();
                     let pane = model
@@ -476,94 +581,6 @@ impl Runtime {
                 drop(model);
                 changed(json!({"pane": pane, "tab": tab, "zoomed": on}))
             }
-            "pane.float" => {
-                let pane = need(a.pane, "pane")?;
-                let mut model = self.model.locked();
-                let rect = model.float_pane(&pane, a.rect).map_err(le)?;
-                let tab = model.tab_id_of_pane(&pane);
-                drop(model);
-                changed(json!({"pane": pane, "tab": tab, "floating": true, "rect": rect}))
-            }
-            "pane.dock" => {
-                let pane = need(a.pane, "pane")?;
-                let mut model = self.model.locked();
-                model.dock_pane(&pane).map_err(le)?;
-                let tab = model.tab_id_of_pane(&pane);
-                drop(model);
-                changed(json!({"pane": pane, "tab": tab, "floating": false}))
-            }
-            "pane.float_rect" => {
-                let pane = need(a.pane, "pane")?;
-                let rect = self
-                    .model
-                    .locked()
-                    .set_float_rect(&pane, need(a.rect, "rect")?)
-                    .map_err(le)?;
-                changed(json!({"pane": pane, "rect": rect}))
-            }
-            "pane.float_toggle" => {
-                let mut model = self.model.locked();
-                let pane = match a.pane {
-                    Some(p) => p,
-                    None => model
-                        .focused_pane()
-                        .ok_or_else(|| err("invalid_state", "no focused pane to pop out"))?,
-                };
-                let floating = model.toggle_float(&pane).map_err(le)?;
-                let tab = model.tab_id_of_pane(&pane);
-                drop(model);
-                changed(json!({"pane": pane, "tab": tab, "floating": floating}))
-            }
-            "pane.resize_edge" => {
-                let min = a.min_cells.unwrap_or_else(|| {
-                    self.settings
-                        .locked()
-                        .get("mux.minimum_pane_cells")
-                        .and_then(|v| v.as_u64())
-                        .unwrap_or(8) as u16
-                });
-                let grid = (need(a.cols, "cols")?, need(a.rows, "rows")?);
-                if grid.0 == 0 || grid.1 == 0 {
-                    return Err(err("invalid_params", "cols and rows must be nonzero"));
-                }
-                let out = self
-                    .model
-                    .locked()
-                    .resize_edge(
-                        &need(a.pane, "pane")?,
-                        &need(a.edge, "edge")?,
-                        need(a.delta_cells, "delta_cells")?,
-                        grid,
-                        min,
-                    )
-                    .map_err(le)?;
-                changed(out)
-            }
-            "layout.columns.cycle" => {
-                let presets: Vec<f32> = self
-                    .setting_str("mux.column_presets")
-                    .split(',')
-                    .filter_map(|x| x.trim().parse::<f32>().ok())
-                    .filter(|w| (0.2..=1.0).contains(w))
-                    .collect();
-                if presets.is_empty() {
-                    return Err(err(
-                        "invalid_state",
-                        "mux.column_presets has no valid width",
-                    ));
-                }
-                let tab = need(a.tab, "tab")?;
-                let mut model = self.model.locked();
-                let now = model.tab_ref(&tab).map_err(le)?.column_width;
-                let next = presets
-                    .iter()
-                    .copied()
-                    .find(|w| *w > now + 1e-4)
-                    .unwrap_or(presets[0]);
-                model.set_columns(&tab, next).map_err(le)?;
-                drop(model);
-                changed(json!({"width": next, "presets": presets}))
-            }
             "workspace.defaults" => {
                 let id = need(a.workspace, "workspace")?;
                 if let Some(color) = &a.color
@@ -655,7 +672,7 @@ impl Runtime {
         self.pane_titles_inner(tab, false)
     }
 
-    /// Sidebar titles also carry a display version for agent rows when the OSC title has a spinner.
+    /// Sidebar titles also carry the current display title for agent rows.
     pub(crate) fn panel_titles(&self) -> Result<Vec<Value>, ErrorBody> {
         self.pane_titles_inner(None, true)
     }
@@ -701,6 +718,14 @@ impl Runtime {
         };
         let meta = self.st.meta.locked().clone();
         let mut out = Vec::new();
+        // The prompt marks come from the shared input profile (manifest data), not from code.
+        let marks = if panel {
+            self.x_inner(|i| i.manifest.active.manifest.input_for("generic").marks)
+        } else {
+            Vec::new()
+        };
+        let is_prompt_mark =
+            |text: &str| matches!(text, ">>>" | "$") || marks.iter().any(|mark| mark == text);
         for (p, ws, tb) in panes {
             let session = self.session(&p.session);
             let screen = session.as_ref().map(|s| s.snapshot().screen);
@@ -743,8 +768,34 @@ impl Runtime {
             let mut row = json!({"pane": p.id, "session": p.session, "title": text, "source": source,
                 "icon": p.icon, "terminal_title": title, "cwd": (!cwd.is_empty()).then_some(&cwd),
                 "saved_host": p.saved_host});
-            if panel && source == "template" && template.contains("{title}") {
-                let clean = title_after_spinner(&title).unwrap_or(&title);
+            let agent_title = panel
+                .then(|| {
+                    self.pane_agent_title(
+                        &p.id,
+                        &p.session,
+                        p.title_override.as_deref(),
+                        p.agent_placement_title,
+                        if cwd.is_empty() {
+                            p.cwd.as_deref()
+                        } else {
+                            Some(&cwd)
+                        },
+                    )
+                })
+                .flatten();
+            if let Some(agent_title) = agent_title {
+                if let Some(manual) = agent_title.manual {
+                    row["agent_title"] = json!(manual);
+                    row["agent_title_source"] = json!("manual");
+                    out.push(row);
+                    continue;
+                }
+                let clean = title_after_spinner(&title).unwrap_or(&title).trim();
+                let clean = clean
+                    .split_once(char::is_whitespace)
+                    .filter(|(prefix, _)| is_prompt_mark(prefix))
+                    .map_or(clean, |(_, rest)| rest.trim_start());
+                let clean = if is_prompt_mark(clean) { "" } else { clean };
                 let clean = if let Some((task, suffix)) = clean.rsplit_once(" | ") {
                     let verified = session
                         .as_ref()
@@ -766,12 +817,22 @@ impl Runtime {
                 } else {
                     clean
                 };
-                if clean != title {
-                    let agent_title = fill_title(clean);
-                    if agent_title != text {
-                        row["agent_title"] = json!(agent_title);
+                let reported = || crate::agents::titles::short_title(&self.scrub_text(clean));
+                let task_label = agent_title.assignment.or_else(|| {
+                    if template == "{title}" {
+                        reported()
+                    } else if template.contains("{title}") {
+                        reported().map(|title| fill_title(&title))
+                    } else {
+                        None
                     }
-                }
+                });
+                // True when the label says what the agent works on, not only what runs here.
+                row["agent_title_task"] = json!(task_label.is_some());
+                let label =
+                    task_label.or_else(|| agent_title.fallback.filter(|_| template == "{title}"));
+                row["agent_title"] = json!(label.as_deref().unwrap_or(&text));
+                row["agent_title_source"] = json!("generated");
             }
             out.push(row);
         }
@@ -808,6 +869,57 @@ fn title_after_spinner(title: &str) -> Option<&str> {
 #[cfg(test)]
 mod spinner_tests {
     use super::title_after_spinner;
+
+    #[test]
+    fn p04_terminal_titles_lose_the_spinner_and_prompt_and_keep_whole_words() {
+        use serde_json::json;
+        use std::time::{Duration, Instant};
+        let rt = crate::runtime::Runtime::new();
+        let started = rt
+            .call(
+                "agent.start",
+                json!({
+                    "kind":"generic","argv":["/bin/cat"],"placement":"tab"
+                }),
+            )
+            .unwrap();
+        let session = rt.session(started["session"].as_str().unwrap()).unwrap();
+        session.inject_output(b"\x1b]7;file://localhost/work/shop\x07".to_vec());
+        let spaced = format!("Build{}refunds", " ".repeat(154));
+        for (osc, expected) in [
+            (
+                "✳ ❯ Implement the refund endpoint in the checkout service",
+                "Implement the refund endpoint in the…",
+            ),
+            (
+                "[◐] > I will start by reading the test helpers used in this repo",
+                "I will start by reading the test…",
+            ),
+            (spaced.as_str(), "Build refunds"),
+            ("❯", "generic in shop"),
+            (
+                "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+                "generic in shop",
+            ),
+        ] {
+            session.inject_output(format!("\x1b]2;{osc}\x07").into_bytes());
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while session.snapshot().screen.title != osc {
+                assert!(
+                    Instant::now() < deadline,
+                    "OSC title never reached the terminal"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let rows = rt.panel_titles().unwrap();
+            let row = rows
+                .iter()
+                .find(|row| row["pane"] == started["pane"])
+                .unwrap();
+            assert_eq!(row["agent_title"], expected, "{row}");
+        }
+        let _ = rt.shutdown(Duration::from_secs(2));
+    }
 
     #[test]
     fn an_agents_spinner_mark_is_not_part_of_the_shown_title() {

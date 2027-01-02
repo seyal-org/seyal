@@ -8,8 +8,22 @@ impl App {
     pub(super) fn setup_layout(&mut self) {
         self.warm_param_cache();
         let result = self.take_bootstrap();
+        if self.proxy.is_some()
+            && matches!(&result, layout_boot::Bootstrap::Ready { created: None })
+        {
+            self.begin_whats_new();
+        }
+        if (self.proxy.is_some() || first_steps_snapshot())
+            && matches!(&result, layout_boot::Bootstrap::Ready { created: Some(_) })
+        {
+            self.begin_first_steps();
+        }
         self.apply_bootstrap(result);
         self.refresh_hosts();
+        #[cfg(target_os = "macos")]
+        if self.proxy.is_some() {
+            self.launch_action("edit.history".into(), json!({}));
+        }
     }
     pub(super) fn apply_bootstrap(&mut self, result: layout_boot::Bootstrap) {
         match result {
@@ -19,6 +33,11 @@ impl App {
                 self.layout_notice = Some(format!(
                     "Could not read the layout ({reason}) · restart Seyal; if it persists, move layout.json aside in the state directory"
                 ));
+                return;
+            }
+            layout_boot::Bootstrap::CreateFailed(reason) => {
+                self.layout_notice =
+                    Some(format!("Could not create the first workspace ({reason})"));
                 return;
             }
             layout_boot::Bootstrap::Slow => {
@@ -79,6 +98,7 @@ impl App {
     }
 
     pub(super) fn apply_layout(&mut self, l: Value) {
+        self.layout_picker_check_source(&l);
         self.layout_serial = self.layout_serial.wrapping_add(1);
         let old: HashMap<_, _> = self
             .views
@@ -202,10 +222,28 @@ impl App {
             return;
         };
         let mut layout_changed = false;
+        let mut agent_projection_changed = false;
         let mut reap_after = false;
         let mut clipboard_written = false;
         let mut program_refused = false;
         for e in items {
+            #[cfg(target_os = "macos")]
+            match e["kind"].as_str() {
+                Some("edit.history") => {
+                    macos_menu::update_edit_labels(self.rt.restarts(), &e["data"]);
+                    self.force_dirty = true;
+                }
+                Some(backend::GAP_KIND) => self.launch_action("edit.history".into(), json!({})),
+                _ => {}
+            }
+            if e["kind"] == "closed.storage_warning"
+                && let Some(message) = e["data"]["message"].as_str()
+            {
+                self.failed("Recently Closed storage", message);
+            }
+            if e["kind"] == "closed.cleared" {
+                self.recently_closed_cleared();
+            }
             let replayed = e["replayed"] == true;
             match e["kind"].as_str().filter(|_| !replayed) {
                 Some("clipboard.written") => clipboard_written = true,
@@ -234,14 +272,15 @@ impl App {
                     .panels
                     .run_evidence
                     .as_ref()
-                    .filter(|run| run.disposition == "live")
                     .map(|run| run.run_id.clone());
                 if let Some(run_id) = live_run_id {
                     self.run_updated_event(&run_id);
                 }
                 layout_changed = true;
             }
-            if e["kind"] == "run.updated"
+            let has_projection = e["kind"] == "agent.state" && e["data"].get("state_id").is_some();
+            agent_projection_changed |= has_projection;
+            if (e["kind"] == "run.updated" || has_projection)
                 && let Some(run_id) = e["data"]["run_id"].as_str()
             {
                 self.run_updated_event(run_id);
@@ -299,9 +338,9 @@ impl App {
             // run, an undo expiring) leaves the layout alone.
             if e["kind"] == "session.closed"
                 && let Some(session) = e["data"]["session"].as_str()
-                && self.layout_has_session(session)
             {
-                reap_after = true;
+                self.recently_closed_session_ended(session);
+                reap_after |= self.layout_has_session(session);
             }
             if e["kind"] == "session.bell" {
                 self.bell_until = Some(Instant::now() + Duration::from_millis(900));
@@ -327,6 +366,8 @@ impl App {
         }
         if layout_changed {
             self.request_layout();
+        } else if agent_projection_changed {
+            self.refresh_panels();
         }
     }
 
@@ -336,4 +377,9 @@ impl App {
             .as_array()
             .is_some_and(|panes| panes.iter().any(|p| p["session"] == session))
     }
+}
+
+/// Capture runs ask for the first-open panel by name so that other captures of a fresh state stay as they were.
+fn first_steps_snapshot() -> bool {
+    std::env::var_os("SEYAL_SNAPSHOT_FIRST_STEPS").is_some()
 }

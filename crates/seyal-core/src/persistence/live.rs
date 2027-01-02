@@ -9,10 +9,9 @@
 
 use crate::sync::LockExt;
 use std::{
-    io::{IoSlice, IoSliceMut, Read, Write},
-    mem::MaybeUninit,
+    io::Write,
     os::{
-        fd::{AsFd, BorrowedFd, OwnedFd},
+        fd::{AsFd, OwnedFd},
         unix::{
             fs::MetadataExt,
             net::{UnixListener, UnixStream},
@@ -34,8 +33,11 @@ use crate::{
 
 #[path = "live_socket.rs"]
 mod socket_rollback;
+#[path = "live_wire.rs"]
+mod wire;
 use crate::managed_service as managed;
 use socket_rollback::SocketRollback;
+use wire::{read_body, read_msg, recv_with_fds, send_with_fds, write_msg};
 
 const SCHEMA: &str = "seyal.handoff.live/5";
 const MAX_FDS: usize = 200;
@@ -101,83 +103,6 @@ pub fn set_socket(path: &Path) {
 /// VT text that redraws `s` on a blank terminal of the same size.
 pub fn replay(s: &Screen) -> String {
     history::replay_screen(s, false, |_, _| None)
-}
-
-fn send_with_fds(
-    mut sock: &UnixStream,
-    data: &[u8],
-    fds: &[BorrowedFd<'_>],
-) -> std::io::Result<()> {
-    if fds.is_empty() {
-        return sock.write_all(data);
-    }
-    use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
-    let mut space = vec![MaybeUninit::<u8>::uninit(); rustix::cmsg_space!(ScmRights(fds.len()))];
-    let mut control = SendAncillaryBuffer::new(&mut space);
-    if !control.push(SendAncillaryMessage::ScmRights(fds)) {
-        return Err(std::io::Error::other(
-            "descriptors do not fit the control buffer",
-        ));
-    }
-    let n = sendmsg(
-        sock,
-        &[IoSlice::new(data)],
-        &mut control,
-        SendFlags::empty(),
-    )?;
-    if n != data.len() {
-        return Err(std::io::Error::other("short sendmsg"));
-    }
-    Ok(())
-}
-
-fn recv_with_fds(sock: &UnixStream, buf: &mut [u8]) -> std::io::Result<(usize, Vec<OwnedFd>)> {
-    use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, recvmsg};
-    let mut space = vec![MaybeUninit::<u8>::uninit(); rustix::cmsg_space!(ScmRights(MAX_FDS))];
-    let mut control = RecvAncillaryBuffer::new(&mut space);
-    // Linux closes the received descriptors on exec atomically; elsewhere the `fcntl_setfd`
-    // below does it a moment later (a fork in between could inherit one).
-    #[cfg(target_os = "linux")]
-    let recv_flags = RecvFlags::CMSG_CLOEXEC;
-    #[cfg(not(target_os = "linux"))]
-    let recv_flags = RecvFlags::empty();
-    let got = recvmsg(sock, &mut [IoSliceMut::new(buf)], &mut control, recv_flags)?;
-    let mut fds = vec![];
-    // Every SCM_RIGHTS descriptor the kernel installed arrives as an `OwnedFd`, so each is closed
-    // on every path.
-    for message in control.drain() {
-        if let RecvAncillaryMessage::ScmRights(received) = message {
-            for fd in received {
-                let _ = rustix::io::fcntl_setfd(&fd, rustix::io::FdFlags::CLOEXEC);
-                fds.push(fd);
-            }
-        }
-    }
-    if got.flags.contains(ReturnFlags::CTRUNC) {
-        return Err(std::io::Error::other("descriptors were truncated"));
-    }
-    Ok((got.bytes, fds))
-}
-
-fn write_msg(s: &mut UnixStream, v: &Value) -> std::io::Result<()> {
-    let b = serde_json::to_vec(v)?;
-    s.write_all(&(b.len() as u32).to_be_bytes())?;
-    s.write_all(&b)
-}
-
-fn read_body(s: &mut UnixStream, len: usize) -> std::io::Result<Value> {
-    if len > MAX_MSG {
-        return Err(std::io::Error::other("handoff message too large"));
-    }
-    let mut b = vec![0u8; len];
-    s.read_exact(&mut b)?;
-    serde_json::from_slice(&b).map_err(std::io::Error::other)
-}
-
-fn read_msg(s: &mut UnixStream) -> std::io::Result<Value> {
-    let mut h = [0u8; 4];
-    s.read_exact(&mut h)?;
-    read_body(s, u32::from_be_bytes(h) as usize)
 }
 
 fn bad(m: impl Into<String>) -> ErrorBody {
@@ -355,6 +280,13 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
                 .map_err(|_| bad("could not read the terminal modes of a live session"))?,
         );
         session[field] = json!(text);
+        if let Some(reporting) = s
+            .reporting_handoff()
+            .map_err(|_| bad("could not read shell reporting state of a live session"))?
+        {
+            session["command_reporting"] = serde_json::to_value(reporting)
+                .map_err(|_| bad("could not encode shell reporting state"))?;
+        }
         endpoint_to_wire(meta.get(id), &mut session);
         sessions.push(session);
     }
@@ -367,6 +299,17 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         .iter()
         .filter_map(|row| row["session"].as_str().map(str::to_owned))
         .collect::<Vec<_>>();
+    let held_panes: Vec<Value> = {
+        let model = rt.model.locked();
+        offered_ids
+            .iter()
+            .filter_map(|id| {
+                model
+                    .reserved_pane(id)
+                    .map(|pane| json!({"session": id, "pane": pane}))
+            })
+            .collect()
+    };
     let pane_bindings = token_bindings(rt, &offered_ids);
     let pane_grants = rt
         .tokens()
@@ -386,7 +329,7 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     let mut envelope = json!({"schema": SCHEMA, "daemon": {"version": env!("CARGO_PKG_VERSION"),
         "protocol": crate::proto::VERSION, "pid": std::process::id(),
         "channel": seyal_client::channel::DIR}, "sessions": sessions,
-        "pane_grants": pane_grants, "agent_adoption": agent_adoption, "history": history,
+        "pane_grants": pane_grants, "held_panes": held_panes, "agent_adoption": agent_adoption, "history": history,
         "socket_rollback": rollback.name()});
     if !grant_work.is_empty() {
         envelope["grant_work"] =
@@ -459,6 +402,18 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         .map_err(|e| abort(&mut child, format!("no compatibility hello: {e}")))?;
     check_peer(&hello, "hello", "successor")
         .map_err(|error| abort(&mut child, error.to_string()))?;
+    if agent_adoption.needs_receipt_support() && hello["agent_receipts"] != true {
+        return Err(abort(
+            &mut child,
+            "The new service cannot carry the current task receipts or renamed agents. The current service is still running. Read any task results you need, then use a cold restart.".into(),
+        ));
+    }
+    if agent_adoption.has_task_reply_parents() && hello["task_reply_parents"] != true {
+        return Err(abort(
+            &mut child,
+            "The new service cannot preserve the submitting panes’ access to task replies. The current service is still running.".into(),
+        ));
+    }
     // Exchange identities without any descriptors while the incumbent owns state. Wait for
     // the successor to accept the predecessor's channel before transferring anything.
     write_msg(
@@ -494,6 +449,16 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         return Err(abort(
             &mut child,
             "successor does not preserve grant-owned work".into(),
+        ));
+    }
+    if sessions
+        .iter()
+        .any(|s| s.get("command_reporting").is_some())
+        && hello["command_reporting"] != true
+    {
+        return Err(abort(
+            &mut child,
+            "successor does not preserve shell reporting".into(),
         ));
     }
     // The compatibility probe is complete while this process still owns state. Only now may a
@@ -685,7 +650,8 @@ pub fn preflight(hs: &Path) -> anyhow::Result<PendingAdoption> {
         &mut conn,
         &json!({"hello": SCHEMA, "channel": seyal_client::channel::DIR,
             "protocol": crate::proto::VERSION,
-            "grant_work": true, "managed_service": managed::enabled()}),
+            "grant_work": true, "command_reporting": true, "agent_receipts": true,
+            "task_reply_parents": true, "managed_service": managed::enabled()}),
     )?;
     // This offer carries no descriptors, so a wrong-channel predecessor is refused before
     // the successor accepts custody of any PTY.
@@ -770,7 +736,14 @@ pub fn adopt_pending(rt: &Arc<Runtime>, pending: PendingAdoption) -> Result<Unix
             cols,
             rows,
             replay.as_bytes(),
-            s["generation"].as_u64().unwrap_or(0),
+            (
+                s["generation"].as_u64().unwrap_or(0),
+                s.get("command_reporting")
+                    .cloned()
+                    .map(serde_json::from_value)
+                    .transpose()
+                    .map_err(|_| fail(&mut conn, "invalid shell reporting state".into()))?,
+            ),
             s["login_shell"].as_bool().unwrap_or(false),
             endpoint_from_wire(
                 s,
@@ -797,6 +770,19 @@ pub fn adopt_pending(rt: &Arc<Runtime>, pending: PendingAdoption) -> Result<Unix
             .ok_or_else(|| fail(&mut conn, "pane grant receipt is missing".into()))?,
     )
     .map_err(|_| fail(&mut conn, "pane grant receipt is invalid".into()))?;
+    // The ids held for hidden agents travel with them (an older predecessor sends none, and
+    // the receipts of their tokens then refuse the handoff as before).
+    if let Some(held) = msg["held_panes"].as_array() {
+        let mut model = rt.model.locked();
+        for row in held.iter().take(adopted.len()) {
+            if let (Some(session), Some(pane)) = (row["session"].as_str(), row["pane"].as_str())
+                && adopted.iter().any(|a| a == session)
+                && pane.len() <= 24
+            {
+                model.adopt_held(session, pane);
+            }
+        }
+    }
     let bindings = token_bindings(rt, &adopted);
     rt.tokens()
         .validate_pane_handoff(&pane_grants, &bindings)
@@ -839,7 +825,9 @@ fn token_bindings(rt: &Runtime, sessions: &[String]) -> Vec<(String, Option<Stri
                 .panes
                 .iter()
                 .find(|pane| pane.session == session.as_str())
-                .map(|pane| pane.id.clone());
+                .map(|pane| pane.id.clone())
+                // A hidden agent keeps the id held for it; its token names that id.
+                .or_else(|| model.reserved_pane(session).map(str::to_owned));
             (session.clone(), pane)
         })
         .collect()
@@ -911,7 +899,7 @@ impl Runtime {
         cols: u16,
         rows: u16,
         replay: &[u8],
-        generation: u64,
+        handoff: (u64, Option<crate::session::ReportingHandoff>),
         login_shell: bool,
         metadata: SessMeta,
     ) -> Result<(), ErrorBody> {
@@ -929,7 +917,7 @@ impl Runtime {
             pid,
             (cols, rows),
             replay,
-            generation,
+            handoff,
             start,
             move || {
                 bell.ring();
@@ -950,490 +938,4 @@ impl Runtime {
 }
 
 #[cfg(test)]
-mod endpoint_tests {
-    use super::*;
-
-    #[test]
-    fn a_reported_handoff_verification_mismatch_cannot_advance_to_takeover() {
-        let rt = Runtime::new();
-        let created = rt
-            .call("pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 60"]}))
-            .unwrap();
-        let id = created["session"].as_str().unwrap();
-        let session = rt.session(id).unwrap();
-        let (pid, _) = session.pids();
-        let offer = |generation| json!({"sessions": [{"session": id, "pid": pid, "generation": generation}]});
-        let before = session.generation();
-        let matched = super::super::handoff::verify(&rt, &offer(before), false);
-        assert!(check_verification(Some(&matched), false).is_ok());
-        let ahead = super::super::handoff::verify(&rt, &offer(before + 100), false);
-        assert_eq!(ahead["sessions"][0]["attached_to_same_pid"], true);
-        assert_eq!(ahead["sessions"][0]["output_continues"], false);
-        assert!(check_verification(Some(&ahead), false).is_err());
-        assert!(
-            check_verification(None, false).is_ok(),
-            "a compatible peer without a continuity report"
-        );
-        assert!(check_verification(Some(&json!({"verdict": "no_sessions"})), true).is_ok());
-        assert!(check_verification(Some(&json!({"verdict": "no_sessions"})), false).is_err());
-        let _ = rt.shutdown(Duration::from_secs(1));
-    }
-
-    #[test]
-    fn only_v5_with_exact_history_clearance_and_channel_is_accepted() {
-        let valid = json!({"schema":SCHEMA,"daemon":{"protocol":crate::proto::VERSION,"channel":seyal_client::channel::DIR},
-            "history":{"cleared":[],"cleared_through":0,"others":{}}});
-        assert!(check_compat(&valid).is_ok());
-        let rt = Runtime::new();
-        let actual = json!({"schema":SCHEMA,"daemon":{"protocol":crate::proto::VERSION,"channel":seyal_client::channel::DIR},"history":super::super::restore::history_to_wire(&rt)});
-        assert!(check_compat(&actual).is_ok());
-        for schema in [
-            "seyal.handoff.live/1",
-            "seyal.handoff.live/2",
-            "seyal.handoff.live/3",
-            "seyal.handoff.live/4",
-        ] {
-            let mut old = valid.clone();
-            old["schema"] = json!(schema);
-            assert!(check_compat(&old).unwrap_err().contains("schema"));
-        }
-        let mut missing = valid.clone();
-        missing.as_object_mut().unwrap().remove("history");
-        assert!(check_compat(&missing).is_err());
-        let mut wrong_channel = valid.clone();
-        wrong_channel["daemon"]["channel"] = json!("other");
-        assert!(
-            check_compat(&wrong_channel)
-                .unwrap_err()
-                .contains("channel mismatch")
-        );
-        wrong_channel["daemon"]
-            .as_object_mut()
-            .unwrap()
-            .remove("channel");
-        assert!(
-            check_compat(&wrong_channel)
-                .unwrap_err()
-                .contains("channel mismatch")
-        );
-        let mut malformed = valid;
-        malformed["history"]["cleared_ranges"] = json!([[3, 2]]);
-        assert!(check_compat(&malformed).is_err());
-    }
-
-    fn meta(endpoint: Value, host: Option<&str>) -> SessMeta {
-        let mut s = json!({"session": "s1", "endpoint": endpoint});
-        if let Some(h) = host {
-            s["host"] = json!(h);
-        }
-        endpoint_from_wire(&s, SessMeta::default())
-    }
-
-    #[test]
-    fn a_handoff_hello_requires_the_same_native_protocol() {
-        let mut hello = json!({"hello": SCHEMA, "channel": seyal_client::channel::DIR});
-        assert!(check_peer(&hello, "hello", "successor").is_err());
-        hello["protocol"] = json!({"unexpected": "fixture"});
-        assert!(check_peer(&hello, "hello", "successor").is_err());
-        hello["protocol"] = json!(0);
-        assert!(
-            check_peer(&hello, "hello", "successor")
-                .unwrap_err()
-                .to_string()
-                .contains("protocol mismatch")
-        );
-        hello["protocol"] = json!(crate::proto::VERSION);
-        assert!(check_peer(&hello, "hello", "successor").is_ok());
-    }
-
-    #[test]
-    fn old_predecessors_are_refused_before_runtime_adoption() {
-        let path = std::env::temp_dir().join(format!(
-            "seyal-handoff-compat-{}-{}.sock",
-            std::process::id(),
-            crate::security::token::random_hex(6).unwrap()
-        ));
-        let listener = UnixListener::bind(&path).unwrap();
-        let peer = std::thread::spawn(move || {
-            let (mut conn, _) = listener.accept().unwrap();
-            let hello = read_msg(&mut conn).unwrap();
-            assert_eq!(hello["hello"], SCHEMA);
-            assert_eq!(hello["protocol"], crate::proto::VERSION);
-            write_msg(
-                &mut conn,
-                &json!({"schema":"seyal.handoff.live/1", "daemon":{"protocol":crate::proto::VERSION,"channel":seyal_client::channel::DIR}, "sessions":[]}),
-            )
-            .unwrap();
-            read_msg(&mut conn).unwrap()
-        });
-        assert!(preflight(&path).is_err());
-        assert!(peer.join().unwrap()["error"].as_str().is_some());
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[test]
-    fn wrong_channel_predecessor_never_receives_ready() {
-        let path = std::env::temp_dir().join(format!(
-            "seyal-handoff-channel-{}-{}.sock",
-            std::process::id(),
-            crate::security::token::random_hex(6).unwrap()
-        ));
-        let listener = UnixListener::bind(&path).unwrap();
-        let peer = std::thread::spawn(move || {
-            let (mut conn, _) = listener.accept().unwrap();
-            let hello = read_msg(&mut conn).unwrap();
-            assert_eq!(hello["channel"], seyal_client::channel::DIR);
-            write_msg(&mut conn, &json!({"schema": SCHEMA, "channel": "other"})).unwrap();
-            read_msg(&mut conn).unwrap()
-        });
-        assert!(preflight(&path).is_err());
-        let refusal = peer.join().unwrap();
-        assert!(
-            refusal["error"]
-                .as_str()
-                .unwrap()
-                .contains("channel mismatch")
-        );
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[test]
-    fn wrong_channel_successor_fails_the_hello() {
-        let hello = json!({"hello": SCHEMA, "channel": "other"});
-        assert!(
-            check_peer(&hello, "hello", "successor")
-                .unwrap_err()
-                .to_string()
-                .contains("channel mismatch")
-        );
-    }
-
-    #[test]
-    fn a_successor_requires_the_predecessors_release_acknowledgment() {
-        let (mut successor, mut peer) = UnixStream::pair().unwrap();
-        let peer = std::thread::spawn(move || {
-            let frame = read_msg(&mut peer).unwrap();
-            assert_eq!(frame["serving"], true);
-            write_msg(&mut peer, &json!({"release": false})).unwrap();
-        });
-        assert!(!serving(&mut successor));
-        peer.join().unwrap();
-    }
-
-    #[test]
-    fn a_successor_accepts_only_a_positive_release_acknowledgment() {
-        let (mut successor, mut peer) = UnixStream::pair().unwrap();
-        let peer = std::thread::spawn(move || {
-            assert_eq!(read_msg(&mut peer).unwrap()["serving"], true);
-            write_msg(&mut peer, &json!({"release": true})).unwrap();
-        });
-        assert!(serving(&mut successor));
-        peer.join().unwrap();
-    }
-
-    /// An adopted terminal starts with the configured cursor, and a shape its program chooses
-    /// stays until the program resets it. A socket stands in for the terminal.
-    #[test]
-    fn an_adopted_session_starts_with_the_configured_cursor() {
-        use std::os::unix::process::CommandExt;
-        let rt = Runtime::new();
-        for (key, value) in [
-            ("term.cursor_style", json!("underline")),
-            ("term.cursor_blink", json!(false)),
-        ] {
-            rt.call("settings.set", json!({"key": key, "value": value}))
-                .unwrap();
-        }
-        let mut child = std::process::Command::new("sleep")
-            .arg("30")
-            .process_group(0)
-            .spawn()
-            .unwrap();
-        let (theirs, mut ours) = UnixStream::pair().unwrap();
-        let pid = i32::try_from(child.id()).unwrap();
-        rt.adopt_session(
-            "s1",
-            theirs.into(),
-            pid,
-            80,
-            24,
-            b"",
-            0,
-            false,
-            SessMeta::default(),
-        )
-        .unwrap();
-        rt.sessions
-            .locked()
-            .get("s1")
-            .unwrap()
-            .activate_after_handoff();
-        let mut shown = |bytes: &str, marker: &str| {
-            ours.write_all(bytes.as_bytes()).unwrap();
-            let waited = rt
-                .call(
-                    "session.wait",
-                    json!({"session": "s1", "contains": marker, "timeout_ms": 30000}),
-                )
-                .unwrap();
-            assert_eq!(waited["matched"], true, "no {marker}: {}", waited["text"]);
-            let v = rt.call("session.screen", json!({"session": "s1"})).unwrap();
-            (v["cursor_style"].clone(), v["cursor_blink"].clone())
-        };
-        assert_eq!(shown("FIRST", "FIRST"), (json!("underline"), json!(false)));
-        assert_eq!(shown("\x1b[5 qOWN", "OWN"), (json!("bar"), json!(true)));
-        assert_eq!(
-            shown("\x1b[0 qBACK", "BACK"),
-            (json!("underline"), json!(false))
-        );
-        drop(ours);
-        let _ = child.kill();
-        let _ = child.wait();
-        let _ = rt.shutdown(std::time::Duration::from_secs(1));
-    }
-
-    /// #667: a pane taken over by a new service is drawn in the configured theme, as a new pane
-    /// is, and a colour its own program sets still wins.
-    #[test]
-    fn an_adopted_session_starts_with_the_configured_theme() {
-        use std::os::unix::process::CommandExt;
-        let rt = Runtime::new();
-        rt.call(
-            "settings.set",
-            json!({"key": "term.theme", "value": "porcelain"}),
-        )
-        .unwrap();
-        let light = crate::engine::api::Theme::seyal_light();
-        let mut child = std::process::Command::new("sleep")
-            .arg("30")
-            .process_group(0)
-            .spawn()
-            .unwrap();
-        let (theirs, mut ours) = UnixStream::pair().unwrap();
-        rt.adopt_session(
-            "s1",
-            theirs.into(),
-            i32::try_from(child.id()).unwrap(),
-            80,
-            24,
-            b"$ ",
-            0,
-            false,
-            SessMeta::default(),
-        )
-        .unwrap();
-        let session = rt.session("s1").unwrap();
-        session.activate_after_handoff();
-        let mut shown = |bytes: &str, marker: &str| {
-            ours.write_all(bytes.as_bytes()).unwrap();
-            let waited = rt
-                .call(
-                    "session.wait",
-                    json!({"session": "s1", "contains": marker, "timeout_ms": 30000}),
-                )
-                .unwrap();
-            assert_eq!(waited["matched"], true, "no {marker}: {}", waited["text"]);
-            session.snapshot().screen.background
-        };
-        assert_eq!(shown("FIRST", "FIRST"), light.background);
-        assert_eq!(
-            shown("\x1b]11;#102030\x07OWN", "OWN"),
-            crate::engine::api::Rgb(0x10, 0x20, 0x30)
-        );
-        assert_eq!(shown("\x1b]111\x07BACK", "BACK"), light.background);
-        drop(ours);
-        let _ = child.kill();
-        let _ = child.wait();
-        let _ = rt.shutdown(std::time::Duration::from_secs(1));
-    }
-
-    /// CONN-004: a pane's environment label survives the handoff; a bad one is dropped.
-    #[test]
-    fn the_environment_label_travels_with_the_session() {
-        let mut out = json!({});
-        let labelled = SessMeta {
-            environment: Some("prod".into()),
-            ..Default::default()
-        };
-        endpoint_to_wire(Some(&labelled), &mut out);
-        assert_eq!(out["environment"], "prod");
-        let back = endpoint_from_wire(&out, SessMeta::default());
-        assert_eq!(back.environment.as_deref(), Some("prod"));
-        let bad = json!({"endpoint": "local", "environment": "Prod!"});
-        assert_eq!(
-            endpoint_from_wire(&bad, SessMeta::default()).environment,
-            None
-        );
-    }
-
-    #[test]
-    fn the_handoff_message_says_where_each_session_runs() {
-        let mut out = json!({});
-        endpoint_to_wire(Some(&SessMeta::default()), &mut out);
-        assert_eq!(out, json!({"endpoint": "local"}));
-        let remote = SessMeta {
-            host: Some("me@a.example".into()),
-            ..Default::default()
-        };
-        let mut out = json!({});
-        endpoint_to_wire(Some(&remote), &mut out);
-        assert_eq!(out, json!({"endpoint": "remote", "host": "me@a.example"}));
-        // No launch metadata: not known to be this machine.
-        let mut out = json!({});
-        endpoint_to_wire(None, &mut out);
-        assert_eq!(out, json!({"endpoint": "unknown"}));
-        let unknown = SessMeta {
-            endpoint_unknown: true,
-            ..Default::default()
-        };
-        let mut out = json!({});
-        endpoint_to_wire(Some(&unknown), &mut out);
-        assert_eq!(
-            out["endpoint"], "unknown",
-            "a second handoff keeps it unknown"
-        );
-    }
-
-    #[test]
-    fn the_successor_takes_only_an_explicit_local_as_this_machine() {
-        let local = meta(json!("local"), None);
-        assert!(!local.off_this_machine() && local.endpoint() == "local");
-        let remote = meta(json!("remote"), Some("me@a.example"));
-        assert_eq!(remote.host.as_deref(), Some("me@a.example"));
-        assert_eq!(remote.endpoint(), "remote");
-        // An older predecessor sends no endpoint; a remote one without a usable host, or a word
-        // this build does not know, is just as unknown.
-        for (endpoint, host) in [
-            (Value::Null, None),
-            (json!("remote"), None),
-            (json!("remote"), Some("-oProxyCommand=x")),
-            (json!("elsewhere"), None),
-        ] {
-            let m = meta(endpoint.clone(), host);
-            assert!(m.endpoint_unknown && m.off_this_machine(), "{endpoint}");
-            assert_eq!(m.endpoint(), "unknown");
-            assert!(m.host.is_none());
-        }
-    }
-
-    #[test]
-    fn sidebar_agent_rows_use_the_sessions_known_host_or_unknown() {
-        let rt = Runtime::new();
-        let agent = rt
-            .call(
-                "agent.start",
-                json!({"name": "worker", "kind": "standin", "placement": "tab",
-                "argv": ["/bin/sh", "-c", "sleep 30"]}),
-            )
-            .unwrap();
-        let session = agent["session"].as_str().unwrap();
-        rt.call(
-            "settings.set",
-            json!({"key": "ui.sidebar_row", "value": "{host}"}),
-        )
-        .unwrap();
-        let agent_host = || {
-            let sidebar = rt.call("sidebar.rows", json!({})).unwrap();
-            sidebar["rows"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|row| row["kind"] == "agent" && row["id"] == "worker")
-                .unwrap()["text"]
-                .clone()
-        };
-
-        assert_eq!(agent_host(), "local");
-        rt.st
-            .meta
-            .locked()
-            .get_mut(session)
-            .unwrap()
-            .endpoint_unknown = true;
-        assert_eq!(agent_host(), "unknown");
-
-        {
-            let mut metadata = rt.st.meta.locked();
-            let record = metadata.get_mut(session).unwrap();
-            record.endpoint_unknown = false;
-            record.host = Some("build-box".into());
-        }
-        assert_eq!(agent_host(), "build-box");
-        let _ = rt.shutdown(std::time::Duration::from_secs(1));
-    }
-
-    /// An adopted pane whose location is unknown is never shown, inspected or grouped as local.
-    #[test]
-    fn an_unknown_endpoint_is_not_local_anywhere_core_decides() {
-        let rt = Runtime::new();
-        let local = rt
-            .call("pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 30"]}))
-            .unwrap();
-        let other = rt
-            .call("pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 30"]}))
-            .unwrap();
-        let (sid, pane) = (
-            other["session"].as_str().unwrap().to_owned(),
-            other["pane"].as_str().unwrap().to_owned(),
-        );
-        rt.st.meta.locked().get_mut(&sid).unwrap().endpoint_unknown = true;
-
-        let state = rt.call("panel.state", json!({})).unwrap();
-        let row = |p: &str| {
-            state["rows"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|r| r["pane"] == p)
-                .cloned()
-                .unwrap()
-        };
-        let unknown = row(&pane);
-        assert_eq!(unknown["endpoint"], "unknown", "{unknown}");
-        assert!(unknown["host"].is_null() && unknown["repo"].is_null());
-        assert!(unknown["process"].is_null(), "no local process read");
-        assert_eq!(unknown["identity"]["connection"], "unknown");
-        assert_ne!(unknown["identity"]["cwd_source"], "process");
-        assert!(row(local["pane"].as_str().unwrap())["endpoint"].is_null());
-
-        let list = rt.call("session.list", json!({})).unwrap();
-        let listed = list
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|r| r["session"] == sid.as_str());
-        assert_eq!(listed.unwrap()["endpoint"], "unknown");
-        assert!(rt.inherited_cwd(&pane).is_none());
-        rt.call(
-            "settings.set",
-            json!({"key": "term.title_template", "value": "{host}"}),
-        )
-        .unwrap();
-        let titles = rt.call("pane.titles", json!({})).unwrap();
-        let title = |p: &str| {
-            titles
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|t| t["pane"] == p)
-                .unwrap()["title"]
-                .clone()
-        };
-        assert_eq!(title(&pane), "unknown", "the {{host}} title is never local");
-        assert_eq!(title(local["pane"].as_str().unwrap()), "local");
-
-        // A broadcast that reaches it asks first and names it.
-        for p in [local["pane"].as_str().unwrap(), pane.as_str()] {
-            rt.call("pane.multifocus", json!({"pane": p, "selected": true}))
-                .unwrap();
-        }
-        let w = rt
-            .call("pane.broadcast_text", json!({"text": "uptime"}))
-            .unwrap();
-        assert_eq!(w["needs_confirm"], true, "{w}");
-        let reasons = w["reasons"].to_string();
-        assert!(reasons.contains("unknown_location") && reasons.contains("multi_host"));
-        assert!(w["hosts"].to_string().contains("unknown location"), "{w}");
-        let _ = rt.shutdown(std::time::Duration::from_secs(1));
-    }
-}
+mod endpoint_tests;

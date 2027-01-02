@@ -100,8 +100,10 @@ use super::kit::{Weight, text_width, text_width_w};
 const BUTTON_HEIGHT: f32 = super::icon_metrics::WORKSPACE_BUTTON_HEIGHT;
 const ORB: f32 = super::icon_metrics::ORB;
 const NAME_SIZE: f32 = 13.0;
-const HOST_SIZE: f32 = 11.0;
+const HOST_SIZE: f32 = 12.0;
 const PIP: f32 = 16.0;
+/// Room at the right end of the button for the chevron and a clear gap before the name.
+const CHEVRON_ROOM: f32 = 21.0;
 
 /// The button's rect at `x`, sized to the workspace name within `max_width`.
 pub(super) fn button_rect(app: &App, colors: ChromeColors, x: f32, max_width: f32) -> UiRect {
@@ -114,7 +116,7 @@ pub(super) fn button_rect(app: &App, colors: ChromeColors, x: f32, max_width: f3
         + super::icon_metrics::TILE_LABEL_GAP
         + text_width_w(name, NAME_SIZE, Weight::Semibold).max(text_width(LOCAL_HOST, HOST_SIZE))
         + if others > 0 { PIP + 8.0 } else { 0.0 }
-        + 20.0;
+        + CHEVRON_ROOM;
     [
         x,
         (super::scene::TITLE_HEIGHT - BUTTON_HEIGHT) * 0.5,
@@ -204,23 +206,15 @@ pub(super) fn draw_button(scene: &mut UiScene, app: &App, rect: UiRect, colors: 
     orb(scene, [x + 8.0 + ORB * 0.5, y + h * 0.5], ORB, color);
     let text_x = x + 8.0 + ORB + super::icon_metrics::TILE_LABEL_GAP;
     let others = other_waiting(&entries);
-    let trailing = 20.0 + if others > 0 { PIP + 8.0 } else { 0.0 };
+    let trailing = CHEVRON_ROOM + if others > 0 { PIP + 8.0 } else { 0.0 };
     let text_w = (w - (text_x - x) - trailing).max(0.0);
     chrome::name_label(
         scene,
-        [text_x, y + 1.0, text_w, NAME_SIZE + 4.0],
+        [text_x, y, text_w, h],
         active.map_or(super::DEFAULT_WORKSPACE_NAME, |e| e.name.as_str()),
         NAME_SIZE,
         colors.text,
         true,
-    );
-    chrome::label(
-        scene,
-        [text_x, y + NAME_SIZE + 4.0, text_w, HOST_SIZE + 3.0],
-        LOCAL_HOST,
-        HOST_SIZE,
-        tokens::text_secondary(colors.dark),
-        false,
     );
     if others > 0 {
         let _ = pip(scene, [x + w - trailing + 4.0, y + h * 0.5], others, colors);
@@ -334,8 +328,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     kit::filter_field(
         scene,
         d.field,
-        &app.query,
-        &app.preedit,
+        app.query_line(true),
         "Filter or create\u{2026}",
         colors,
     );
@@ -576,6 +569,12 @@ mod tests {
         let [x, y, w, h] = d.footer[0].0;
         assert_eq!(d.hit([x + w * 0.5, y + h * 0.5]), Some(Target::New));
         assert!(d.panel[1] > 0.0 && d.panel[3] > 0.0);
+    }
+
+    #[test]
+    fn the_chevron_keeps_a_gap_from_the_workspace_name() {
+        // The chevron spans 4 to the left of its centre, 11 from the right edge.
+        const { assert!(CHEVRON_ROOM - (11.0 + 4.0) >= 5.0) };
     }
 
     #[test]

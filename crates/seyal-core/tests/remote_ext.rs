@@ -16,6 +16,17 @@ use seyal_core::{client::Client, runtime::Runtime, server};
 
 const FAKE_SSH: &str = include_str!("remote_ext/fake_ssh.sh");
 
+/// A port nothing listens on, never the same one twice in a run. It comes from a range the system
+/// gives to no program that asks for just any port, so none can take it before the test uses it.
+fn free_port() -> u16 {
+    use std::sync::atomic::{AtomicU16, Ordering};
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    (0..2_000)
+        .map(|_| 30_000 + NEXT.fetch_add(1, Ordering::Relaxed) % 2_000)
+        .find(|port| std::net::TcpListener::bind(("127.0.0.1", *port)).is_ok())
+        .expect("a free port")
+}
+
 const FAKE_SEYALCTL: &str = r#"#!/bin/sh
 case "$1" in
   core.info) echo '{"protocol":1,"min_protocol":1,"version":"x","features":[]}';;
@@ -299,22 +310,22 @@ fn forwards_default_to_loopback_conflict_and_clean_up_on_disconnect() {
         p
     };
     assert_eq!(
-        code(&r, "forward.open", req(48001, json!({}))),
+        code(&r, "forward.open", req(28001, json!({}))),
         "not_connected"
     );
     ok(&r, "host.connect", json!({"host_id": h}));
-    let f = ok(&r, "forward.open", req(48001, json!({})));
-    assert_eq!(f["listen"], "127.0.0.1:48001");
+    let f = ok(&r, "forward.open", req(28001, json!({})));
+    assert_eq!(f["listen"], "127.0.0.1:28001");
     assert_eq!(f["exposed"], false);
     assert!(
         log_lines(host)
             .iter()
-            .any(|l| l.contains("-O forward -L 127.0.0.1:48001:127.0.0.1:3000"))
+            .any(|l| l.contains("-O forward -L 127.0.0.1:28001:127.0.0.1:3000"))
     );
-    assert_eq!(code(&r, "forward.open", req(48001, json!({}))), "conflict");
-    let _busy = std::net::TcpListener::bind(("127.0.0.1", 48002)).unwrap();
+    assert_eq!(code(&r, "forward.open", req(28001, json!({}))), "conflict");
+    let _busy = std::net::TcpListener::bind(("127.0.0.1", 28002)).unwrap();
     assert_eq!(
-        code(&r, "forward.open", req(48002, json!({}))),
+        code(&r, "forward.open", req(28002, json!({}))),
         "port_in_use"
     );
     assert_eq!(
@@ -325,11 +336,11 @@ fn forwards_default_to_loopback_conflict_and_clean_up_on_disconnect() {
         code(
             &r,
             "forward.open",
-            req(48003, json!({"target_host": "a;b"}))
+            req(28003, json!({"target_host": "a;b"}))
         ),
         "invalid_params"
     );
-    let wide = ok(&r, "forward.open", req(48004, json!({"expose": true})));
+    let wide = ok(&r, "forward.open", req(28004, json!({"expose": true})));
     assert_eq!(wide["exposed"], true);
     assert!(
         wide["note"]
@@ -761,15 +772,15 @@ fn no_agent_x11_or_port_forwarding_unless_the_profile_asks_and_forwards_are_expl
     let f = ok(
         &r,
         "forward.open",
-        json!({"host_id": h, "direction": "local", "listen_port": 48411, "target_port": 3000}),
+        json!({"host_id": h, "direction": "local", "listen_port": 28411, "target_port": 3000}),
     );
-    assert_eq!(f["listen"], "127.0.0.1:48411");
+    assert_eq!(f["listen"], "127.0.0.1:28411");
     let fl: Vec<String> = log_lines("plain.ok")
         .into_iter()
         .filter(|l| l.contains("-O forward"))
         .collect();
     assert_eq!(fl.len(), 1, "{fl:?}");
-    assert!(fl[0].contains("-L 127.0.0.1:48411:127.0.0.1:3000"));
+    assert!(fl[0].contains("-L 127.0.0.1:28411:127.0.0.1:3000"));
     assert!(!fl[0].contains("ClearAllForwardings") && fl[0].contains("-x"));
     // ...and it never reads the user's ssh config, whose LocalForward/RemoteForward/DynamicForward
     // entries `ssh -O forward` would otherwise request too. A look at the held connection reads
@@ -1582,12 +1593,7 @@ fn ctl_path_of(host: &str) -> PathBuf {
 fn a_reconnect_reopens_auto_start_forwards_after_a_silent_drop() {
     let (r, _d) = rt_in("reconn-auto");
     let h = add(&r, "as", "reconn.ok", json!({}));
-    // A port that is free now: a fixed one can be taken by any connection on the machine.
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = free_port();
     ok(
         &r,
         "forward.rule_add",

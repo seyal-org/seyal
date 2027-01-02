@@ -65,6 +65,7 @@ The first table lists each action that can touch a remote machine and exactly wh
 | `host.copy_from` | runs this command | `head -c <n> '<path>' \| <sha256> and cat '<path>' \| <sha256>` | to resume, and to verify |
 | `host.copy_from` | runs this command | `tail -c +<offset> '<remote_path>' \| head -c <n>` | each chunk |
 | `remote.open_session` | interactive login shell | `ssh -tt [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -a\|-A [-o ServerAliveInterval=<n>] -- <dest>` |  |
+| `closed.reopen` | interactive login shell | `ssh -tt [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -a\|-A [-o ServerAliveInterval=<n>] -- <dest>` | Reconnect an ended pane to its saved host, after a person confirms. **Not in release 1.0.0.** |
 | `remote.open_typed` | interactive login shell | `ssh <your words>` | the ssh command line the person typed or pasted, run in a pane; nothing is added, and only a leading `~/` of a `-F` or `-E` file is written out in full. With typed_id: `ssh [-p <port>] [-l <user>] [-i <identity>] [-F <file>] [-J <jump>] [-o HostName=<name>] -- <host>`, from the fields kept of a remembered typed host |
 | `remote.reopen_session` | interactive login shell | `ssh -tt [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -a\|-A [-o ServerAliveInterval=<n>] -- <dest>` | Reconnect: the saved host of the pane, again in that pane |
 | `host.install_key` | interactive login shell | `ssh-copy-id -i <key.pub> [-F <file>] [-p <port>] [-o IdentityFile=<identity>] [-o IdentitiesOnly=yes] [-o ProxyJump=<jump>] <dest>` | only with confirm:true, after the preview showed this command; in a pane, so the password prompt reaches you; adds the key to ~/.ssh/authorized_keys unless it is already there |
@@ -80,6 +81,8 @@ The first table lists each action that can touch a remote machine and exactly wh
 
 | Action | Reaches the host through | When |
 |---|---|---|
+| `closed.reopen_last` | `closed.reopen` | same confirmation for the newest item. **Not in release 1.0.0.** |
+| `edit.undo` | `closed.reopen` | when undoing a close that needs to reconnect. **Not in release 1.0.0.** |
 | `remote.open_url` | `forward.open` | a URL on a saved host: opens a loopback forward |
 | `forward.rule_remove` | `forward.close` | the removed rule's forward, when it is open |
 | `remote.fetch_open` | `host.copy_from` | downloads the file, then opens it here |
@@ -113,7 +116,9 @@ Each call of an action in the first table is kept in a local record you can read
 
 ### Kubernetes
 
-Kubernetes actions are separate from the ssh table above, because they run your own `kubectl` on this computer. Listing contexts (`kubectl config view`) reads local files and never calls a cluster. Four actions do reach a cluster, each only when you or an agent you granted call it: `kube.pods` runs `kubectl get pods` once, and `kube.exec_pane`, `kube.logs_pane` and `kube.port_forward` open a pane running `kubectl exec`, `logs` or `port-forward` with an explicit context and namespace. A port forward listens on this computer only and ends when its pane closes or the grant that opened it is revoked. Each call is kept in the same local record as the ssh actions, with the kubectl command that ran. A context with a protected label needs a grant issued with `"protected":true`, like a protected host. See [Pods](/terminal/connecting-machines/#pods).
+Kubernetes actions are separate from the ssh table above, because they run your own `kubectl` on this computer. Listing contexts (`kubectl config view`) reads local files and never calls a cluster. Four actions do reach a cluster, each only when you or an agent you granted call it: `kube.pods` runs `kubectl get pods` once, and `kube.exec_pane`, `kube.logs_pane` and `kube.port_forward` open a pane running `kubectl exec`, `logs` or `port-forward` with an explicit context and namespace. A port forward listens on this computer only and ends when its pane closes or the grant that opened it is revoked. Each call is kept in the same local record as the ssh actions, with the kubectl command that ran. A context with a protected label needs a grant issued with `"protected":true`, like a protected host. See [Pods](/terminal/kubernetes/#pods).
+
+**Not in release 1.0.0.** `kube.namespaces` runs `kubectl get namespaces` once for the named context. Listing is read-only and uses the same grant checks and local activity record as `kube.pods`. If Kubernetes refuses the list, the action returns `namespaces_forbidden` and you can still type the namespace in Connections.
 
 ## Protected targets
 

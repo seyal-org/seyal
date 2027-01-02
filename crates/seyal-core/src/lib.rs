@@ -141,3 +141,5 @@ runtime_modules! {
     pub mod work_cli;
     mod work_review;
 }
+#[cfg(feature = "runtime")]
+pub(crate) mod workflows;

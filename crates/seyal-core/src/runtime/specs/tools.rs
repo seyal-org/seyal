@@ -85,7 +85,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
         name: "agent.task",
         description: "Give a task to an existing agent (to), a new one of any kind (new: {kind|argv, name?, placement?, cwd?, worktree?}) or the same agent as an earlier task (thread). The worker uses its own visible pane by default or a declared ACP driver. A new child never takes focus unless asked. Delivered when the agent is idle and nobody types there. Concurrent writers in one owning folder are refused with shared_writer; choose access:read, worktree:true, or share:true. after: [tasks] holds it until those are done; context.results attaches their results; reply result|turn; verify {command, timeout_secs} runs against a content-addressed snapshot after its turn; close never|when_clean; deadline_secs. Optional request_id makes retries of this exact call return the same task without repeating effects. Returns {task, run_id}; read it with agent.await",
         scope: "control",
-        params: "{to?:string, new?:object, thread?:string, task:string, request_id?:string, expected_target_identity?:[integer,integer], access?:read|write, worktree?:boolean, share?:boolean, driver?:pty|acp|auto, context?:object, after?:[string], reply?:result|turn|auto, verify?:object, close?:never|when_clean, deadline_secs?:integer, delivery_timeout_secs?:integer, wake?:boolean, from?:string}",
+        params: "{to?:string, new?:object, thread?:string, task:string, title?:string, request_id?:string, expected_target_identity?:[integer,integer], access?:read|write, worktree?:boolean, share?:boolean, driver?:pty|acp|auto, context?:object, after?:[string], reply?:result|turn|auto, verify?:object, close?:never|when_clean, deadline_secs?:integer, delivery_timeout_secs?:integer, wake?:boolean, from?:string}",
     },
     ActionSpec {
         name: "agent.await",
@@ -104,6 +104,18 @@ pub(super) const SPECS: &[ActionSpec] = &[
         description: "Stop a task and, with tree (default), everything its agent started, children first. Each answer distinguishes an interrupt request from confirmation that the same worker became idle or ended. Pending approvals are left for an authorized person",
         scope: "control",
         params: "{task:string, tree?:boolean}",
+    },
+    ActionSpec {
+        name: "agent.task_start_now",
+        description: "Deliver a task that waits for other tasks, or that stopped only because one of them failed, without waiting for them. Names the exact task and its run. Allowed for a person and for the caller who gave the task",
+        scope: "control",
+        params: "{task:string, run:string}",
+    },
+    ActionSpec {
+        name: "agent.task_retry",
+        description: "Give a failed task again, with the same text, to the same agent, as a new task. Needs the task text Core still holds in memory; after a restart it answers task_text_gone. Allowed for a person and for the caller who gave the task",
+        scope: "control",
+        params: "{task:string, run:string}",
     },
     ActionSpec {
         name: "agent.result",
@@ -143,9 +155,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "changes.get",
-        description: "Observed changes since a baseline or a recorded start: added, modified, deleted, renamed and untracked files, commits made since, what was dirty at the start, bounded diff. With `agent` instead of `path`: the changes of every repository that agent works in (its home first), each without the diff",
+        description: "Observed changes since a baseline or a recorded start, with scoped file attribution where reported. Use agent or run_id to list current changes in the agent's recorded repositories, home first, without diffs. A retained run_id requires full local person access",
         scope: "read",
-        params: "{path?, agent?, baseline?, begin?}",
+        params: "{path?, agent?, run_id?, baseline?, begin?}",
     },
     ActionSpec {
         name: "checkpoint.create",
@@ -233,7 +245,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "approval.run",
-        description: "Redeem an approval once: needs the nonce, the same action and the same params that were approved, before expiry. The grant is spent even if the action fails",
+        description: "Redeem an approval once: needs the nonce, the same action and the same params that were approved, before expiry. A size refusal before an approved Kubernetes or saved-host pane starts leaves the grant available to retry",
         scope: "task",
         params: "{approval, nonce, action, params?}",
     },

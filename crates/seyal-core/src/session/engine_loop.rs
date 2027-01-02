@@ -4,19 +4,25 @@ use super::colors::Cause;
 use super::*;
 use crate::engine::api::{MouseAction, MouseButton};
 
+fn login_shell_is_foreground(
+    login_shell: &std::sync::atomic::AtomicBool,
+    shell_pid: Option<u32>,
+    pty: &crate::lockrank::Ranked<Pty>,
+) -> bool {
+    login_shell.load(std::sync::atomic::Ordering::Acquire)
+        && shell_pid
+            .and_then(|pid| i32::try_from(pid).ok())
+            .is_some_and(|pid| pty.locked().foreground() == Some(pid))
+}
+
 fn recover_local_shell_modes(
     engine: &mut VtEngine,
     login_shell: &std::sync::atomic::AtomicBool,
     shell_pid: Option<u32>,
     pty: &crate::lockrank::Ranked<Pty>,
 ) -> bool {
-    if login_shell.load(std::sync::atomic::Ordering::Acquire)
-        && engine.shell_modes_may_need_recovery()
-        && shell_pid.is_some_and(|pid| {
-            i32::try_from(pid)
-                .ok()
-                .is_some_and(|pid| pty.locked().foreground() == Some(pid))
-        })
+    if engine.shell_modes_may_need_recovery()
+        && login_shell_is_foreground(login_shell, shell_pid, pty)
     {
         return engine.recover_shell_modes();
     }
@@ -36,13 +42,17 @@ pub(super) fn run(
         &crate::pty_input::InputControl,
         &PersonDraft,
     ),
-    (cols, rows, login_shell, shell_pid): (
+    (cols, rows, login_shell, shell_pid, report_key): (
         u16,
         u16,
         std::sync::Arc<std::sync::atomic::AtomicBool>,
         Option<u32>,
+        Option<String>,
     ),
 ) {
+    if let Some(key) = report_key {
+        engine.enable_command_results(key);
+    }
     let mut done = false;
     let mut carried = false;
     let mut pending: Option<Msg> = None;
@@ -106,6 +116,13 @@ pub(super) fn run(
                     }
                     dirty = true;
                 }
+                Msg::CommandReport(payload, received_at) => {
+                    engine.command_report(&payload, received_at);
+                }
+                Msg::ExportCommandResults(reply) => {
+                    let _ = reply.send(engine.command_results_handoff());
+                }
+                Msg::RestoreCommandResults(state) => engine.restore_command_results(state),
                 Msg::LoginShell => {
                     if recover_local_shell_modes(engine, &login_shell, shell_pid, pty) {
                         viewport_changed = true;
@@ -125,7 +142,13 @@ pub(super) fn run(
                     eof = true; // publish now, not after a held-back repaint
                     dirty = true;
                 }
-                Msg::Key(k, option_as_alt, draft_revision) => {
+                Msg::Key(mut k, option_as_alt, draft_revision) => {
+                    if engine.modified_return_at_prompt(&k)
+                        && login_shell_is_foreground(&login_shell, shell_pid, pty)
+                    {
+                        k.mods = Default::default();
+                        k.text = None;
+                    }
                     engine.set_option_as_alt(option_as_alt);
                     let encoded = engine.encode_key(&k);
                     engine.set_option_as_alt(false);
@@ -322,6 +345,17 @@ pub(super) fn run(
                 Msg::Hyperlink(x, y, reply) => {
                     let _ = reply.send(engine.hyperlink_at(x, y).ok().flatten());
                 }
+                Msg::CommandResults(query, reply) => {
+                    let shell_owns_view = shell_pid
+                        .and_then(|pid| i32::try_from(pid).ok())
+                        .is_some_and(|pid| pty.locked().foreground() == Some(pid));
+                    let result = if shell_owns_view {
+                        engine.command_results(query)
+                    } else {
+                        crate::engine::vt::command_results::Reply::Unavailable
+                    };
+                    let _ = reply.send(result);
+                }
                 Msg::Tick => {}
                 Msg::History(back, count, styled, unwrap, reply) => {
                     let _ = reply.send(engine.history_text(back, count, styled, unwrap).ok());
@@ -471,5 +505,12 @@ pub(super) fn run(
         if let Some((reply, result)) = handoff_reply {
             let _ = reply.send(result);
         }
+    }
+}
+
+impl super::Session {
+    /// The live kernel grid, including before the engine publishes its first screen.
+    pub(crate) fn placement_grid(&self) -> Option<(u16, u16)> {
+        self.pty.locked().size()
     }
 }

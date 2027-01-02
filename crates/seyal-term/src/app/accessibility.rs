@@ -3,6 +3,9 @@ use super::*;
 use accesskit::Toggled;
 use seyal_protocol::limits::SETTING_TEXT_BYTES;
 
+#[path = "accessibility/panes.rs"]
+mod panes;
+
 pub(super) struct AccessiblePane {
     pub(super) id: String,
     pub(super) screen: Arc<Screen>,
@@ -16,6 +19,11 @@ pub(super) struct AccessiblePane {
     /// The title of the tab holding the pane.
     pub(super) tab: String,
     pub(super) process_description: Option<String>,
+    /// The previous and next arrows of the agent pager in the header, when it shows one.
+    pub(super) pager: Option<[Rect; 2]>,
+    /// Whether the header's place opens the cluster and namespace menu (`place_menu.rs`): it is
+    /// then a button of its own for a screen reader, with a Click that opens that menu.
+    pub(super) place_menu: bool,
 }
 /// The side panels and the tab strip, as a screen reader sees them.
 #[derive(Clone, Copy)]
@@ -152,6 +160,7 @@ pub(super) enum AccessibleOverlay<'a> {
         enabled: bool,
     },
 }
+#[cfg(test)]
 pub(super) fn accessibility_tree(
     ids: &mut AccessibilityIds,
     panes: &[AccessiblePane],
@@ -161,104 +170,44 @@ pub(super) fn accessibility_tree(
     announcement: &str,
     lists: AccessibleLists<'_>,
 ) -> TreeUpdate {
+    accessibility_tree_with_keys(
+        ids,
+        panes,
+        focused,
+        scale,
+        overlay,
+        announcement,
+        lists,
+        &|_| None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn accessibility_tree_with_keys(
+    ids: &mut AccessibilityIds,
+    panes: &[AccessiblePane],
+    focused: &str,
+    scale: f32,
+    overlay: AccessibleOverlay<'_>,
+    announcement: &str,
+    lists: AccessibleLists<'_>,
+    command_chord: &dyn Fn(super::keys::Command) -> Option<String>,
+) -> TreeUpdate {
     let AccessibleLists { panels, tabs } = lists;
     let root = NodeId::from(0u64);
     let mut nodes = Vec::new();
     let mut children = Vec::new();
     let mut focus = root;
-    // IDs cannot migrate between parents when resize adds terminal rows.
-    ids.panes
-        .retain(|id, _| panes.iter().any(|pane| &pane.id == id));
-    for AccessiblePane {
-        id: name,
-        screen,
-        header,
-        pop_out,
-        zoomed,
-        title,
-        tab,
-        process_description,
-    } in panes
-    {
-        let base = ids.pane_base(name);
-        let pane_id = NodeId::from(base);
-        children.push(pane_id);
-        let mut pane = Node::new(Role::Pane);
-        pane.set_label(format!("Terminal pane {}", safe_text(name, 64)));
-        // Where it is and what state it is in, as words.
-        let mut state = vec![
-            format!("Title {}", safe_text(title, 120)),
-            format!("In tab {}", safe_text(tab, 120)),
-            if name == focused {
-                "Focused"
-            } else {
-                "Not focused"
-            }
-            .to_owned(),
-        ];
-        if *zoomed {
-            state.push("Zoomed".to_owned());
-        }
-        if *pop_out == Some(true) {
-            state.push("Floating above the tiles".to_owned());
-        }
-        if let Some(process) = process_description {
-            state.push(safe_text(process, 160));
-        }
-        pane.set_description(state.join(". "));
-        let row_ids: Vec<_> = (0..screen.rows.len())
-            .map(|row| NodeId::from(base + 1 + row as u64))
-            .collect();
-        let mut pane_children = Vec::new();
-        let mut controls = Vec::new();
-        for ([x, y, w, h], control) in chrome::header_buttons(*header, pop_out.is_some()) {
-            let id = NodeId(base + PANE_CONTROL_ID_OFFSET + control as u64);
-            let mut button = Node::new(Role::Button);
-            button.set_label(control.label_for(*zoomed, *pop_out == Some(true)));
-            button.set_keyboard_shortcut(control.shortcut());
-            button.add_action(Action::Click);
-            let px = |coord: f32| f64::from(coord * scale);
-            button.set_bounds(accesskit::Rect::new(px(x), px(y), px(x + w), px(y + h)));
-            pane_children.push(id);
-            controls.push((id, button));
-        }
-        pane_children.extend(row_ids.iter().copied());
-        pane.set_children(pane_children);
-        nodes.push((pane_id, pane));
-        nodes.extend(controls);
-        for (row_index, (row, row_id)) in screen.rows.iter().zip(row_ids).enumerate() {
-            let mut text = String::new();
-            for cell in row {
-                text.push_str(if cell.text.is_empty() {
-                    " "
-                } else {
-                    &cell.text
-                });
-            }
-            let visible_text = safe_text(text.trim_end(), usize::MAX);
-            let mut run = Node::new(Role::TextRun);
-            run.set_value(visible_text.clone());
-            if name == focused
-                && let Some(cursor) = screen.cursor
-                && cursor.y as usize == row_index
-            {
-                let position = TextPosition {
-                    node: row_id,
-                    // Counted in the text the reader gets, where an escaped character is longer.
-                    character_index: text_index_at_cell(row, cursor.x as usize)
-                        .min(visible_text.chars().count()),
-                };
-                run.set_text_selection(TextSelection {
-                    anchor: position,
-                    focus: position,
-                });
-            }
-            nodes.push((row_id, run));
-        }
-        if name == focused {
-            focus = pane_id;
-        }
-    }
+    panes::add_panes(
+        ids,
+        panes,
+        focused,
+        scale,
+        command_chord,
+        &mut nodes,
+        &mut children,
+        &mut focus,
+    );
     let mut root_node = Node::new(Role::Window);
     root_node.set_label(seyal_client::channel::WINDOW_TITLE);
     match overlay {
@@ -844,7 +793,11 @@ pub(super) fn accessibility_tree(
                 nodes.push((id, node));
                 kids.push(id);
             }
-            focus = focused
+            // The combo keeps the option highlight while its filter takes the text keys.
+            focus = controls
+                .iter()
+                .position(|hit| hit.target == super::settings_sheet::Target::OptionFilter)
+                .or(focused)
                 .and_then(|i| kids.get(i).copied())
                 .unwrap_or(dialog_id);
             // Notices and warnings, so they are heard with the controls they belong to.
@@ -1000,6 +953,11 @@ pub(super) fn accessibility_tree(
                 Some(panels::RunControl::Segment(_)) => Role::Tab,
                 Some(_) => Role::Button,
                 None if row == A11Y_RUN_BACK => Role::Button,
+                None if super::command_results_a11y::owns(*row_id)
+                    || super::waiting_a11y::owns(*row_id) =>
+                {
+                    Role::Button
+                }
                 None => Role::ListItem,
             };
             let mut node = Node::new(role);
@@ -1122,6 +1080,11 @@ pub(super) fn text_index_at_cell(row: &[Cell], cell_index: usize) -> usize {
 // Reserve the upper half of a pane's ID range for header controls so that their
 // identities stay fixed when the terminal resizes and the text rows change.
 pub(super) const PANE_CONTROL_ID_OFFSET: u64 = 1 << 31;
+/// The pager arrows sit after the pane controls in the same id range.
+pub(super) const PAGER_PREVIOUS: u64 = 64;
+pub(super) const PAGER_NEXT: u64 = 65;
+/// The node of a pane's place button, above every header control's id.
+pub(super) const PANE_PLACE_ID_OFFSET: u64 = PANE_CONTROL_ID_OFFSET + 1024;
 
 impl AccessibilityIds {
     pub(super) fn navigation_panel(
@@ -1141,7 +1104,7 @@ impl AccessibilityIds {
                     if appearance.show_status {
                         if w.waiting > 0 {
                             name.push_str(&format!(", {} need you", w.waiting));
-                        } else if let Some(status) = w.status.filter(|s| s.priority() >= 2) {
+                        } else if let Some(status) = w.status.filter(|s| s.is_prominent()) {
                             name.push_str(&format!(", {}", status.label()));
                         }
                     }
@@ -1364,6 +1327,31 @@ impl AccessibilityIds {
             self.next += 1;
             self.next << 32
         })
+    }
+
+    /// The pane and direction (true for next) of a pager arrow node.
+    pub(super) fn pager_control(&self, target: NodeId) -> Option<(&str, bool)> {
+        let base = (target.0 >> 32) << 32;
+        let forward = match target.0.checked_sub(base + PANE_CONTROL_ID_OFFSET)? {
+            PAGER_PREVIOUS => false,
+            PAGER_NEXT => true,
+            _ => return None,
+        };
+        self.panes
+            .iter()
+            .find_map(|(pane, &id)| (id == base).then_some((pane.as_str(), forward)))
+    }
+
+    /// The pane whose place button `target` is.
+    pub(super) fn pane_place(&self, target: NodeId) -> Option<&str> {
+        let base = (target.0 >> 32) << 32;
+        (target.0 == base + PANE_PLACE_ID_OFFSET)
+            .then(|| {
+                self.panes
+                    .iter()
+                    .find_map(|(pane, &id)| (id == base).then_some(pane.as_str()))
+            })
+            .flatten()
     }
 
     pub(super) fn pane_control(&self, target: NodeId) -> Option<(&str, PaneControl)> {

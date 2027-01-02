@@ -15,7 +15,7 @@ use super::tokens;
 /// The word a protected target adds after its label.
 pub(super) const PROTECTED: &str = "Protected";
 
-const SIZE: f32 = 11.0;
+const SIZE: f32 = 12.0;
 const PAD: f32 = 8.0;
 const SWATCH: f32 = 8.0;
 const LOCK: f32 = 10.0;
@@ -46,6 +46,16 @@ pub(super) fn parse(v: &Value) -> Option<EnvTag> {
         color: v["color"].as_str().and_then(hex_color),
         protected: v["protected"] == true,
     })
+}
+
+/// What a Kubernetes pane whose place Core cannot name wears: protected until it is known.
+pub(super) fn unknown_place() -> EnvTag {
+    EnvTag {
+        name: "unknown".into(),
+        display: "unknown".into(),
+        color: None,
+        protected: true,
+    }
 }
 
 impl EnvTag {
@@ -99,6 +109,19 @@ pub(super) fn describe(
 fn lock(scene: &mut UiScene, [x, y]: [f32; 2], color: UiColor) {
     chrome::shape(scene, [x + 2.0, y, 6.0, 7.0], 3.0, [0; 4], color);
     chrome::shape(scene, [x, y + 4.0, LOCK, 7.0], 1.5, color, [0; 4]);
+}
+
+/// A protected tab's smallest possible badge. It stays visible even after its name yields
+/// its space; unprotected labels have no lock and may disappear at this width.
+pub(super) fn draw_tab_lock(
+    scene: &mut UiScene,
+    [x, y]: [f32; 2],
+    tag: &EnvTag,
+    colors: ChromeColors,
+) {
+    if tag.protected {
+        lock(scene, [x, y - 5.5], tag.color.unwrap_or(colors.accent));
+    }
 }
 
 /// Draws the badge at the start of `rect`; returns the width used (0 when it does not fit).

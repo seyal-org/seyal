@@ -16,7 +16,7 @@ use crate::sync::LockExt;
 
 impl Runtime {
     /// What a session opened on the saved host `prof` carries.
-    pub(super) fn saved_host_meta(&self, prof: &Profile) -> SessMeta {
+    pub(crate) fn saved_host_meta(&self, prof: &Profile) -> SessMeta {
         let endpoint = ssh::destination(prof);
         let port_route = prof
             .port
@@ -42,6 +42,24 @@ impl Runtime {
             ),
             ..Default::default()
         }
+    }
+
+    pub(crate) fn stamp_closed_host_opened(&self, id: &str) {
+        self.stamp_opened(id);
+    }
+
+    pub(crate) fn closed_host_profile(&self, id: &str) -> Result<Profile, crate::proto::ErrorBody> {
+        let profile = self.host(id).map_err(|error| {
+            if error.code == "not_found" {
+                err("not_found", "The saved host is missing from Connections.")
+            } else {
+                error
+            }
+        })?;
+        profile
+            .validate()
+            .map_err(|why| err("invalid_params", why))?;
+        Ok(profile)
     }
 
     pub(super) fn remote_reopen_session(self: &Arc<Self>, p: Value) -> CallResult {

@@ -70,6 +70,7 @@ const SPAWNS_KNOWN: &[&str] = &[
     "diff.view",
     "agent.handover",
     "workspace.activate_slot",
+    "workflow.resume",
 ];
 
 fn infer(name: &str, params: &str, description: &str) -> BTreeSet<Cap> {
@@ -211,6 +212,14 @@ const OBSERVE_REVIEWED: Reviewed = &[
         &["run.list", "run.get", "run.export"],
     ),
     (
+        "shell selects quoting for a local preview; the handler reads definition and target metadata without launching the shell or contacting a target",
+        &["workflow.check"],
+    ),
+    (
+        "run refers to stored run status; the handler filters local records by caller and starts no process",
+        &["workflow.runs"],
+    ),
+    (
         "agent.reply reads only the settled task result under the same exact task-giver authorization as agent.await; run.reply is owner-only and reads one exact successful live or retained turn",
         &["agent.reply", "run.reply"],
     ),
@@ -259,6 +268,10 @@ const OBSERVE_REVIEWED: Reviewed = &[
     (
         "kube.pods: one `kubectl get pods` for a context the caller names, only when called, bounded and names only; it touches no saved host (it targets its context, so a grant needs that context and the `kube.read` family) and a protected context needs a protected grant",
         &["kube.pods"],
+    ),
+    (
+        "kube.namespaces: one bounded `kubectl get namespaces` for a context the caller names, only when called. It returns names only and has the same context target, `kube.read` family and protection check as kube.pods",
+        &["kube.namespaces"],
     ),
     (
         "control scope, not read: reads a file on a host over ssh (no authorized roots exist on a remote), nothing is written there",
@@ -581,6 +594,10 @@ const SECRET_ACTIONS: &[&str] = &[
     "token.list",
     "token.revoke",
     "token.revoke_subject",
+    // Check also masks malformed or stale prompt arguments that may contain secrets.
+    "workflow.check",
+    "workflow.resume",
+    "workflow.run",
 ];
 
 /// Parameters that name a host but are not target-checked. `session.paste_image.remote_host` is
@@ -749,43 +766,6 @@ const SITES: &[Site] = &[
         complete: Some(&[]),
         why: "loopback-only SSH recovery tests spawn fixture processes; no production action reaches them",
     },
-    Site {
-        file: "runtime/sessions_tests.rs",
-        spawns: &[
-            "pane.new",
-            "session.create",
-            "tab.create",
-            "pane.split",
-            "pane.split_auto",
-            "pane.restore",
-            "workspace.activate_slot",
-        ],
-        complete: Some(&[
-            "capture.start",
-            "copymode.enter",
-            "pane.attach",
-            "pane.close",
-            "pane.detach",
-            "pane.reopen",
-            "pane.split",
-            "pane.terminate",
-            "session.close",
-            "session.list",
-            "session.resume",
-            "session.screen",
-            "session.send_text",
-            "session.type_text",
-            "session.wait",
-            "settings.set",
-            "tab.close",
-            "tape.record_start",
-            "tape.record_stop",
-            "token.issue",
-            "token.list",
-            "workspace.close",
-        ]),
-        why: "unit tests exercise the session lifecycle entry points and direct replacement helper; runtime authority is reviewed at the production callers",
-    },
     // Not listed because the spawn is outside this crate: browser.open (Execute) starts the
     // browser through the seyal-browser crate (`launch.rs` there), reached only from `browser.rs`.
     Site {
@@ -795,23 +775,25 @@ const SITES: &[Site] = &[
         why: "a session with a program the caller names, or an ssh session",
     },
     Site {
+        file: "runtime/closed_restore.rs",
+        spawns: &[
+            "closed.reopen",
+            "closed.reopen_last",
+            "edit.undo",
+            "agent.start",
+        ],
+        complete: None,
+        why: "reopening an ended pane can start a fresh shell, a saved-host connection, or the held pane of a resumed conversation",
+    },
+    Site {
         file: "runtime/layout_call/pane_edit.rs",
         spawns: &["pane.split", "pane.split_auto", "pane.restore"],
         complete: Some(&[
-            "pane.balance",
             "pane.broadcast_text",
             "pane.close",
             "pane.close_others",
-            "pane.move",
             "pane.reopen",
-            "pane.reorder",
-            "pane.resize",
-            "pane.resize_cells",
-            "pane.resize_percent",
-            "pane.retile",
-            "pane.rotate_split",
             "pane.split_preselect",
-            "pane.swap",
             "pane.terminate",
         ]),
         why: "a new pane runs a new session; the others only move, resize, close or reopen panes",
@@ -823,6 +805,12 @@ const SITES: &[Site] = &[
         why: "Reconnect: the saved host's ssh again, in the pane where it ended",
     },
     Site {
+        file: "runtime/layout_call/chooser/new_tab.rs",
+        spawns: &["layout.choose"],
+        complete: None,
+        why: "a person opens the chosen layout in a new tab, which starts login shells",
+    },
+    Site {
         file: "runtime/layout_call/ws_tab.rs",
         spawns: &["tab.create", "workspace.activate_slot"],
         complete: Some(&[
@@ -830,12 +818,10 @@ const SITES: &[Site] = &[
             "tab.close",
             "tab.close_others",
             "tab.history",
-            "tab.move",
             "tab.navigate",
             "tab.rename",
             "tab.reorder",
             "tab.select",
-            "tab.set_gap",
             "workspace.activate",
             "workspace.close",
             "workspace.collapse",
@@ -857,7 +843,7 @@ const SITES: &[Site] = &[
         why: "the managed ACP driver starts the configured adapter process for these actions",
     },
     Site {
-        file: "agents/lifecycle.rs",
+        file: "agents/lifecycle/placement.rs",
         spawns: &[
             "agent.start",
             "agent.start_preset",
@@ -895,6 +881,12 @@ const SITES: &[Site] = &[
         spawns: &["handoff.live"],
         complete: None,
         why: "starts the successor daemon",
+    },
+    Site {
+        file: "persistence/live/endpoint_tests.rs",
+        spawns: &[],
+        complete: None,
+        why: "compiled only in tests, which run stand-in successors",
     },
     Site {
         file: "events/notify.rs",
@@ -957,6 +949,18 @@ const SITES: &[Site] = &[
         why: "reads one process with a fixed `ps` when a socket client connects; no action reaches it",
     },
     Site {
+        file: "workflows/child.rs",
+        spawns: &["workflow.run", "workflow.resume"],
+        complete: None,
+        why: "the run or resume worker launches an authorized workflow step in its own process group",
+    },
+    Site {
+        file: "workflows/p27_tests.rs",
+        spawns: &[],
+        complete: None,
+        why: "the stalled-launch test starts a separate outside peer to exercise socket peer classification",
+    },
+    Site {
         file: "gitsafe/runner.rs",
         spawns: &[],
         complete: None,
@@ -994,6 +998,7 @@ fn spawn_tokens(body: &str) -> bool {
             "new_session_replacing(",
             "new_session_with(",
             "new_session_in(",
+            "new_session_held(",
             "spawn_session(",
             "spawn_session_for(",
             "spawn_session_for_with_meta(",

@@ -14,7 +14,7 @@ use std::path::Path;
 
 const MAX_TASK_RECEIPTS: usize = 64;
 
-fn task_number(id: &str) -> Option<u64> {
+pub(super) fn task_number(id: &str) -> Option<u64> {
     id.strip_prefix('t')?.parse().ok()
 }
 
@@ -165,6 +165,10 @@ impl Runtime {
         self.runs.locked().starting.retain(|_, v| v != id);
     }
 
+    pub(crate) fn has_pending_run_launch(&self, session: &str) -> bool {
+        self.runs.locked().starting.contains_key(session)
+    }
+
     pub(crate) fn provisional_run(&self, session: &str) -> super::Identity {
         let id = self.runs.locked().starting.get(session).cloned();
         id.map_or_else(super::Identity::observed, |id| {
@@ -298,7 +302,7 @@ impl Runtime {
 
     pub(crate) fn run_prompt(&self, ag: &Agent, text: Option<&str>) {
         self.register_run(ag, "observed");
-        let excerpt = self.run_excerpt(text);
+        let excerpt = self.run_excerpt(&ag.run.id, text);
         self.update_run(&ag.run.id, |row| {
             if row.session != ag.session
                 || row.submission_generation == Some(ag.submission_generation)
@@ -318,8 +322,22 @@ impl Runtime {
         });
     }
 
-    pub(super) fn run_excerpt(&self, text: Option<&str>) -> Option<String> {
-        if !self.run_setting("runs.save_text") {
+    /// Whether the run's agent is known and not private: only then are its words kept. An agent
+    /// that is gone (its private mark went with it) keeps none.
+    pub(super) fn run_keeps_words(&self, run_id: &str) -> bool {
+        let who = self
+            .runs
+            .locked()
+            .rows
+            .get(run_id)
+            .map(|row| (row.agent.clone(), row.session.clone()));
+        who.is_some_and(|(agent, session)| {
+            self.x_per_of(&agent, &session, |per| per.private) == Some(false)
+        })
+    }
+
+    pub(super) fn run_excerpt(&self, run_id: &str, text: Option<&str>) -> Option<String> {
+        if !self.run_setting("runs.save_text") || !self.run_keeps_words(run_id) {
             return None;
         }
         // Scrub before taking a prefix: truncation must not make a secret unrecognizable.
@@ -333,7 +351,7 @@ impl Runtime {
         self.register_run(ag, "reported");
         let provider = ag.provider_session.as_ref().map(|id| self.scrub_text(id));
         let reply = if correlated {
-            self.run_excerpt(report.reply.as_deref())
+            self.run_excerpt(&ag.run.id, report.reply.as_deref())
         } else {
             None
         };
@@ -387,7 +405,7 @@ impl Runtime {
     /// A place comes from an approved launch root or a verified process, never a string
     /// interpolated into the terminal. A path in this display projection carries no authority.
     pub(crate) fn run_places(&self, name: &str, session: &str) {
-        let places = self.redact_value(&self.agent_places(name, session));
+        let mut places = self.redact_value(&self.agent_places(name, session));
         let mut book = self.runs.locked();
         let Some(row) = book
             .rows
@@ -404,11 +422,24 @@ impl Runtime {
             .take(super::super::places::MAX_REPOS)
             .map(String::from)
             .collect::<Vec<_>>();
-        if row.home == places["home"] && row.repos == repos {
+        let home = if row.home.is_null() {
+            places["home"].clone()
+        } else {
+            row.home.clone()
+        };
+        let mut retained = row.repos.clone();
+        for repo in repos {
+            if retained.len() < super::super::places::MAX_REPOS && !retained.contains(&repo) {
+                retained.push(repo);
+            }
+        }
+        if row.home == home && row.repos == retained {
             return;
         }
-        row.home = places["home"].clone();
-        row.repos = repos;
+        row.home = home;
+        row.repos = retained;
+        places["home"] = row.home.clone();
+        places["repos"] = json!(row.repos);
         row.append(Source::Observed, "worktree", places);
         let id = row.run_id.clone();
         drop(book);
@@ -479,12 +510,60 @@ impl Runtime {
         let Some(id) = receipt["id"].as_str() else {
             return;
         };
-        let data=self.redact_value(&json!({"id":id,"kind":receipt["kind"],"status":receipt["status"],
-            "delivery":receipt["delivery"],"submission_generation":receipt["submission"],
-            "source":receipt["source"],"inferred_source":receipt["inferred"]["source"],
-            "run_id":receipt["run_id"],"verified":receipt["verified"]["passed"], "thread":receipt["thread"]}));
+        let mut data = json!({
+            "id": id,
+            "kind": receipt["kind"],
+            "status": receipt["status"],
+            "delivery": receipt["delivery"],
+            "submission_generation": receipt["submission"],
+            "source": receipt["source"],
+            "inferred_source": receipt["inferred"]["source"],
+            "run_id": receipt["run_id"],
+            "verified": receipt["verified"]["passed"],
+            "thread": receipt["thread"]
+        });
+        for field in ["terminal_cause", "status_before_uncertain"] {
+            if let Some(value) = receipt.get(field).and_then(Value::as_str) {
+                data[field] = json!(value);
+            }
+        }
+        if receipt["kind"] == "handover"
+            && receipt["status"] == "running"
+            && receipt["delivery"] == "delivered"
+            && receipt["result"].is_null()
+            && receipt["inferred"]["source"].is_string()
+        {
+            data["handover_unreported"] = json!(true);
+        }
+        let data = self.redact_value(&data);
+        // The task's short title names the worker's run, only when run text is kept: a title is
+        // made from the words of the task.
+        let title = self
+            .run_setting("runs.save_text")
+            .then(|| receipt["run_id"].as_str())
+            .flatten()
+            .filter(|run_id| self.run_keeps_words(run_id))
+            .and_then(|_| {
+                self.x_team(|team| {
+                    team.tasks
+                        .get(id)
+                        .and_then(|t| t.ext.as_ref()?.title.clone())
+                })
+            })
+            .map(|title| self.scrub_text(&title));
         let mut book = self.runs.locked();
         let mut changed = Vec::new();
+        if let Some(row) = book
+            .rows
+            .values_mut()
+            .find(|r| receipt["run_id"] == r.run_id && !r.pruning)
+            && title.is_some()
+            && row.title != title
+        {
+            row.title = title;
+            row.dirty = true;
+            changed.push(row.run_id.clone());
+        }
         for row in book.rows.values_mut().filter(|r| {
             receipt["run_id"] == r.run_id
                 || (r.is_live()

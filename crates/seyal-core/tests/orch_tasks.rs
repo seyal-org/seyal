@@ -118,8 +118,11 @@ fn synthetic_read_intent(m: &str, mut p: Value) -> Value {
 /// The child reports a result with its own pane token, as `seyalctl agent result` does.
 fn report(rt: &Arc<Runtime>, sock: &Path, agent: &str, task: &str, text: &str) {
     let tok = token_of(rt, agent);
-    let pane = ok(rt, "agent.get", json!({"agent": agent}))["pane"]
+    // A lead's further agents have no pane on screen: the id their program holds is `held_pane`.
+    let info = ok(rt, "agent.get", json!({"agent": agent}));
+    let pane = info["pane"]
         .as_str()
+        .or_else(|| info["held_pane"].as_str())
         .unwrap()
         .to_string();
     let out = Command::new(env!("CARGO_BIN_EXE_seyalctl"))
@@ -1473,6 +1476,8 @@ mod consent;
 
 #[path = "orch_tasks/scope.rs"]
 mod scope;
+#[path = "orch_tasks/start_now.rs"]
+mod start_now;
 
 #[path = "orch_tasks/worktree_identity.rs"]
 mod worktree_identity;

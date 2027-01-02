@@ -12,7 +12,17 @@ fn danger(colors: &Colors) -> (UiColor, UiColor, UiColor) {
     (red, [255; 4], super::blend(colors.surface, red, 0.12))
 }
 
-pub(super) fn draw(scene: &mut UiScene, card: &Confirm, layout: &Layout, colors: &Colors) {
+pub(in crate::app) fn typed_area([x, y, w, h]: UiRect) -> UiRect {
+    [x + 12.0, y, (w - 24.0).max(0.0), h]
+}
+
+pub(super) fn draw(
+    scene: &mut UiScene,
+    card: &Confirm,
+    layout: &Layout,
+    preedit: &str,
+    colors: &Colors,
+) {
     let Some(rich) = &card.rich else {
         return;
     };
@@ -191,18 +201,9 @@ pub(super) fn draw(scene: &mut UiScene, card: &Confirm, layout: &Layout, colors:
             true,
         );
         shape(scene, input, colors.inset, colors.chrome.accent, 8.0, 0.0);
-        // The renderer draws the caret at the true end of what was typed.
-        paint_text(
-            scene,
-            UiText {
-                rect: [input[0] + 12.0, input[1], input[2] - 24.0, input[3]],
-                text: typed.input.clone(),
-                color: colors.primary,
-                size: 14.0,
-                caret: true,
-                ..Default::default()
-            },
-        );
+        typed
+            .line(preedit)
+            .draw(scene, typed_area(input), 14.0, "", colors.chrome);
         text(
             scene,
             [x + 32.0, input[1] + input[3] + 4.0, inner - 32.0, 20.0],

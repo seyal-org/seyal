@@ -1,0 +1,9 @@
+[
+  {"recently_closed_scene": {"state": "loading"}},
+  {"snapshot": "recently-closed-loading.png"},
+  {"recently_closed_scene": {"state": "empty"}},
+  {"snapshot": "recently-closed-empty.png"},
+  {"recently_closed_scene": {"state": "failed"}},
+  {"snapshot": "recently-closed-failed.png"},
+  {"recently_closed_scene": {"state": "ready"}}
+]

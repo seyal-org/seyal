@@ -78,6 +78,19 @@ turn_off = "Turn the Remote pack off (`packs.remote`)"
 pack = "remote"
 
 [[entry]]
+id = "workflow step"
+kind = "program"
+where = ["crates/seyal-core/src/workflows/child.rs"]
+finds = ["spawn:\"/bin/sh\""]
+purpose = "Run one step of a workflow you started: the system `sh` waits on a private pipe until the step is allowed, then replaces itself with your shell, which runs the step's command in the folder you chose"
+trigger = "user action"
+default = "off"
+data_sent = "Nothing of its own; the command you wrote runs as you and may reach out as any command can"
+data_kept = "The run's record, locally, under your history settings"
+turn_off = "Turn the Automation pack off (`packs.automation`), or do not run workflows"
+pack = "automation"
+
+[[entry]]
 id = "ssh keys (generate, list, add to agent)"
 kind = "program"
 where = ["crates/seyal-core/src/remote/sshkeys.rs"]
@@ -106,7 +119,7 @@ pack = "remote"
 [[entry]]
 id = "forward port probe"
 kind = "local socket"
-where = ["crates/seyal-core/src/remote/forwards.rs", "crates/seyal-core/src/remote/modes.rs", "crates/seyal-core/src/remote/ports.rs"]
+where = ["crates/seyal-core/src/remote/forwards.rs", "crates/seyal-core/src/remote/modes.rs", "crates/seyal-core/src/remote/ports.rs", "crates/seyal-term/src/cx/forward_ports.rs"]
 finds = ["socket:TcpListener::bind", "socket:TcpStream::connect_timeout"]
 purpose = "Bind 127.0.0.1 for an instant to check or pick a free port, then connect to the forwarded loopback port to confirm it works"
 trigger = "user action"
@@ -494,3 +507,23 @@ reason = "A word that turns into the Kubernetes pill in the palette"
 where = ["crates/seyal-term/src/cx/quick_paint.rs"]
 finds = ["program:kubectl"]
 reason = "The name of the icon a Kubernetes row shows"
+
+[[not_a_request]]
+where = ["crates/seyal-core/src/agents/acp/edit_reports.rs"]
+finds = ["git-net:fetch"]
+reason = "An agent tool kind named in the agent protocol (a tool that reads a page), matched to decide whether a call edits files; no git command"
+
+[[not_a_request]]
+where = ["crates/seyal-core/src/panel_api/workflow_target.rs"]
+finds = ["program:rsync", "program:scp", "program:sftp"]
+reason = "Names of transfer tools read in a workflow step's text to find the machine it would reach, so the step is asked about first; nothing is started here"
+
+[[not_a_request]]
+where = ["crates/seyal-core/src/workflows/lexer.rs"]
+finds = ["program:osascript"]
+reason = "A name in the list of commands that can read their arguments as shell source, so a workflow value is refused there; nothing is started"
+
+[[not_a_request]]
+where = ["crates/seyal-term/src/form_build.rs"]
+finds = ["git-net:pull"]
+reason = "The `pull` choice of the task dispatch mode (agents take tasks themselves), not a git command"

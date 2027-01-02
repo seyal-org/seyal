@@ -473,6 +473,8 @@ fn agent_row_title_cleans_only_the_terminal_title_substitution() {
     .unwrap();
     let row = wait_for_row(&rt, pane, |row| row["title_source"] == "manual");
     assert_eq!(row["title"], format!("⠏ Manual | {folder}"));
-    assert!(row.get("agent_title").is_none());
+    // A name a person set is reported as it was typed (never cleaned), with its origin.
+    assert_eq!(row["agent_title"], format!("⠏ Manual | {folder}"));
+    assert_eq!(row["agent_title_source"], "manual");
     let _ = common::remove_own(dir);
 }

@@ -268,6 +268,11 @@ impl crate::runtime::Runtime {
     /// The label a session carries: the one it was opened with, else its pane's (a pane brought
     /// back by a cold restore keeps the label in the layout).
     pub(crate) fn session_environment(&self, session: &str) -> Option<String> {
+        // A pane on a Kubernetes context carries the label its context has now: one given since,
+        // and the one of the context it was switched to.
+        if let Some(Some(context)) = self.kube_live_context(session) {
+            return for_context(&self.labels(), &context);
+        }
         let own = self
             .st
             .meta
@@ -294,9 +299,24 @@ impl crate::runtime::Runtime {
             .filter(|name| self.label_protected(name))
             .or_else(|| self.typed_ssh_protection(session))
             .map(|name| self.label_view(&name))
+            .or_else(|| self.unknown_place_protection(session))
+    }
+
+    /// A pane on a Kubernetes context whose shell left the kubeconfig Seyal gave it, or whose
+    /// file cannot be read, is somewhere Seyal cannot name: it counts as protected until its place
+    /// is known again, so no switch in the shell drops a lock.
+    pub(crate) fn unknown_place_protection(&self, session: &str) -> Option<Value> {
+        (self.kube_live_context(session) == Some(None)).then(|| {
+            json!({"name": "unknown", "display": "unknown place", "color": null,
+                "protected": true})
+        })
     }
 
     /// Whether the label `name` protects its targets now.
+    pub(crate) fn workflow_context_environment(&self, context: &str) -> Option<String> {
+        for_context(&self.labels(), context)
+    }
+
     pub(crate) fn label_protected(&self, name: &str) -> bool {
         self.protection_on() && self.labels().iter().any(|l| l.name == name && l.protected)
     }
@@ -346,6 +366,9 @@ const AGENT_INPUT: &[(&str, &str)] = &[
     ("agent.interrupt", "agent"),
     ("agent.cancel", "agent"),
     ("agent.queue_reply", "agent"),
+    ("agent.queue_edit", "agent"),
+    ("agent.queue_remove", "agent"),
+    ("agent.queue_send_now", "agent"),
     ("review.send", "agent"),
     ("agent.handover", "to"),
 ];
@@ -362,6 +385,7 @@ const CONTEXT_COMMANDS: &[&str] = &[
     "kube.exec_pane",
     "kube.logs_pane",
     "kube.port_forward",
+    "kube.pane_set",
 ];
 
 impl crate::runtime::Runtime {
@@ -422,6 +446,33 @@ impl crate::runtime::Runtime {
             .find_map(|x| for_host(&labels, x.environment.as_deref(), x.group.as_deref()))
     }
 
+    pub(crate) fn workflow_destination_environment(&self, destination: &str) -> Option<String> {
+        if let Some(environment) = self.destination_environment(destination)
+            && self.label_protected(&environment)
+        {
+            return Some(environment);
+        }
+        let labels = self.labels();
+        self.rx()
+            .hosts
+            .locked()
+            .profiles
+            .iter()
+            .filter(|profile| profile.id == destination || profile.label == destination)
+            .filter_map(|profile| {
+                for_host(
+                    &labels,
+                    profile.environment.as_deref(),
+                    profile.group.as_deref(),
+                )
+            })
+            .find(|name| {
+                labels
+                    .iter()
+                    .any(|label| label.name == *name && label.protected)
+            })
+    }
+
     /// Refuses input to protected sessions for a caller that may not reach them (CONN-004).
     pub(crate) fn refuse_protected_sessions(
         &self,
@@ -445,6 +496,25 @@ impl crate::runtime::Runtime {
             }
         }
         Ok(())
+    }
+
+    /// Refuses a grant without protected targets a call that moves the pane of `session` away
+    /// from the place that protects it (`kube.pane_set`): that would drop the protection and then
+    /// open the pane to input. Unlike input, a pane's own credential does not pass: an agent
+    /// never takes its own pane off a protected place. A person is never refused here.
+    pub(crate) fn refuse_leaving_protected(
+        &self,
+        caller: &crate::access::Caller,
+        method: &str,
+        session: &str,
+    ) -> Result<(), crate::proto::ErrorBody> {
+        if !caller.is_grant() || self.reaches_protected(caller, None) {
+            return Ok(());
+        }
+        match self.session_protection(session) {
+            Some(label) => Err(Self::protected_refusal(method, session, &label)),
+            None => Ok(()),
+        }
     }
 
     /// The protected-target check of one call, after the gate (`Runtime::call`): input to a

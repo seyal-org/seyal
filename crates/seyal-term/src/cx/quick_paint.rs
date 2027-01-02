@@ -63,6 +63,16 @@ pub(in crate::app) fn draw_pills(
     })
 }
 
+pub(super) fn field_area([x, y, w, h]: UiRect, pills: &[String]) -> UiRect {
+    let taken: f32 = pills.iter().map(|pill| kit::keycap_width(pill) + 8.0).sum();
+    [
+        x + 36.0 + taken,
+        y + (h - 20.0) * 0.5,
+        (w - 49.0 - taken).max(0.0),
+        20.0,
+    ]
+}
+
 fn draw_field(app: &App, scene: &mut UiScene, rect: UiRect, colors: ChromeColors) {
     let [x, y, w, h] = rect;
     fill(scene, rect, 12.0, tokens::field(colors.dark));
@@ -80,34 +90,13 @@ fn draw_field(app: &App, scene: &mut UiScene, rect: UiRect, colors: ChromeColors
         tokens::text_secondary(colors.dark),
     );
     let pills = app.scopes.pills.tokens();
-    let taken = draw_pills(scene, x + 36.0, y + h * 0.5, &pills, colors);
+    draw_pills(scene, x + 36.0, y + h * 0.5, &pills, colors);
     let hint = app
         .scopes
         .pills
         .level()
         .map_or(PLACEHOLDER, scopes::placeholder);
-    let typed = &app.cx.quick.field;
-    let empty = typed.is_empty() && app.preedit.is_empty();
-    let field = UiText {
-        rect: [
-            x + 36.0 + taken,
-            y + (h - 20.0) * 0.5,
-            (w - 49.0 - taken).max(0.0),
-            20.0,
-        ],
-        text: format!("{typed}{}", app.preedit),
-        color: colors.text,
-        size: 14.0,
-        caret: true,
-        caret_index: Some(typed.chars().count() + app.preedit.chars().count()),
-        ellipsize_start: true,
-        ..UiText::default()
-    };
-    if empty {
-        scene.caret_and_hint(field, hint, tokens::text_secondary(colors.dark));
-    } else {
-        scene.text(field);
-    }
+    super::quick_line(app).draw(scene, field_area(rect, &pills), 14.0, hint, colors);
 }
 
 /// A small filled tile with a white glyph, for the rows no program or host tile stands for.
@@ -292,7 +281,7 @@ fn draw_env(
         scene,
         [left + 14.0 + lead, mid - 10.0, width - 14.0 - lead, 20.0],
         tag.display.clone(),
-        11.0,
+        12.0,
         white,
         Weight::Medium,
     );
@@ -419,7 +408,7 @@ pub(in crate::app) fn draw_row(
         right -= draw_env(scene, right, mid, env, lit, colors) + 10.0;
     }
     if let Some(badge) = row.badge.filter(|_| !chosen) {
-        let width = kit::text_width(badge, 11.5) + 14.0;
+        let width = kit::text_width(badge, 12.0) + 14.0;
         right -= width;
         fill(
             scene,
@@ -431,7 +420,7 @@ pub(in crate::app) fn draw_row(
             scene,
             [right + 7.0, mid - 10.0, width - 7.0, 20.0],
             badge,
-            11.5,
+            12.0,
             tokens::text_secondary(colors.dark),
             Weight::Regular,
         );
@@ -549,7 +538,7 @@ pub(super) fn chip_places(chips: &[String], w: f32) -> Vec<[f32; 3]> {
     chips
         .iter()
         .map(|chip| {
-            let width = (kit::text_width(chip, 11.5) + 14.0).min(room);
+            let width = (kit::text_width(chip, 12.0) + 14.0).min(room);
             if left > start && left + width > start + room {
                 (left, top) = (start, top + CHIP_LINE);
             }
@@ -616,8 +605,8 @@ pub(in crate::app) fn draw_line(
                 words(
                     scene,
                     [left + 7.0, top + 6.0, width - 7.0, 20.0],
-                    kit::fit_end(chip, 11.5, Weight::Regular, width - 14.0),
-                    11.5,
+                    kit::fit_end(chip, 12.0, Weight::Regular, width - 14.0),
+                    12.0,
                     second,
                     Weight::Regular,
                 );

@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 use seyal_core::runtime::Runtime;
-use winit::keyboard::{ModifiersState, NamedKey};
+use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
 
 use super::fields::{ADDRESS_RULE, Field, PORT_RULE};
 use super::{App, Card, Overlay, Stop, draw, menu};
@@ -31,6 +31,8 @@ fn stub() -> Stub {
 fn on(stub: Stub, id: &str) -> App {
     let mut app = opened_with(stub);
     select_host(&mut app, id);
+    // These tests are about the saved settings, which are the last tab now.
+    super::switch_tab(&mut app, super::SETTINGS);
     app
 }
 
@@ -63,7 +65,8 @@ fn retype(app: &mut App, field: Field, text: &str) {
     press(app, Stop::Field(field));
     // A field that adds is empty already: a Backspace there takes the last one away.
     if !field.adds() {
-        for _ in 0..64 {
+        press_key(app, primary_mod(), WinitKey::Character("a".into()), None);
+        if text.is_empty() {
             named(app, NamedKey::Backspace);
         }
     }
@@ -114,6 +117,35 @@ fn an_invalid_port_is_never_sent_and_the_draft_stays() {
         assert!(app.overlay == Overlay::ConnectionsView);
         assert!(edits(&app).is_empty());
     }
+}
+
+#[test]
+fn the_host_address_click_and_preedit_share_the_painted_caret() {
+    let mut app = on(stub(), "h1");
+    let stop = Stop::Field(Field::Address);
+    press(&mut app, stop);
+    let record = super::shown(&app).unwrap().1;
+    let address = super::text_of(&app, &record, Field::Address);
+    let caret = app.cx.panel.edit.caret(&address);
+    assert!(caret > 0 && caret < address.len(), "{caret} in {address}");
+    app.preedit = "x".into();
+    let panel = super::view::panel_rect(&app).unwrap();
+    let mut scene = crate::app::gpu::UiScene::default();
+    draw::draw(&app, &mut scene, panel);
+    let shown = format!("{}x{}", &address[..caret], &address[caret..]);
+    assert!(scene.texts().iter().any(|text| text.text == shown));
+    let (area, _) = draw::text_area(&app, stop).unwrap();
+    let painted = scene.field_caret.unwrap();
+    assert!(painted[0] > area[0] && painted[0] < area[0] + area[2]);
+    app.cx.panel.scroll = 1000.0;
+    let mut clipped = crate::app::gpu::UiScene::default();
+    draw::draw(&app, &mut clipped, panel);
+    assert!(clipped.field_caret.is_none());
+    app.ime_commit("x".into());
+    assert_eq!(
+        app.cx.panel.drafts.get("h1", Field::Address).unwrap().text,
+        shown
+    );
 }
 
 #[test]
@@ -187,6 +219,7 @@ fn a_draft_survives_selecting_another_host_and_marks_the_row() {
     app.cx_close();
     app.cx_show(manage());
     select_host(&mut app, "h1");
+    super::switch_tab(&mut app, super::SETTINGS);
     assert!(says(&app, "70000"), "it stays while the view is closed");
     assert!(edits(&app).is_empty());
 }
@@ -325,14 +358,24 @@ fn the_panels_drawn_notes_are_spoken() {
         assert!(said.iter().any(|r| r == note), "{note}: {said:?}");
     }
     assert!(!said.iter().any(|r| r == applies), "{said:?}");
+    app.cx.view.stub.as_mut().unwrap().replies.insert(
+        "host.edit".to_owned(),
+        Ok(json!({"host_id": "h1", "undo_revision": 5})),
+    );
     retype(&mut app, Field::Port, "2200");
     named(&mut app, NamedKey::Enter);
     let said = spoken_rows(&app);
     assert!(said.iter().any(|r| r == applies), "{said:?}");
-    // Each note is read once, and only where it is drawn.
-    for note in [chain, applies, saves] {
+    // Each note is read once, and only where it is drawn. Once something was saved, the footer
+    // says so and how to undo it, in place of "Edits save as you go".
+    for note in [chain, applies] {
         assert_eq!(said.iter().filter(|r| *r == note).count(), 1, "{note}");
     }
+    assert!(
+        said.iter()
+            .any(|r| r.starts_with("Saved. ") && r.ends_with(" undoes it"))
+    );
+    assert!(!said.iter().any(|r| r == saves));
     super::switch_tab(&mut app, 1);
     let said = spoken_rows(&app);
     for note in [chain, applies, saves] {
@@ -566,8 +609,8 @@ fn keys_list_shows_loaded_and_not_loaded_without_reading_key_files() {
     app.cx_answered(
         "sshkey.list",
         &json!({"keys": [
-            {"file": "/home/x/.ssh/id_ed25519", "in_agent": true},
-            {"file": "/home/x/.ssh/deploy_ed25519", "in_agent": false}]}),
+            {"file": "/home/x/.ssh/id_ed25519", "in_agent": true, "fingerprint": "SHA256:a"},
+            {"file": "/home/x/.ssh/deploy_ed25519", "in_agent": false, "fingerprint": "SHA256:b"}]}),
     );
     assert!(says(&app, "Loaded"));
     press(&mut app, Stop::Field(Field::Key));
@@ -599,7 +642,7 @@ fn fields_are_announced_with_their_values_and_errors() {
     for want in [
         "prod, protected",
         "Host sections, tab list",
-        "Details, tab, 1 of 4, selected",
+        "Settings, tab, 5 of 5, selected",
         "Address, orders-db.example",
         "User, ops",
         "Port, 22",
@@ -674,6 +717,7 @@ fn no_secret_field_exists() {
 fn what_scrolls_never_shows_under_the_footer_or_over_the_tabs() {
     let mut app = app_at(440, stub(), manage());
     select_host(&mut app, "h1");
+    super::switch_tab(&mut app, super::SETTINGS);
     press(&mut app, Stop::MoreOptions);
     let footer = draw::rect_of(&app, Stop::Test).expect("footer")[1];
     let tabs = draw::rect_of(&app, Stop::Tabs).expect("tabs");
@@ -702,6 +746,18 @@ fn what_scrolls_never_shows_under_the_footer_or_over_the_tabs() {
         }
     }
 }
+
+/// A typed edit saves by itself and the last one can be undone.
+#[path = "panel_undo_tests.rs"]
+mod undo;
+
+/// The same, against a real Core and two windows.
+#[path = "panel_undo_real_tests.rs"]
+mod undo_real;
+
+/// A host opens on what can be done with it; its settings are the last tab.
+#[path = "panel_overview_tests.rs"]
+mod overview;
 
 /// Saved before it is used.
 #[path = "panel_settle_tests.rs"]

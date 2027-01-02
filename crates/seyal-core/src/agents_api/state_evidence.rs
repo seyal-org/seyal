@@ -28,6 +28,7 @@ pub(crate) struct StateEvidence {
     pub(crate) generation: u64,
     pub(crate) hint: Option<ReportIdentity>,
     pub(crate) correlated: Option<ReportIdentity>,
+    pub(crate) failed_report_id: Option<u64>,
     pub(crate) approval_guard: Option<ApprovalGuard>,
     pub(crate) discovered_pgid: Option<i32>,
     pub(crate) foreground: Option<i32>,
@@ -384,6 +385,7 @@ impl Runtime {
             rule,
             evidence,
             submission_settled,
+            approval_guarded,
             ..
         } = self.sample_agent_state(name, expected)?;
         // Read the composer once for the draft and interrupted submission indicators.
@@ -430,6 +432,7 @@ impl Runtime {
             v["blocked_prompt"] = prompt;
         }
         v["submission_settled"] = json!(submission_settled);
+        v["approval_pending"] = json!(approval_guarded);
         if !exited
             && !submission_settled
             && !matches!(st, State::Failed | State::Blocked)
@@ -554,11 +557,13 @@ impl Runtime {
             .map(|wait| wait.to_json(0));
         agent.completion_emitted = true;
         self.project_run_state(agent, state, source, true, true);
-        Some(json!({
+        let mut event = json!({
             "agent": agent.name, "session": agent.session, "run_id": agent.run.id, "state": state, "wait": wait,
             "turn_finished": true,
             "submission": {"session": agent.session, "generation": agent.submission_generation},
-        }))
+        });
+        self.project_agent_state_event(&mut event, None);
+        Some(event)
     }
 }
 
@@ -577,9 +582,9 @@ impl Runtime {
         self.check_agent_session(name, &sid, expected)?;
         let current_dir = self.observe_agent_dir(name, &sid);
         if self.is_acp(name) {
-            return self
-                .structured_view_for_list(name, Some(&sid))
-                .map(|view| (view, current_dir));
+            let mut view = self.structured_view_for_list(name, Some(&sid))?;
+            self.add_agent_state_projection(&mut view);
+            return Ok((view, current_dir));
         }
         let result = self.retry_agent_sample(name, Some(&sid), |sid| {
             self.agent_json_with_evidence_projection(name, false, Some(sid), false)
@@ -591,6 +596,8 @@ impl Runtime {
             }
             result => result?,
         };
+        let mut view = view;
+        self.add_agent_state_projection(&mut view);
         Ok((view, current_dir))
     }
 
@@ -638,12 +645,32 @@ impl Runtime {
         self.agent_view_identity_projection(ag, false)
     }
 
+    /// What an agent reports as its `pane`. One that is not in the layout answers `null` as in
+    /// 1.0.0; the id held for it (its hooks and credentials use it) is the additive
+    /// `held_pane`, which the window and tools read when they need it.
+    pub(crate) fn agent_pane_fields(&self, ag: &Agent) -> (Value, Option<String>) {
+        let held = ag.pane.as_deref().is_some_and(|pane| {
+            let model = self.model.locked();
+            !model.panes.iter().any(|p| p.id == pane)
+                && model.reserved_pane(&ag.session) == Some(pane)
+        });
+        if held {
+            (Value::Null, ag.pane.clone())
+        } else {
+            (json!(ag.pane), None)
+        }
+    }
+
     fn agent_view_identity_projection(&self, ag: &Agent, include_places: bool) -> Value {
+        let (shown_pane, held_pane) = self.agent_pane_fields(ag);
         let mut view = json!({"agent": ag.name, "kind": ag.kind, "run_id": ag.run.id,
-            "root_run_id": ag.run.root, "parent_run_id": ag.run.parent, "driver": "pty", "session": ag.session, "pane": ag.pane,
+            "root_run_id": ag.run.root, "parent_run_id": ag.run.parent, "driver": "pty", "session": ag.session, "pane": shown_pane,
             "parent": ag.parent, "role": ag.role, "lifetime": ag.lifetime,
-            "state_secs": ag.state_since.elapsed().as_secs(), "age_secs": ag.created.elapsed().as_secs(),
+            "state_secs": ag.state_since.elapsed().as_secs(), "state_since_ms": ag.state_since_ms, "age_secs": ag.created.elapsed().as_secs(),
             "provider_session": ag.provider_session, "observed_provider_session": ag.observed_provider_session, "reported_message": ag.report.as_ref().map(|r| &r.message)});
+        if let Some(held) = held_pane {
+            view["held_pane"] = json!(held);
+        }
         if let Some(diagnostics) = self
             .x_per_of(&ag.name, &ag.session, |per| {
                 per.slots

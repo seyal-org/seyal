@@ -14,7 +14,7 @@ Seyal has two surfaces for your hosts.
 | Surface | Open it with | Use it to |
 |---|---|---|
 | **Quick Connect**, a card over the window | **Cmd+Shift+K** (**Ctrl+Shift+K** on Linux) | Find a host, or type an address, and connect |
-| **Connections**, a view over the panes | **Cmd+Option+Shift+K** (**Ctrl+Alt+Shift+K** on Linux), the host chip at the foot of the sidebar, or **Manage Connections** | Keep hosts, groups, forwards, keys and records in order |
+| **Connections**, a view over the panes | **Cmd+Option+Shift+K** (**Ctrl+Alt+Shift+K** on Linux), the sidebar’s **Connections** row (**not in release 1.0.0**, where it shows the host name), or **Manage Connections** | Keep hosts, groups, forwards, keys and records in order |
 
 In the palette, **Connections** opens Quick Connect and **Manage Connections** opens the view. Add, edit or remove a host using its menu and fields. The CLI and agents can still run those actions. Opening, searching and browsing either surface makes no remote connection.
 
@@ -72,6 +72,8 @@ Return can wait for an exact match in your SSH config, recent Kubernetes context
 
 A host in trouble says so. While it signs in for its forwards, the row offers **Cancel**. After its `ssh` ended, it reads, for example, **ssh ended 2 minutes ago. Likely no answer.** and offers **Retry**. It also offers **Show Output** while the pane is still there.
 
+**Not in release 1.0.0.** With nothing typed, the command palette first lists what suits where you are. In a pane on a server it is headed by the server's name: **Upload to Host…**, **Download from Host…**, **Forward a Port…**, **Disconnect Host** and **Split Pane**. In the Connections view it reads **For Connections: NAME** for the selected host: **Add Remote Host…**, **Check Host**, **Connect to Host…**, **Forward a Port…** and **Import Hosts from SSH Config**. Only commands that can run there are listed, and the host is filled in from the pane or the selection. **Return** never runs one of them at once; it opens a form, a list or a view.
+
 ### Words that narrow the list: ssh, k8s, forward
 
 Type a word on its own, in Quick Connect or in the command palette, then press **Space** or **Tab**. The word becomes a pill and the list shows only that kind of thing. **Backspace** in an empty field removes the pill, and **Esc** goes back. The words work only there, never in a terminal pane.
@@ -98,6 +100,8 @@ words = ["ssh", "host", "box"]
 Press **Cmd+Option+Shift+K**. The view covers the panes, and the sidebar and title bar stay. The programs in the panes keep running, and what you type goes to the view, not to a pane. **Done** or **Esc** closes it.
 
 The left rail lists **All Hosts**, **Favorites**, **Recent**, **Open Now**, your groups, and under **More**: **Kubernetes**, **Forwards**, **SSH Keys**, **Activity** and **Agent Access**. In a narrower window the rail becomes a menu, and in a very narrow one the view shows one thing at a time.
+
+**Not in release 1.0.0.** See [what changed in Connections](/help/release-status/#connections) for page tabs, host settings, namespace selection, forwards and keys.
 
 In the list, search **Find a host, group or tag**. Click a group heading to fold it. Hosts without a group are under **No group**. **Tab** also reaches the **+** beside **Groups** and, on **Recent**, the **Remember hosts I type** switch. **Cmd+K** on a typed host under **Recent** lists **Save as Host…** and **Remove**. After the wheel, the selection is on a row that shows. The host you are on stays chosen and listed when it leaves the page, for example when its last pane closes on **Open Now**. If it is removed, nothing is chosen until you choose again, and what you had typed for it is not saved anywhere else.
 
@@ -168,6 +172,8 @@ seyal --ctl host.rename_group '{"from":"Production","to":"Prod Web"}'
 ### Open a saved profile from the CLI
 
 `remote.open_session` needs the stable `host_id` from `host.list`, a live pane anchor, and an explicit placement. `split` accepts `dir: right` or `down`; `new_tab` creates a tab in the anchor's workspace and does not take `dir`.
+
+**Not in release 1.0.0.** If the anchor pane closes while SSH is starting, Seyal stops the new session and reports that the placement was cancelled. You can still split and focus panes in another workspace during startup.
 
 The palette does not list `remote.open_session`; choose a saved host in Quick Connect or Connections, which supplies the required host and pane IDs.
 
@@ -337,7 +343,9 @@ Seyal has no key store, and it never stores a private key or a passphrase. Your 
 
 A key whose path is too long to hold is not listed, and the page says so.
 
-The **SSH Keys** page of the Connections view shows each key pair in your key folder by name, whether it has a passphrase and whether your agent holds it. A key whose agent did not answer in time shows **Not checked**. **Show Hosts Using These Keys** also says how many saved hosts use each; it runs `ssh -G` for every saved host. An identity path through a symlink counts toward the same key.
+The **SSH Keys** page of the Connections view shows each key pair in your key folder by name, whether it has a passphrase and whether your agent holds it. A key whose agent did not answer, or whose fingerprint could not be read, shows **Not known**. **Check Server Settings** runs `ssh -G` for every saved host and says how many servers may be offered each key, from what your SSH configuration names. An identity path through a symlink counts toward the same key.
+
+**Not in release 1.0.0.** See [key details and public-key copy](/help/release-status/#keys).
 
 **Create Key…** opens a pane running `ssh-keygen` for a new Ed25519 key, and you type the passphrase there. **Load Key…** opens a pane running `ssh-add` for a key. On a Mac it also saves the passphrase in your Keychain. **Install on Host…** opens a pane running the key-install command, as below. The Activity record says **Started key installation**: it records that the pane was launched, not the command's eventual exit, so inspect the pane for the result. It never labels this launch **Installed** or **Done** without an authoritative command outcome. You type a passphrase into the tool itself: Seyal never reads, keeps or logs it.
 
@@ -403,7 +411,9 @@ A saved host can keep forward rules, so a port you use every day opens with one 
 | SOCKS | `dynamic` | A SOCKS proxy on this machine; connections through it leave from the remote machine |
 | Remote | `reverse` | A port on the remote machine reaches `target_host:target_port` on this machine |
 
-The **Forwards** page of the Connections view, and a host's **Forwards** tab, show each forward as a sentence, such as `This Mac 8080 → db port 5432, by way of web`, with a switch. **Off means the port is closed.** A forward that is on shows what it does now; after **Edit** the page says **Edited; turn it off and on to apply**. Turning one on signs in to the host first if needed. If that does not succeed shortly, Seyal says **The forward was not turned on**, and no later sign-in opens it. A port that is taken says who holds it and offers **use another port**. **New Forward…** asks which way the port goes: **Use a port on the host from this Mac**, **Let the host use a port on this Mac** or **Browse the web through the host**, then the ports. A forward can turn on together with the host's other forwards. A forward's `···` menu has **Edit**, **Open in Browser** (a local forward that is on) and **Remove Rule**. A rule saved to listen on all interfaces says so in its row and in **Edit**, and saving keeps it.
+The **Forwards** page of the Connections view, and a host's **Forwards** tab, show each forward as a sentence, such as `This Mac 8080 → db port 5432, by way of web`, with a switch. **Not in release 1.0.0.** The sentence reads `localhost:8080 opens port 5432 on db`, and a forward whose host connection was lost says **Lost connection**; its switch signs in again. **Off means the port is closed.** A forward that is on shows what it does now; after **Edit** the page says **Edited; turn it off and on to apply**. Turning one on signs in to the host first if needed. If that does not succeed shortly, Seyal says **The forward was not turned on**, and no later sign-in opens it. A port that is taken says who holds it and offers **use another port**. **Not in release 1.0.0.** It also names the next port nothing holds on this Mac, with a **Use 3001** button that moves the rule to it. **New Forward…** asks which way the port goes: **Use a port on the host from this Mac**, **Let the host use a port on this Mac** or **Browse the web through the host**, then the ports. A forward can turn on together with the host's other forwards. A forward's `···` menu has **Edit**, **Open in Browser** (a local forward that is on) and **Remove Rule**. A rule saved to listen on all interfaces says so in its row and in **Edit**, and saving keeps it.
+
+**Not in release 1.0.0.** See [create a forward on the page](/help/release-status/#forwards).
 
 From a terminal:
 
@@ -430,49 +440,4 @@ If a remote write returns `outcome_uncertain`, inspect the remote state before r
 
 ## Kubernetes and other contexts
 
-Run `kubectl` and your usual tools in a pane, as you would in any terminal. Seyal also has its own Kubernetes views and actions, described below. Check the context before a change that matters, and use a test cluster while you learn the setup.
-
-### Kubernetes contexts
-
-Seyal can list your Kubernetes contexts, open a pane on one, and tell you which context a pane is on.
-
-In the window:
-
-- **Quick Connect.** A context you opened shows under **Recent**, and the `k8s` word lists all contexts.
-- **Kubernetes page.** The Connections view lists each context from your kubeconfig and searches **Find a context**. For the selected one, type a namespace and press **Open Shell** (Return) for a new tab, or Option+Return (Alt+Return on Linux) for a split to the right. Seyal reads the list with your own `kubectl` when the view opens. A context whose context, cluster, user or namespace name is over 253 bytes is listed with the reason and cannot be used. A line above the list says why something could not be read, and how many contexts were left out. **Space** presses the button that has the keyboard. A context typed by its exact name is listed first and is the one **Return** opens; part of a name lights the first match.
-- **Pane badge.** A pane opened on a context shows the context and namespace after its title, for example `prod · payments`. It shows them only while its shell is at the prompt or one of your `kube.tools` programs is in front. While anything else runs there (an editor, a script, `ssh`, `sudo`), and once you switch context or change `KUBECONFIG` inside the pane, it says `unknown` rather than guess. A new pane gets its badge once its shell has shown a prompt; that needs shell integration (zsh, bash and fish, with `terminal.shell_integration` on). While kubectl, k9s or another of your `kube.tools` programs runs in any other pane, that pane shows the context the program is using. An open window can take up to about ten seconds to catch up.
-- **Environment label.** A pane opened on a labelled context shows the label. If the pane then leaves that context (you switch it, or `KUBECONFIG` changes), a label such as `staging` goes, because it may no longer be true. A protected label such as `prod` stays with its lock until you close the pane, so a switch never drops the protection.
-
-From the CLI and for agents:
-
-| Task | Example |
-|---|---|
-| List contexts | `seyal --ctl kube.contexts '{}'` |
-| Open a pane on a context | `seyal --ctl kube.open_pane '{"context":"staging"}'` |
-| Choose the namespace too, in a new tab | `seyal --ctl kube.open_pane '{"context":"staging","namespace":"payments","tab":true}'` |
-| Ask which context a pane is on | `seyal --ctl kube.pane_context '{"pane":"PANE_ID"}'` |
-
-### Pods
-
-Press **Show Pods** on the Kubernetes page, or choose **Pods…** under the `k8s` word, to see the pods of one namespace.
-
-- **What it shows.** The context and namespace at the top, then one row per pod with its name, status, ready containers, restarts, age and node. The status is always written out; the dot only adds colour (green for Running and Completed, amber for Pending and ContainerCreating, red for anything else). The namespace starts as the context's own, or `default`. Type another one in the **Namespace** field.
-- **When it asks the cluster.** Only when you press **Show Pods** or **Refresh**. Pods are not loaded before that. There is no timer and nothing refreshes by itself. While a read is under way, and after it failed, one line says so and no pods are listed, so none from an earlier read can be acted on. If the namespace has more pods than are listed, a line under them says how many are not shown. **Refresh** keeps the pod you selected, by its name.
-- **Actions on a pod.** **Shell** opens a pane running `kubectl exec -it` in the pod. **Logs** opens a pane that follows the pod's log. **Forward…** asks for ports (`8080:80`, or one port for both) and opens a pane running `kubectl port-forward`. Each names the context and namespace shown, never your current one. A pod with several containers uses kubectl's default container. Return runs the highlighted action in a new tab, and Option+Return (Alt+Return on Linux) in a split to the right.
-- **A forward ends with its pane.** Close the pane and the forward is gone. It listens on this machine only (`127.0.0.1`) and shows in `forward.list` as a `kube` forward.
-
-What Seyal does and does not do:
-
-- **Reads only names, locally.** Seyal runs your own `kubectl config view`. That command merges your kubeconfig files, reads only local files, runs no login plugin and never contacts a cluster. Seyal keeps the context, cluster, user and namespace names. It never reads, shows or stores tokens, certificates or login settings. Set the kubectl program and the files in the [Kubernetes settings](/configure/config-reference/#kubernetes).
-- **Never changes your kubeconfig.** `kube.open_pane` splits the focused pane, or opens a tab with `"tab":true`. The new shell gets its own `KUBECONFIG`: a small private file that selects the context (and namespace), followed by your own files. Your global current context and your other panes stay as they are. Seyal deletes that file when the pane's session ends. While such a pane is open, a live service handoff returns `busy`; use a cold restart.
-- **Says unknown rather than guessing.** `kube.pane_context` answers `open_pane` for a pane that `kube.open_pane` started, while its shell is at its prompt and has reported the pane's own `KUBECONFIG` as above. It answers `process_environment` when one of your `kube.tools` programs (kubectl, k9s, helm, oc by default) is running in front of the pane's shell: Seyal reads that program's context from its environment. Otherwise it answers `unknown`. It looks only when asked, so nothing runs while you are not using it.
-
-A context whose name, cluster name, user name or namespace is longer than 253 bytes is listed with the reason and cannot be opened, so that nothing else is used in its place.
-
-Known limits:
-
-- A shell startup file that sets `KUBECONFIG` replaces the pane's own setting. While a Kubernetes tool runs, `kube.pane_context` reports what that tool actually uses.
-- Flags on a single command, such as `--context`, are not read.
-- The shell reports `KUBECONFIG` when it shows a prompt. A change made and used within one command line is not seen until the next prompt. In bash older than 4.4 (the `/bin/bash` on macOS), Seyal is not told when a command starts, so after `exec` of another shell the last report still counts.
-- The badge follows the program in front of the shell. A plain shell that was not opened with `kube.open_pane` has no badge, even after you run `kubectl` in it, because the next command may use another context.
-- Seyal cannot read the environment of another user's programs. On macOS it also cannot read the environment of Apple's own programs. In those cases a pane reports `unknown`, or the context it was opened on.
+Seyal lists your contexts, opens panes on a cluster and shows which context and namespace each pane is on. See [Kubernetes](/terminal/kubernetes/).

@@ -22,12 +22,12 @@ pub(super) fn plain_text(out: &mut Out, rect: UiRect, title: &str, help: &str, r
         13.0,
         false,
     );
-    for (i, line) in wrap(help, 11.0, w, 3).iter().enumerate() {
+    for (i, line) in wrap(help, 12.0, w, 3).iter().enumerate() {
         out.text(
             [rect[0] + PAD_X, rect[1] + 28.0 + i as f32 * 14.0, w, 14.0],
             line,
             c.muted,
-            11.0,
+            12.0,
             false,
         );
     }
@@ -154,7 +154,7 @@ pub(super) fn draw_row(
             [tx, y + layout.help_y + i as f32 * 14.0, text_w, 14.0],
             line,
             c.muted,
-            11.0,
+            12.0,
             false,
         );
     }
@@ -176,7 +176,7 @@ pub(super) fn draw_row(
             [tx, y + layout.status_y + i as f32 * 14.0, text_w, 14.0],
             line,
             readable(c.accent, c.surface, c.text),
-            11.0,
+            12.0,
             false,
         );
     }
@@ -202,7 +202,7 @@ pub(super) fn draw_row(
             [tx, y + layout.caption_y + i as f32 * 13.0, text_w, 13.0],
             line,
             caption_color(&c),
-            10.5,
+            12.0,
             false,
         );
     }
@@ -262,7 +262,7 @@ pub(super) fn draw_row(
                 reset,
                 "Reset",
                 readable(c.accent, c.surface, c.text),
-                11.0,
+                12.0,
                 true,
                 1,
             );

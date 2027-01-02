@@ -9,12 +9,47 @@ use winit::window::Fullscreen;
 #[derive(Default)]
 pub(super) struct FindState {
     pub session: String,
-    pub query: String,
+    pub query: FindQuery,
     pub case_sensitive: bool,
     pub matches: u64,
     pub index: Option<i64>,
     /// Cells of the current match inside the view: row, first column, length.
     pub hit: Option<(u16, u16, u16)>,
+}
+
+/// Scrollback search text and its local edit history.
+#[derive(Default)]
+pub(super) struct FindQuery {
+    text: String,
+    edit: text_edit::TextEditState,
+}
+
+impl std::ops::Deref for FindQuery {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.text
+    }
+}
+
+impl FindQuery {
+    const LIMIT: usize = 256;
+
+    fn insert_line(&mut self, value: &str) {
+        if let Ok(line) = form::field_line(value)
+            && !line.is_empty()
+        {
+            self.edit.insert_chars(&mut self.text, &line, Self::LIMIT);
+        }
+    }
+
+    pub(super) fn line<'a>(&'a self, preedit: &'a str) -> field_editor::Line<'a> {
+        field_editor::Line {
+            text: &self.text,
+            edit: &self.edit,
+            preedit: Some(preedit),
+        }
+    }
 }
 
 /// A link under the pointer while the link modifier is held.
@@ -33,6 +68,9 @@ pub(super) struct TabDrag {
     pub start: Point,
     pub moved: bool,
     pub to: Option<usize>,
+    /// The tab that was shown before the press took this one: a drag brings it back, so its
+    /// panes are there to drop on.
+    pub from: Option<String>,
 }
 
 /// The base key a pressed key means, ignoring modifiers' effect on the character.
@@ -43,6 +81,9 @@ pub(super) fn base_key(key: &WinitKey) -> Option<BaseKey> {
         WinitKey::Named(NamedKey::PageDown) => Some(BaseKey::PageDown),
         WinitKey::Named(NamedKey::Home) => Some(BaseKey::Home),
         WinitKey::Named(NamedKey::End) => Some(BaseKey::End),
+        WinitKey::Named(NamedKey::Enter) => Some(BaseKey::Enter),
+        WinitKey::Named(NamedKey::ArrowLeft) => Some(BaseKey::Left),
+        WinitKey::Named(NamedKey::ArrowRight) => Some(BaseKey::Right),
         WinitKey::Named(NamedKey::ArrowUp) => Some(BaseKey::Up),
         WinitKey::Named(NamedKey::ArrowDown) => Some(BaseKey::Down),
         WinitKey::Named(NamedKey::F11) => Some(BaseKey::F11),
@@ -78,6 +119,9 @@ pub(super) fn parse_chord(text: &str) -> Option<(Mods, BaseKey)> {
             "pagedown" => key = Some(BaseKey::PageDown),
             "home" => key = Some(BaseKey::Home),
             "end" => key = Some(BaseKey::End),
+            "enter" | "return" => key = Some(BaseKey::Enter),
+            "left" => key = Some(BaseKey::Left),
+            "right" => key = Some(BaseKey::Right),
             "up" => key = Some(BaseKey::Up),
             "down" => key = Some(BaseKey::Down),
             "f11" => key = Some(BaseKey::F11),
@@ -93,6 +137,39 @@ pub(super) fn parse_chord(text: &str) -> Option<(Mods, BaseKey)> {
         mods.shift = true;
     }
     key.map(|key| (mods, key))
+}
+
+const NAMED_BINDING_KEYS: &[(&str, NamedKey)] = &[
+    ("space", NamedKey::Space),
+    ("enter", NamedKey::Enter),
+    ("tab", NamedKey::Tab),
+    ("escape", NamedKey::Escape),
+    ("up", NamedKey::ArrowUp),
+    ("down", NamedKey::ArrowDown),
+    ("left", NamedKey::ArrowLeft),
+    ("right", NamedKey::ArrowRight),
+    ("home", NamedKey::Home),
+    ("end", NamedKey::End),
+    ("pageup", NamedKey::PageUp),
+    ("pagedown", NamedKey::PageDown),
+    ("backspace", NamedKey::Backspace),
+    ("delete", NamedKey::Delete),
+    ("f2", NamedKey::F2),
+    ("f3", NamedKey::F3),
+    ("f4", NamedKey::F4),
+    ("f11", NamedKey::F11),
+];
+
+pub(super) fn named_binding_key(name: &str) -> Option<NamedKey> {
+    NAMED_BINDING_KEYS
+        .iter()
+        .find_map(|&(label, key)| (name == label).then_some(key))
+}
+
+pub(super) fn binding_key_name(key: NamedKey) -> Option<&'static str> {
+    NAMED_BINDING_KEYS
+        .iter()
+        .find_map(|&(label, named)| (key == named).then_some(label))
 }
 
 /// Sessions typed input goes to: the focused pane's, or every selected pane's when the focused
@@ -151,7 +228,7 @@ impl App {
     }
 
     /// The toast title for a failed registry action: the catalogue's own title for it
-    /// ("Couldn't run Keep Mac Awake"), else its id.
+    /// ("Couldn't run Keep Mac Awake"), else "That did not work".
     pub(super) fn failure_title(&self, action: &str) -> String {
         let title = self.action_titles.get(action);
         if title.is_none() {
@@ -275,7 +352,81 @@ impl App {
 
     /// Routine successes stay silent; only a failed action is surfaced.
     pub(super) fn note_action_result(&mut self, name: &str, value: &Value) {
+        if name == "tab.broadcast" && value["remembered"] == false {
+            self.confirm("Broadcast is on. Seyal couldn’t save your choice.");
+            return;
+        }
+        if name == "edit.history" {
+            #[cfg(target_os = "macos")]
+            if value.get("error").is_none() || value["error"]["code"] == "unknown_method" {
+                macos_menu::update_edit_labels(self.rt.restarts(), value);
+                self.force_dirty = true;
+            }
+            return;
+        }
+        if name == "edit.undo"
+            && value["layout_close_confirmation"] == true
+            && let Some(revision) = value["revision"].as_u64()
+        {
+            self.confirm = Some(super::confirm::Confirm {
+                title: "Close the new layout tab?".into(),
+                subject: String::new(),
+                detail: "This closes the new tab and its shells.".into(),
+                agents: None,
+                action: name.into(),
+                params: json!({"expected_revision":revision}),
+                label: "Close Tab".into(),
+                focus: 0,
+                remember: None,
+                dont_ask: false,
+                confirm_value: Some(json!(true)),
+                rich: None,
+            });
+            self.set_overlay(Overlay::Confirm);
+            return;
+        }
+        if name == pick::recently_closed::REOPEN_LAST && value["reopen_confirmation"].is_object() {
+            if let Some(reason) = value["skipped"].as_str() {
+                self.confirm(text_safe::clean(reason));
+            }
+            self.confirm_closed_reconnect(&value["reopen_confirmation"], value["params"].clone());
+            return;
+        }
+        if name == "edit.redo"
+            && value["error"]["code"] == "confirmation_required"
+            && let history = self.call("edit.history", json!({}))
+            && let Some(revision) = history["revision"].as_u64()
+        {
+            // Redoing would end what has started since the undo, or change many settings at once:
+            // the card names that edit, never another one.
+            let edit = text_safe::clean(history["redo"]["label"].as_str().unwrap_or("Redo"));
+            self.confirm = Some(super::confirm::Confirm {
+                title: format!("{edit}?"),
+                subject: String::new(),
+                detail: text_safe::clean(value["error"]["message"].as_str().unwrap_or("")),
+                agents: None,
+                action: name.into(),
+                params: json!({"expected_revision":revision}),
+                label: edit,
+                focus: 0,
+                remember: None,
+                dont_ask: false,
+                confirm_value: Some(json!(true)),
+                rich: None,
+            });
+            self.set_overlay(Overlay::Confirm);
+            return;
+        }
         if let Some(error) = value.get("error") {
+            if matches!(name, "edit.undo" | "edit.redo") && error["code"] == "unknown_method" {
+                #[cfg(target_os = "macos")]
+                macos_menu::update_edit_labels(self.rt.restarts(), value);
+                return;
+            }
+            if name == "theme.apply" {
+                // The colours that were tried stay in Core until something ends them.
+                self.call("theme.revert", json!({}));
+            }
             let message = error["message"].as_str().or_else(|| error.as_str());
             let (text, detail) = super::notices::failure(
                 name,
@@ -292,6 +443,35 @@ impl App {
     /// Closing works like a document app: the last pane of a tab closes the tab, and closing the
     /// last tab closes the window. The service and its shells keep running either way.
     pub(super) fn after_action(&mut self, name: &str, value: &Value) {
+        if name == "layout.template.delete"
+            && let (Some(name), Some(revision)) = (
+                value["deleted_layout"].as_str(),
+                value["undo_revision"].as_u64(),
+            )
+        {
+            self.offer_layout_undo(name, revision);
+        }
+        if matches!(
+            name,
+            "edit.undo"
+                | "edit.redo"
+                | pick::recently_closed::REOPEN
+                | pick::recently_closed::REOPEN_LAST
+        ) {
+            self.request_layout();
+            if let Some(message) = value["notice"].as_str() {
+                self.confirm(text_safe::clean(message));
+            }
+            if self.undo_toast.as_ref().is_some_and(|toast| {
+                (name == "edit.undo" && toast.edit.is_some())
+                    || value["pane"] == toast.toast.pane
+                    || value["panes"]
+                        .as_array()
+                        .is_some_and(|panes| panes.iter().any(|pane| pane == &toast.toast.pane))
+            }) {
+                self.undo_toast = None;
+            }
+        }
         if matches!(name, "agent.start" | "agent.start_preset")
             && value["prompt"] == "queued"
             && value["initial_prompt"]["status"] == "waiting"
@@ -325,10 +505,16 @@ impl App {
                 .as_array()
                 .and_then(|all| all.iter().find(|w| w["id"] == id))
                 .and_then(|w| w["name"].as_str());
-            self.confirm(match closed {
-                Some(name) => format!("Closed workspace {name}; reopen is unavailable"),
-                None => "Closed the emptied workspace; reopen is unavailable".to_owned(),
-            });
+            let subject = closed.map_or_else(
+                || "the emptied workspace".to_owned(),
+                |name| format!("workspace {name}"),
+            );
+            let suffix = if value["closed_id"].is_number() {
+                ""
+            } else {
+                "; reopen is unavailable"
+            };
+            self.confirm(format!("Closed {subject}{suffix}"));
         }
         if self.snapshot_mode
             || !matches!(
@@ -394,6 +580,7 @@ impl App {
                 json!({"pane":focused,"direction":"previous","wrap":true}),
             ),
             Command::ClosePane => self.confirm_focused_pane_close(),
+            Command::JumpToAttention if self.jump_from_inbox_projection() => {}
             Command::JumpToAttention => match self.rt.call("attention.jump", json!({})) {
                 Ok(v) if v["jumped"] == false => self.confirm("No agent is waiting for you"),
                 Ok(v) => {
@@ -408,6 +595,8 @@ impl App {
                 Err(e) => self.fail("attention.jump", &e.code, &e.message),
             },
             Command::ToggleInbox => self.show_notifications(),
+            Command::ChooseLayout => self.open_layout_picker(),
+            Command::MovePane => self.open_move_picker_for_focus(),
             Command::ToggleConnections => self.cx_request(super::cx::View::Quick),
             Command::OpenConnections => self.cx_request(super::cx::View::Manage),
             Command::CompactSidebar => self.compact_sidebar(),
@@ -444,12 +633,23 @@ impl App {
                 }
             }
             Command::Find => self.open_find(),
-            Command::ReopenClosed => self.action("pane.reopen", json!({})),
+            Command::Undo => self.run_user_binding("edit.undo", &Value::Null),
+            Command::Redo => self.run_user_binding("edit.redo", &Value::Null),
+            Command::ReopenClosed => self.reopen_last_closed(),
+            Command::ZoomPane => self.toggle_zoom(),
+            Command::ArrangePanes => self.arrange_panes(),
+            Command::FocusPane(direction) => self.action(
+                "pane.focus_directional",
+                json!({"pane":focused,"direction":direction}),
+            ),
             Command::PopOutPane => self.action("pane.float_toggle", json!({"pane":self.focused})),
-            Command::ToggleBroadcast => match self.rt.call("tab.broadcast", json!({})) {
+            Command::ToggleBroadcast => match self.rt.call(
+                "tab.broadcast",
+                json!({"tab": (!self.tab.is_empty()).then_some(&self.tab)}),
+            ) {
                 Ok(v) if self.ask_protected_broadcast("tab.broadcast", &v) => {}
-                Ok(_) => {
-                    // The broadcast badge on every pane says so, and keeps saying it.
+                Ok(reply) => {
+                    self.note_action_result("tab.broadcast", &reply);
                     self.refresh_layout();
                 }
                 Err(e) => self.fail("tab.broadcast", &e.code, &e.message),
@@ -470,6 +670,8 @@ impl App {
                         json!({"session":session,"direction":direction}),
                     ) {
                         self.fail("session.prompt_jump", &e.code, &e.message);
+                    } else {
+                        self.command_jumped(&session);
                     }
                 }
             }
@@ -546,7 +748,7 @@ impl App {
             self.force_dirty = true;
             return;
         }
-        let mut params = json!({"session":find.session,"query":find.query,
+        let mut params = json!({"session":find.session,"query":find.query.text,
             "case_sensitive":find.case_sensitive,"reveal":true,"direction":direction.unwrap_or("next")});
         if direction.is_some()
             && let Some(index) = find.index
@@ -594,35 +796,88 @@ impl App {
     /// Keys while the find bar is open. Always consumes the key.
     pub(super) fn find_key(&mut self, key: &WinitKey, base: Option<BaseKey>) {
         let mods = self.modifiers;
-        match key {
-            WinitKey::Named(NamedKey::Escape) => self.close_find(),
-            WinitKey::Named(NamedKey::Enter) => {
-                self.find_run(Some(if mods.shift_key() { "previous" } else { "next" }));
-            }
-            WinitKey::Named(NamedKey::Backspace) => {
-                if let Some(f) = &mut self.find {
-                    f.query.pop();
+        let selected = self.find.as_ref().and_then(|f| f.query.line("").selected());
+        if let Some(edit) = self.line_key(key, selected) {
+            use field_editor::LineKey;
+            self.edit_find_query(|query| match edit {
+                LineKey::Paste(text) => query.insert_line(&text),
+                LineKey::Edit(command) => {
+                    query
+                        .edit
+                        .apply(&mut query.text, command, 4 * FindQuery::LIMIT);
                 }
-                self.find_run(None);
-            }
-            _ if mods.alt_key() && base == Some(BaseKey::Char('c')) => {
-                if let Some(f) = &mut self.find {
-                    f.case_sensitive = !f.case_sensitive;
+                LineKey::Consumed => {}
+            });
+        } else {
+            match key {
+                WinitKey::Named(NamedKey::Escape) => self.close_find(),
+                WinitKey::Named(NamedKey::Enter) => {
+                    self.find_run(Some(if mods.shift_key() { "previous" } else { "next" }));
                 }
-                self.find_run(None);
-            }
-            WinitKey::Character(text) if !mods.control_key() && !mods.super_key() => {
-                if let Some(f) = &mut self.find
-                    && f.query.chars().count() < 256
+                _ if mods.alt_key() && base == Some(BaseKey::Char('c')) => {
+                    if let Some(find) = &mut self.find {
+                        find.case_sensitive = !find.case_sensitive;
+                    }
+                    self.find_run(None);
+                }
+                WinitKey::Character(_) | WinitKey::Named(NamedKey::Space)
+                    if !mods.control_key()
+                        && !mods.super_key()
+                        && !text_edit::alt_shortcut(mods, text_edit::Platform::current()) =>
                 {
-                    f.query.push_str(text);
+                    let text = match key {
+                        WinitKey::Character(text) => text.as_str(),
+                        _ => " ",
+                    };
+                    self.edit_find_query(|query| query.insert_line(text));
                 }
-                self.find_run(None);
+                _ => {}
             }
-            _ => {}
         }
         self.force_dirty = true;
         self.sync();
+    }
+
+    fn edit_find_query(&mut self, edit: impl FnOnce(&mut FindQuery)) {
+        if let Some(find) = &mut self.find {
+            let before = find.query.text.clone();
+            edit(&mut find.query);
+            if find.query.text != before {
+                self.find_run(None);
+            }
+        }
+    }
+
+    pub(super) fn find_text(&mut self, text: &str) {
+        self.edit_find_query(|query| query.insert_line(text));
+        self.force_dirty = true;
+        self.sync();
+    }
+
+    pub(super) fn find_press(&mut self, point: Point) -> bool {
+        if self.overlay != Overlay::Find {
+            return false;
+        }
+        let (rect, toggle) = chrome::find_controls(self.geometry().workspace);
+        let Some(find) = &mut self.find else {
+            return false;
+        };
+        if contains(toggle, point) {
+            find.case_sensitive = !find.case_sensitive;
+            self.find_run(None);
+        } else if contains(rect, point) {
+            let at = find.query.line(&self.preedit).hit(rect, 13.0, point[0]);
+            find.query
+                .edit
+                .with_editor(&mut find.query.text, false, 4 * FindQuery::LIMIT, |e| {
+                    e.point(at, false, self.modifiers.shift_key());
+                });
+        } else {
+            return false;
+        }
+        self.force_dirty = true;
+        self.sync();
+        true
     }
 
     /// A left press while the link modifier is held: a click opens the link under it, a drag
@@ -773,13 +1028,30 @@ impl App {
             drag.moved = moved;
             drag.to = to;
         }
+        self.tab_drop_preview();
         self.force_dirty = true;
     }
 
     pub(super) fn finish_tab_drag(&mut self) {
+        // A drag that moved nothing keeps the tab that was clicked, as a plain click does.
+        let clicked = self
+            .tab_drag
+            .as_ref()
+            .filter(|d| d.moved && d.from.is_some())
+            .map(|d| d.tab.clone());
+        if self.finish_tab_move() {
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
+        self.drop_preview = None;
         let Some(drag) = self.tab_drag.take() else {
             return;
         };
+        if let Some(tab) = clicked.filter(|tab| *tab != self.tab) {
+            self.focus_tab(tab, None);
+            self.refresh_layout();
+        }
         self.force_dirty = true;
         if let (true, Some(to)) = (drag.moved, drag.to) {
             let from = active_workspace_tabs(&self.last_layout)
@@ -930,7 +1202,10 @@ mod tests {
             base_key(&WinitKey::Named(NamedKey::PageUp)),
             Some(BaseKey::PageUp)
         );
-        assert_eq!(base_key(&WinitKey::Named(NamedKey::Enter)), None);
+        assert_eq!(
+            base_key(&WinitKey::Named(NamedKey::Enter)),
+            Some(BaseKey::Enter)
+        );
     }
 }
 

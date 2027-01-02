@@ -40,3 +40,7 @@
 [Issue #422](https://github.com/seyal-org/seyal/issues/422) changes the optional `market.install.version` schema type from `any` to `string`. Older services reject strings and can stage the first matching entry when given an integer. The new service selects the exact version string or returns `not_found`, and rejects integers before staging. Calls that omit `version` select the first matching entry on both services.
 
 The changed input descriptor changes the `api.schema` revision. The wire protocol major stays the same. Clients that support older services can check the published input type before offering version selection.
+
+## Edited file path in agent reports
+
+The `hook` object of `pane.report` has an optional `edit_path`: the one file path a finished edit names, never its content. An agent's hook sends it only after the service's `needs` answer declares the edit event, so a 1.0.0 service never receives it, and a report without it means what it meant before. The published type text of `hook` changes with this addition, so the baseline entry changed with it. The wire protocol major stays the same.

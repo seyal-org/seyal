@@ -123,7 +123,12 @@ fn an_orchestrator_in_a_plain_pane_drives_the_agent_it_started() {
         "agent.start",
         json!({"name":"grandkid","kind":"standin","argv":standin(),"placement":"split","anchor":kid["pane"],"dir":"right","focus":false}),
     );
-    assert!(grandkid["pane"].is_string());
+    // The request's tab holds the orchestrator's agent already, so this one runs without a pane:
+    // `pane` is null as for any agent not in the layout, and `held_pane` is the id its hooks use.
+    assert!(
+        grandkid["pane"].is_string() || grandkid["held_pane"].is_string(),
+        "{grandkid}"
+    );
     for (m, p) in [
         ("pane.split", json!({"pane":stranger["pane"],"dir":"down"})),
         (

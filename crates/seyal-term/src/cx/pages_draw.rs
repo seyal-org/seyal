@@ -79,7 +79,7 @@ fn note_tokens(before: &str, bold: &str, after: &str, link: &str, width: f32) ->
 }
 
 fn promise_width() -> f32 {
-    kit::text_width(super::PRIVATE, 11.5) + 6.0
+    kit::text_width(super::PRIVATE, 12.0) + 6.0
 }
 
 /// Whether the promise fits between the filter and the button, on their line.
@@ -118,10 +118,25 @@ pub(super) fn place(lines: &[Line], area: UiRect, scroll: f32) -> Vec<Placed> {
     let x = ax + MARGIN;
     let w = (aw - 2.0 * MARGIN).max(0.0);
     let mut y = ay + 4.0 - scroll;
-    let right = x + w;
+    let split = (w >= 585.0 && lines.iter().any(|l| matches!(l.body, Body::KeyDetails(..))))
+        .then_some((w * 0.48, 20.0));
+    let mut details = false;
+    let mut key_top = y;
     lines
         .iter()
         .map(|line| {
+            if matches!(line.body, Body::KeyDetails(..)) {
+                details = true;
+                if split.is_some() {
+                    y = key_top;
+                }
+            }
+            let (x, w) = match (split, details, &line.body) {
+                (_, _, Body::Head(..)) | (None, ..) => (x, w),
+                (Some((mid, pad)), true, _) => (x + mid + pad, w - mid - pad),
+                (Some((mid, pad)), false, _) => (x, mid - pad),
+            };
+            let right = x + w;
             let mut controls = Vec::new();
             let at_right = |control: &Control, top: f32| {
                 let wide = button_w(control);
@@ -133,6 +148,9 @@ pub(super) fn place(lines: &[Line], area: UiRect, scroll: f32) -> Vec<Placed> {
                     46.0
                 }
                 Body::Group(_) => 30.0,
+                Body::InlineForward(words) => {
+                    super::inline::place(words, [x, y, w, 0.0], &mut controls)
+                }
                 Body::Forward { sentence, word, .. } => {
                     let room = sentence_room(line, word, w);
                     let more = wrapped(sentence, room).len().clamp(1, 2) - 1;
@@ -157,12 +175,35 @@ pub(super) fn place(lines: &[Line], area: UiRect, scroll: f32) -> Vec<Placed> {
                     let rows = tokens.last().map_or(0.0, |t| t.at[1] + 18.0);
                     rows + 16.0 + 6.0
                 }
+                Body::KeyDetails(..) => 54.0,
+                Body::KeyServer(_) => 34.0,
+                Body::KeyActions => {
+                    let mut next = x;
+                    let mut top = y;
+                    for control in &line.controls {
+                        let wide = button_w(control).min(w);
+                        if next + wide > right && next > x {
+                            next = x;
+                            top += 36.0;
+                        }
+                        controls.push([next, top, wide, SMALL]);
+                        next += wide + 8.0;
+                    }
+                    top - y + 38.0
+                }
                 Body::Key { .. } => {
                     for control in &line.controls {
-                        controls.push(match control.look {
+                        let rect = match control.look {
+                            Look::KeyRow => [
+                                x,
+                                y + 2.0,
+                                controls.first().map_or(w, |r: &UiRect| r[0] - x),
+                                54.0,
+                            ],
                             Look::Dots => [right - SMALL, y + 15.0, SMALL, SMALL],
                             _ => at_right(control, y + 15.0),
-                        });
+                        };
+                        controls.push(rect);
                     }
                     58.0
                 }
@@ -258,12 +299,15 @@ pub(super) fn place(lines: &[Line], area: UiRect, scroll: f32) -> Vec<Placed> {
             };
             let rect = [x, y, w, tall];
             y += tall;
+            if matches!(line.body, Body::Head(..)) {
+                key_top = y;
+            }
             Placed { rect, controls }
         })
         .collect()
 }
 
-fn text(
+pub(super) fn text(
     scene: &mut UiScene,
     rect: UiRect,
     value: &str,
@@ -369,21 +413,6 @@ fn tile(scene: &mut UiScene, at: [f32; 2], size: f32, glyph: Glyph) {
     }
 }
 
-/// A warning sign or a tick beside a key's state.
-fn mark(scene: &mut UiScene, at: [f32; 2], warn: bool, color: UiColor) {
-    let [x, y] = at;
-    let mut line = |a: [f32; 2], b: [f32; 2]| scene.shape(UiShape::stroke(a, b, 1.4, color));
-    if warn {
-        line([x + 6.0, y - 5.0], [x + 12.0, y + 5.0]);
-        line([x + 12.0, y + 5.0], [x, y + 5.0]);
-        line([x, y + 5.0], [x + 6.0, y - 5.0]);
-        line([x + 6.0, y - 1.5], [x + 6.0, y + 1.5]);
-    } else {
-        line([x + 1.0, y], [x + 4.5, y + 3.5]);
-        line([x + 4.5, y + 3.5], [x + 11.0, y - 4.0]);
-    }
-}
-
 fn switch(scene: &mut UiScene, rect: UiRect, on: bool, colors: ChromeColors) {
     for shape in kit::switch_shapes(rect, if on { 1.0 } else { 0.0 }, colors) {
         scene.shape(shape);
@@ -391,7 +420,11 @@ fn switch(scene: &mut UiScene, rect: UiRect, on: bool, colors: ChromeColors) {
 }
 
 fn button(app: &App, scene: &mut UiScene, rect: UiRect, control: &Control, colors: ChromeColors) {
-    let kind = ButtonKind::Secondary;
+    let kind = if control.look == Look::Primary {
+        ButtonKind::Primary
+    } else {
+        ButtonKind::Secondary
+    };
     let state = ButtonState {
         hot: contains(rect, app.logical_pointer()),
         ..ButtonState::default()
@@ -561,7 +594,6 @@ fn draw_line(app: &App, scene: &mut UiScene, line: &Line, at: &Placed, colors: C
     let [x, y, w, h] = at.rect;
     let second = tokens::text_secondary(colors.dark);
     let ok = colors.status_color(Status::Succeeded);
-    let warn = colors.status_color(Status::AwaitingInput);
     match &line.body {
         Body::Head(title, sub) => {
             let wide = kit::text_width_w(title, 15.0, Weight::Semibold) + 4.0;
@@ -647,6 +679,7 @@ fn draw_line(app: &App, scene: &mut UiScene, line: &Line, at: &Placed, colors: C
                 false,
             );
         }
+        Body::InlineForward(words) => super::inline::draw(app, scene, line, words, at),
         Body::Note {
             before,
             bold,
@@ -675,49 +708,82 @@ fn draw_line(app: &App, scene: &mut UiScene, line: &Line, at: &Placed, colors: C
                 text(scene, rect, &t.text, 12.0, color, weight, false);
             }
         }
-        Body::Key {
-            name,
-            state,
-            detail,
-        } => {
-            divider(scene, at.rect, colors);
-            tile(scene, [x, y + 16.0], 26.0, Glyph::Key);
-            let left = x + 38.0;
-            let room = (w - 38.0 - 150.0).max(0.0);
-            let shown = fit(name, 13.0, Weight::Medium, room - 110.0);
-            let wide = (shown.chars().count() as f32 * 13.0 * 0.6 + 4.0).min(room);
+        Body::KeyDetails(name, state) => {
             text(
                 scene,
-                [left, y + 9.0, wide, 19.0],
-                &shown,
-                13.0,
+                [x, y + 5.0, w, 21.0],
+                &fit(name, 16.0, Weight::Semibold, w),
+                16.0,
                 colors.text,
-                Weight::Medium,
-                true,
-            );
-            let mut chip = left + wide + 8.0;
-            let tone = match state.as_str() {
-                "Loaded" => ok,
-                "No passphrase" => warn,
-                _ => second,
-            };
-            if state != "Not loaded" {
-                mark(scene, [chip, y + 18.0], state == "No passphrase", tone);
-                chip += 16.0;
-            }
-            text(
-                scene,
-                [chip, y + 9.0, 110.0, 19.0],
-                state,
-                12.0,
-                tone,
-                Weight::Regular,
+                Weight::Semibold,
                 false,
             );
             text(
                 scene,
+                [x, y + 30.0, w, 18.0],
+                &fit(state, 12.0, Weight::Regular, w),
+                12.0,
+                second,
+                Weight::Regular,
+                false,
+            );
+        }
+        Body::KeyActions => {}
+        Body::KeyServer(server) => {
+            divider(scene, at.rect, colors);
+            text(
+                scene,
+                [x, y + 7.0, w, 20.0],
+                &fit(server, 13.0, Weight::Medium, w),
+                13.0,
+                colors.text,
+                Weight::Medium,
+                false,
+            );
+        }
+        Body::Key {
+            name,
+            state,
+            detail,
+            selected,
+            ..
+        } => {
+            divider(scene, at.rect, colors);
+            if *selected {
+                chrome::shape(
+                    scene,
+                    [x, y + 2.0, w, h - 4.0],
+                    8.0,
+                    tokens::hover(colors.dark),
+                    [0; 4],
+                );
+            }
+            tile(scene, [x + 4.0, y + 16.0], 26.0, Glyph::Key);
+            let left = x + 40.0;
+            let room = at
+                .controls
+                .first()
+                .map_or(w - 40.0, |r| r[0] - left - 6.0)
+                .max(0.0);
+            text(
+                scene,
+                [left, y + 9.0, room, 19.0],
+                &fit(name, 13.0, Weight::Medium, room),
+                13.0,
+                colors.text,
+                Weight::Medium,
+                false,
+            );
+            let summary = detail.split(" · Your key agent").next().unwrap_or(detail);
+            let summary = if summary.starts_with("Your key agent") || summary.is_empty() {
+                state
+            } else {
+                summary
+            };
+            text(
+                scene,
                 [left, y + 30.0, room, 18.0],
-                detail,
+                &fit(summary, 12.0, Weight::Regular, room),
                 12.0,
                 second,
                 Weight::Regular,
@@ -796,12 +862,18 @@ fn draw_line(app: &App, scene: &mut UiScene, line: &Line, at: &Placed, colors: C
     for (rect, control) in at.controls.iter().zip(&line.controls) {
         match control.look {
             Look::Switch(on) => switch(scene, *rect, on, colors),
-            Look::Button | Look::Danger => button(app, scene, *rect, control, colors),
+            Look::Button | Look::Danger | Look::Primary => {
+                button(app, scene, *rect, control, colors)
+            }
             Look::Dots => dots(app, scene, *rect, colors),
             // Drawn with their line.
-            Look::Link | Look::Search | Look::Segment(_) => {}
+            Look::Link | Look::Search | Look::Segment(_) | Look::Inline | Look::KeyRow => {}
         }
     }
+}
+
+pub(super) fn search_area([x, y, w, h]: UiRect) -> UiRect {
+    [x + 32.0, y, (w - 40.0).max(0.0), h]
 }
 
 fn tools(app: &App, scene: &mut UiScene, line: &Line, at: &Placed, colors: ChromeColors) {
@@ -819,23 +891,17 @@ fn tools(app: &App, scene: &mut UiScene, line: &Line, at: &Placed, colors: Chrom
     for (rect, control) in at.controls.iter().zip(&line.controls) {
         match control.look {
             Look::Search => {
-                let [sx, sy, sw, sh] = *rect;
+                let [sx, sy, _, sh] = *rect;
                 chrome::shape(scene, *rect, 9.0, tokens::field(colors.dark), [0; 4]);
                 chrome::icon(scene, [sx + 16.0, sy + sh * 0.5], Icon::Search, second);
-                let field = UiText {
-                    rect: [sx + 32.0, sy, (sw - 40.0).max(0.0), sh],
-                    text: format!("{}{}", control.label, app.preedit),
-                    color: colors.text,
-                    size: 13.0,
-                    caret: true,
-                    ..UiText::default()
-                };
-                if control.label.is_empty() && app.preedit.is_empty() {
-                    let hint = fit(super::FIND, 13.0, Weight::Regular, sw - 44.0);
-                    scene.caret_and_hint(field, &hint, tokens::text_tertiary(colors.dark));
-                } else {
-                    scene.text(field);
+                let state = app.cx.pages.0.borrow();
+                crate::app::field_editor::Line {
+                    text: &control.label,
+                    edit: &state.query_edit,
+                    preedit: (state.popup.is_none() && state.row == 0 && state.column == 0)
+                        .then_some(&app.preedit),
                 }
+                .draw(scene, search_area(*rect), 13.0, super::FIND, colors);
             }
             Look::Segment(on) => {
                 segments.push((*rect, control.label.as_str(), on));
@@ -868,7 +934,7 @@ fn tools(app: &App, scene: &mut UiScene, line: &Line, at: &Placed, colors: Chrom
             scene,
             rect,
             super::PRIVATE,
-            11.5,
+            12.0,
             second,
             Weight::Regular,
             false,
@@ -877,7 +943,7 @@ fn tools(app: &App, scene: &mut UiScene, line: &Line, at: &Placed, colors: Chrom
         let top = y + drop + if below { 88.0 } else { 50.0 };
         for (i, row) in wrapped(super::PRIVATE, w).iter().enumerate() {
             let rect = [x, top + i as f32 * 18.0, w, 18.0];
-            text(scene, rect, row, 11.5, second, Weight::Regular, false);
+            text(scene, rect, row, 12.0, second, Weight::Regular, false);
         }
     }
 }
@@ -923,8 +989,8 @@ fn popup(app: &App, scene: &mut UiScene, popup: &Popup, area: UiRect, colors: Ch
     text(
         scene,
         [rect[0] + 16.0, rect[1] + 8.0, rect[2] - 32.0, 20.0],
-        &fit(&popup.title, 11.5, Weight::Semibold, rect[2] - 32.0),
-        11.5,
+        &fit(&popup.title, 12.0, Weight::Semibold, rect[2] - 32.0),
+        12.0,
         tokens::text_tertiary(colors.dark),
         Weight::Semibold,
         false,
@@ -956,13 +1022,18 @@ fn popup(app: &App, scene: &mut UiScene, popup: &Popup, area: UiRect, colors: Ch
     }
 }
 
+pub(super) fn page_bottom(placed: &[Placed], area: UiRect) -> f32 {
+    placed
+        .iter()
+        .map(|p| p.rect[1] + p.rect[3])
+        .fold(area[1], f32::max)
+}
+
 pub(super) fn draw(app: &App, scene: &mut UiScene, lines: &[Line], area: UiRect, keys: bool) {
     let colors = app.chrome_colors();
     let (row, column, ring, scroll, open) = {
         let mut state = app.cx.pages.0.borrow_mut();
-        let end = place(lines, area, 0.0)
-            .last()
-            .map_or(area[1], |p| p.rect[1] + p.rect[3]);
+        let end = page_bottom(&place(lines, area, 0.0), area);
         let most = (end - area[1] - area[3] + 8.0).max(0.0);
         state.scroll = state.scroll.min(most);
         (

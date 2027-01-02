@@ -20,7 +20,7 @@ pub(super) const MIN_ROW: f32 = 44.0;
 pub(super) const COPY_W: f32 = 24.0;
 pub(super) const RESET_W: f32 = 44.0;
 pub(super) const TITLE_PT: f32 = 13.0;
-pub(super) const HELP_PT: f32 = 11.0;
+pub(super) const HELP_PT: f32 = 12.0;
 const TITLE_LINE: f32 = 17.0;
 const HELP_LINE: f32 = 14.0;
 const CAPTION_LINE: f32 = 13.0;
@@ -42,7 +42,7 @@ const TEXT_GAP: f32 = 12.0;
 const COPY_TOML_W: f32 = 92.0;
 /// A description beside its control wraps to this many lines; stacked full width, to two.
 const HELP_LINES_BESIDE: usize = 4;
-const HELP_LINES_STACKED: usize = 2;
+const HELP_LINES_STACKED: usize = 3;
 /// Lines of a switch's status note; a held change names its request, so it is not cut short.
 const STATUS_LINES: usize = 4;
 
@@ -237,7 +237,7 @@ pub(super) fn row_layout(
         (text_w, title, help) = lay_text(false);
     }
     let help_cut = cut(&help);
-    let caption = wrap(&row_caption(sheet, row), 10.5, text_w, 1)
+    let caption = wrap(&row_caption(sheet, row), 12.0, text_w, 1)
         .into_iter()
         .filter(|l| !l.is_empty())
         .collect::<Vec<_>>();
@@ -588,13 +588,21 @@ pub(super) fn draw_control(
                 0.0,
             );
             let shown = editing.map_or_else(|| s.display(&s.value), str::to_owned);
-            out.text(
-                [r[0] + 12.0, r[1], r[2] - 24.0, r[3]],
-                &shown,
-                if editing.is_some() { c.text } else { c.muted },
-                13.0,
-                false,
-            );
+            let field = [r[0] + 12.0, r[1], r[2] - 24.0, r[3]];
+            if let Some(text) = editing {
+                out.field_text(
+                    field,
+                    crate::app::field_editor::Line {
+                        text,
+                        edit: &sheet.value_edit,
+                        preedit: active.then_some(out.preedit),
+                    },
+                    "",
+                    13.0,
+                );
+            } else {
+                out.text(field, &shown, c.muted, 13.0, false);
+            }
             out.hit(
                 r,
                 Target::Text(s.key.clone()),
@@ -810,7 +818,7 @@ fn draw_tiles(out: &mut Out, s: &Setting, r: UiRect, active: bool) {
                 [x - 6.0, y + TILE_H + 24.0, TILE_W + 12.0, 16.0],
                 "In use now",
                 c.accent,
-                11.0,
+                12.0,
                 true,
                 1,
             );

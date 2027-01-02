@@ -17,6 +17,10 @@ pub(crate) fn writer_held(id: &str, t: &super::team::Task) -> bool {
     if ext.launch_claimed && !ext.access_read {
         return true;
     }
+    // A task that was tried again is replaced by its new task, which holds the folder now.
+    if ext.retried_as.is_some() && t.status != "deadline" {
+        return false;
+    }
     if ext.access_read || t.delivery == "not_sent" || ext.writer_held == Some(false) {
         return false;
     }
@@ -69,7 +73,7 @@ pub(crate) fn cycle_in(
         }
         let mut next: Vec<String> = vec![];
         for (_, who, awaited) in &i.orch.awaiting {
-            if who.as_deref() == Some(agent.as_str()) {
+            if who.as_ref().is_some_and(|waiter| waiter.name == agent) {
                 next.extend(awaited.iter().filter_map(|t| child_of(t)));
             }
         }

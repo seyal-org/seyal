@@ -10,6 +10,7 @@ fn tile_row(process: &str, cwd: &str, argv: &str) -> panels::PaneRow {
         title: "t".into(),
         titled: true,
         agent_title: None,
+        agent_title_task: false,
         folder: "f".into(),
         cwd: Some(cwd.into()),
         repo: None,
@@ -85,6 +86,8 @@ fn an_agents_pane_takes_its_kinds_tile_whatever_program_it_runs() {
     use crate::app::panels::{AgentChip, PaneRow};
     let mut app = App::with_runtime(None, Runtime::new());
     let chip = |kind: Option<&str>| AgentChip {
+        has_projection: false,
+        projection: None,
         name: "a".into(),
         kind: kind.map(str::to_owned),
         state: "idle".into(),

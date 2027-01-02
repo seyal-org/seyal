@@ -16,12 +16,22 @@ use crate::app::{kit, tokens};
 #[path = "agent_changes.rs"]
 pub(super) mod agent_changes;
 use agent_changes::draw_agent_changes;
+pub(in crate::app) use run_evidence::button_rects;
+#[path = "right/activity_groups.rs"]
+pub(in crate::app) mod activity_groups;
+pub(in crate::app) use activity_groups::ActGroup;
 #[path = "right/changes_draw.rs"]
 mod changes_draw;
+#[path = "right/failed_draw.rs"]
+mod failed_draw;
+#[path = "right/local_time.rs"]
+pub(in crate::app) mod local_time;
 #[path = "right/review_draw.rs"]
 mod review_draw;
 #[path = "right/run_evidence.rs"]
 mod run_evidence;
+#[path = "right/story.rs"]
+pub(in crate::app) mod story;
 
 /// A list row in Changes and Files (the design's file row).
 pub(crate) const LIST_ROW: f32 = 30.0;
@@ -246,6 +256,15 @@ pub(in crate::app) fn panel_layout(rect: Rect, state: &PanelsState) -> RightLayo
             }
             RightMode::Files => {}
         }
+    } else if layout.mode == RightMode::Activity
+        && let Some(note) = state.act_footer()
+    {
+        // The list keeps its room above a short note: where to find the agents at work.
+        let lines = kit::wrap_lines(note, (layout.list[2] - 16.0).max(0.0), 12.0, 3).len();
+        let height = (lines as f32 * 15.0 + 12.0).min(layout.list[3]);
+        let bottom = layout.list[1] + layout.list[3];
+        layout.footer = [layout.list[0], bottom - height, layout.list[2], height];
+        layout.list[3] -= height;
     }
     super::changes_split::arrange(&mut layout, state);
     super::review::reserve(&mut layout, rect, state);
@@ -318,7 +337,10 @@ pub(in crate::app) enum ChipTone {
     Run,
     /// An agent turn in progress: the colour of the `Working` status everywhere else.
     Work,
+    Wait,
+    Done,
     Bad,
+    Quiet,
 }
 
 /// One Activity row: an agent or a background job.
@@ -357,7 +379,7 @@ fn act_background(state: &PanelsState) -> impl Iterator<Item = ActRow> + '_ {
             job.label.clone()
         };
         // A job that has just started has no age to show yet.
-        let age = (job.secs >= 5).then(|| super::bell::age_text(job.secs));
+        let age = (job.secs >= 5).then(|| activity_groups::duration_words(job.secs));
         // Who runs it comes first, then where (workspace, tab and pane), then for how long.
         let trail = job
             .place
@@ -371,7 +393,8 @@ fn act_background(state: &PanelsState) -> impl Iterator<Item = ActRow> + '_ {
                 .filter(|p| !p.is_empty())
                 .or_else(|| label.split_whitespace().next().map(str::to_owned)),
             name: label,
-            chip: Some(("Running".into(), ChipTone::Run)),
+            // The group is called "Running without an agent", so the row needs no chip.
+            chip: None,
             age: None,
             sub: Some(
                 [owner, trail, age]
@@ -380,7 +403,7 @@ fn act_background(state: &PanelsState) -> impl Iterator<Item = ActRow> + '_ {
                     .collect::<Vec<_>>(),
             )
             .filter(|parts| !parts.is_empty())
-            .map_or_else(|| "Just started".to_owned(), |parts| parts.join(" \u{b7} ")),
+            .map_or_else(|| "Just started".to_owned(), |parts| parts.join(", ")),
             place: job.place.clone(),
         }
     })
@@ -388,29 +411,29 @@ fn act_background(state: &PanelsState) -> impl Iterator<Item = ActRow> + '_ {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum ActItem {
-    Caption(&'static str),
-    /// Row `n` of the selectable rows (background work first, then agent runs).
+    /// A group's heading and how many rows it holds.
+    Caption(ActGroup, usize),
+    /// Row `n` of the selectable rows, in group order.
     Row(usize),
 }
 
 /// The Activity list top to bottom: a caption, then its rows, for each group that has rows.
-/// Agents are not listed here: the sidebar shows them.
-pub(in crate::app) fn act_items(background: usize, runs: usize) -> Vec<ActItem> {
+/// `groups` are the groups in list order with their row counts. Working agents are not listed
+/// here when the sidebar shows them.
+pub(in crate::app) fn act_items(groups: &[(ActGroup, usize)]) -> Vec<ActItem> {
     let mut items = Vec::new();
-    if background > 0 {
-        items.push(ActItem::Caption("Processes & jobs"));
-        items.extend((0..background).map(ActItem::Row));
-    }
-    if runs > 0 {
-        items.push(ActItem::Caption("Agent runs · E exports"));
-        items.extend((background..background + runs).map(ActItem::Row));
+    let mut next = 0;
+    for &(group, count) in groups.iter().filter(|(_, count)| *count > 0) {
+        items.push(ActItem::Caption(group, count));
+        items.extend((next..next + count).map(ActItem::Row));
+        next += count;
     }
     items
 }
 
 fn act_height(item: ActItem) -> f32 {
     match item {
-        ActItem::Caption(_) => kit::CAPTION_HEIGHT,
+        ActItem::Caption(..) => kit::GROUP_HEIGHT,
         ActItem::Row(_) => ACT_ROW,
     }
 }
@@ -448,7 +471,7 @@ pub(in crate::app) fn act_keep_visible(
         return first.min(items.len().saturating_sub(1));
     };
     // The caption above the first row of a group comes with it.
-    let top = if at > 0 && matches!(items[at - 1], ActItem::Caption(_)) {
+    let top = if at > 0 && matches!(items[at - 1], ActItem::Caption(..)) {
         at - 1
     } else {
         at
@@ -483,124 +506,34 @@ pub(in crate::app) fn act_hit(
 }
 
 impl PanelsState {
-    /// The Activity rows as the panel lists them: background work, then agent runs.
+    /// The Activity rows as the panel lists them: jobs without an agent, then runs by day.
     pub(crate) fn act_rows(&self) -> Vec<ActRow> {
-        let mut rows: Vec<ActRow> = act_background(self).collect();
-        rows.extend(self.activity.runs.iter().enumerate().map(|(index, run)| {
-            ActRow {
-                key: None,
-                run_id: Some(run.run_id.clone()),
-                name: format!(
-                    "{}{} · {}",
-                    "  ".repeat(run.depth),
-                    run.agent,
-                    super::activity::disposition_label(&run.disposition, run.state)
-                ),
-                tile: Some("agent".into()),
-                chip: if run.needs_attention {
-                    Some(("Needs attention".to_owned(), ChipTone::Need))
-                } else if run.state == super::activity::RunState::Unknown
-                    // A finished run already says so after its name.
-                    || (run.state == super::activity::RunState::Completed
-                        && run.disposition != "live")
-                {
-                    None
-                } else {
-                    let tone = if run.state == super::activity::RunState::Failed {
-                        ChipTone::Bad
-                    } else {
-                        ChipTone::Work
-                    };
-                    Some((run.state.label().to_owned(), tone))
-                },
-                age: None,
-                sub: [
-                    (!run.activity.is_empty()).then(|| run.activity.clone()),
-                    run.parent_run_id.as_ref().map(|id| {
-                        let shown = id.chars().take(12).collect::<String>();
-                        if self.activity.runs.iter().any(|candidate| {
-                            &candidate.run_id == id && candidate.root_run_id == run.root_run_id
-                        }) {
-                            format!("child of {shown}")
-                        } else if self
-                            .activity
-                            .runs
-                            .iter()
-                            .any(|candidate| &candidate.run_id == id)
-                        {
-                            format!("parent in another root {shown}")
-                        } else {
-                            format!("parent not loaded {shown}")
-                        }
-                    }),
-                    Some(run.source.clone()),
-                    run.pinned.then(|| "Pinned".into()),
-                    (index == 0)
-                        .then(|| self.activity.runs_notice.clone())
-                        .flatten(),
-                ]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(" · "),
-                place: None,
-            }
-        }));
-        if self.activity.runs.is_empty()
-            && let Some(notice) = &self.activity.runs_notice
-        {
-            rows.push(ActRow {
-                key: None,
-                run_id: None,
-                name: "Run history unavailable".into(),
-                tile: Some("command".into()),
-                chip: None,
-                age: None,
-                sub: notice.clone(),
-                place: None,
-            });
-        }
-        if self.activity.runs_loading || self.activity.runs_more {
-            rows.push(ActRow {
-                key: Some("activity:more-runs".into()),
-                run_id: None,
-                name: if self.activity.runs_loading {
-                    "Loading more runs…".into()
-                } else {
-                    "More run history".into()
-                },
-                tile: Some("agent".into()),
-                chip: None,
-                age: None,
-                sub: if self.activity.runs_loading {
-                    "Please wait".into()
-                } else {
-                    "Load the next stable page".into()
-                },
-                place: None,
-            });
-        }
-        rows
+        self.act_rows_at(super::run_now::now_ms())
     }
 
-    fn act_run_row_count(&self) -> usize {
-        self.activity.runs.len()
-            + usize::from(self.activity.runs.is_empty() && self.activity.runs_notice.is_some())
-            + usize::from(self.activity.runs_loading || self.activity.runs_more)
+    pub(crate) fn act_rows_at(&self, now_ms: u64) -> Vec<ActRow> {
+        self.act_grouped_at(now_ms)
+            .into_iter()
+            .map(|(_, row)| row)
+            .collect()
     }
 
     pub(crate) fn act_row_count(&self) -> usize {
-        self.activity.background.len() + self.act_run_row_count()
+        self.activity.background.len() + self.run_rows(super::run_now::now_ms()).len()
     }
 
     pub(crate) fn act_item_count(&self) -> usize {
-        let background = self.activity.background.len();
-        let runs = self.act_run_row_count();
-        background + runs + usize::from(background > 0) + usize::from(runs > 0)
+        self.act_items().len()
     }
 
     pub(crate) fn act_items(&self) -> Vec<ActItem> {
-        act_items(self.activity.background.len(), self.act_run_row_count())
+        self.act_items_at(super::run_now::now_ms())
+    }
+
+    pub(crate) fn act_items_at(&self, now_ms: u64) -> Vec<ActItem> {
+        act_items(&activity_groups::group_counts(
+            self.act_grouped_at(now_ms).into_iter().map(|(g, _)| g),
+        ))
     }
 }
 
@@ -775,7 +708,7 @@ fn draw_back(scene: &mut UiScene, layout: &RightLayout, pointer: Point, colors: 
         scene,
         [at[0] + 8.0, at[1] + 4.0, (at[2] - 16.0).max(0.0), 16.0],
         "\u{2039} Back to Activity",
-        11.5,
+        12.0,
         t2(colors),
         TextStyle {
             medium: true,
@@ -864,7 +797,7 @@ fn file_row(
     let dir_w = if dir.is_empty() {
         0.0
     } else {
-        kit::text_width(dir, 11.0).min(w * 0.4)
+        kit::text_width(dir, 12.0).min(w * 0.4)
     };
     let left = x + 8.0 + FILE_TILE + 9.0;
     let name_w = (x + w - 8.0 - left - if dir_w > 0.0 { dir_w + 9.0 } else { 0.0 }).max(0.0);
@@ -884,7 +817,7 @@ fn file_row(
         scene,
         [x + w - 8.0 - dir_w, y, dir_w, h],
         dir,
-        11.0,
+        12.0,
         t3(colors),
         TextStyle {
             right: true,
@@ -954,7 +887,7 @@ fn draw_changes(
         let id = run.run_id.chars().take(12).collect::<String>();
         let timeline = run.timeline.last().map_or_else(
             || "no timeline events".to_owned(),
-            |event| format!("latest: {}", plain(event, 96)),
+            |event| format!("latest: {}", plain(&event.text, 96)),
         );
         let worktree = if run.worktrees == 0 {
             "no linked Git worktree".to_owned()
@@ -971,7 +904,14 @@ fn draw_changes(
             || format!("root {}", run.root_run_id.chars().take(8).collect::<String>()),
             |parent| format!("child of {}", parent.chars().take(8).collect::<String>()),
         );
-        let task = run.tasks.first().map_or_else(String::new, |task| format!(" · task {} {}", task.id, task.status));
+        let task = run.tasks.first().map_or_else(String::new, |task| {
+            let word = if task.state_word.is_empty() {
+                &task.status
+            } else {
+                &task.state_word
+            };
+            format!(" · task {} {}", task.id, word)
+        });
         let attention = run.attention.as_ref().map_or_else(String::new, |a| format!(" · needs attention: {a}"));
         let wait = if run.wait.is_empty() { String::new() } else { format!(" · waiting: {}", plain(&run.wait, 48)) };
         let pinned = if run.pinned { " · pinned" } else { "" };
@@ -1197,20 +1137,57 @@ fn draw_files(
 
 // ---------------------------------------------------------------- activity
 
-fn chip_colors(tone: ChipTone, colors: ChromeColors) -> (UiColor, UiColor) {
-    let status = match tone {
-        ChipTone::Need => Status::AwaitingInput,
-        ChipTone::Run => Status::Running,
-        ChipTone::Work => Status::Working,
-        ChipTone::Bad => Status::Failed,
+fn run_chip(
+    state: super::activity::RunState,
+    needs_attention: bool,
+    live: bool,
+) -> Option<(String, ChipTone)> {
+    use super::activity::RunState;
+
+    let tone = match state {
+        RunState::Idle | RunState::Cancelled | RunState::Unknown => ChipTone::Quiet,
+        _ if needs_attention => return Some(("Needs attention".into(), ChipTone::Need)),
+        RunState::Starting | RunState::Running => ChipTone::Work,
+        RunState::Waiting => ChipTone::Wait,
+        RunState::Completed if live => ChipTone::Done,
+        RunState::Completed => return None,
+        RunState::Failed => ChipTone::Bad,
     };
+    // One word for a finished run: the Summary's own `Done`, in the done colour.
+    let word = if state == RunState::Completed {
+        "Done"
+    } else {
+        state.label()
+    };
+    Some((word.into(), tone))
+}
+
+impl ChipTone {
+    fn status(self) -> Status {
+        match self {
+            Self::Need => Status::AwaitingInput,
+            Self::Run => Status::Running,
+            Self::Work => Status::Working,
+            Self::Wait => Status::Waiting,
+            Self::Done => Status::Completed,
+            Self::Bad => Status::Failed,
+            Self::Quiet => Status::Idle,
+        }
+    }
+}
+
+fn chip_colors(tone: ChipTone, colors: ChromeColors) -> (UiColor, UiColor) {
+    if tone == ChipTone::Quiet {
+        return (tokens::hover(colors.dark), t2(colors));
+    }
+    let status = tone.status();
     let base = colors.status_color(status);
     ([base[0], base[1], base[2], 40], colors.status_ink(status))
 }
 
 /// The width of the chip [`chip`] draws for `label`.
 pub(in crate::app) fn chip_width(label: &str) -> f32 {
-    7.0 + 6.0 + 5.0 + kit::text_width_w(label, 10.5, kit::Weight::Semibold) + 7.0
+    7.0 + 6.0 + 5.0 + kit::text_width_w(label, 12.0, kit::Weight::Semibold) + 7.0
 }
 
 /// Draws the chip right-aligned at `right` on the row's first line; returns its width.
@@ -1232,18 +1209,30 @@ pub(in crate::app) fn chip(
         radii: [9.0; 4],
         ..UiShape::default()
     });
-    scene.shape(UiShape {
-        rect: [rect[0] + 7.0, mid_y - 3.0, 6.0, 6.0],
-        fill: ink,
-        border_width: Some(0.0),
-        radii: [3.0; 4],
-        ..UiShape::default()
-    });
+    if tone == ChipTone::Run {
+        // A plain process retains its original activity dot.
+        scene.shape(UiShape {
+            rect: [rect[0] + 7.0, mid_y - 3.0, 6.0, 6.0],
+            fill: ink,
+            border_width: Some(0.0),
+            radii: [3.0; 4],
+            ..UiShape::default()
+        });
+    } else if tone != ChipTone::Quiet {
+        kit::state_mark(
+            scene,
+            [rect[0] + 8.5, mid_y],
+            tone.status(),
+            kit::MarkSize::List,
+            colors,
+        );
+    }
+    let left = if tone == ChipTone::Quiet { 12.5 } else { 18.0 };
     text(
         scene,
-        [rect[0] + 18.0, rect[1], width - 18.0, 18.0],
+        [rect[0] + left, rect[1], width - left, 18.0],
         label,
-        10.5,
+        12.0,
         ink,
         TextStyle {
             semibold: true,
@@ -1253,145 +1242,6 @@ pub(in crate::app) fn chip(
     width
 }
 
-fn draw_act_row(scene: &mut UiScene, rect: Rect, row: &ActRow, lit: bool, colors: ChromeColors) {
-    let [x, y, w, _] = rect;
-    if lit {
-        scene.shape(UiShape {
-            rect,
-            fill: tokens::hover(colors.dark),
-            border_width: Some(0.0),
-            radii: [10.0; 4],
-            ..UiShape::default()
-        });
-    }
-    kit::glyph_tile(
-        scene,
-        [x + 8.0 + 4.0, y + (ACT_ROW - ACT_TILE) * 0.5],
-        ACT_TILE,
-        TileKind::Process(row.tile.as_deref()),
-        None,
-        colors.surface,
-        colors,
-    );
-    let left = x + 8.0 + 26.0 + 9.0;
-    let right = x + w - 8.0;
-    let line_y = y + 9.0;
-    let mut room = right - left;
-    if let Some((label, tone)) = &row.chip {
-        let used = chip(scene, right, line_y + 8.0, label, *tone, colors);
-        room -= used + 9.0;
-    } else if let Some(age) = &row.age {
-        let age_w = kit::text_width(age, 11.0) + 4.0;
-        text(
-            scene,
-            [right - age_w, line_y, age_w, 16.0],
-            age,
-            11.0,
-            t3(colors),
-            TextStyle {
-                right: true,
-                ..TextStyle::default()
-            },
-        );
-        room -= age_w + 9.0;
-    }
-    text(
-        scene,
-        [left, line_y, room.max(0.0), 16.0],
-        &row.name,
-        12.5,
-        colors.text,
-        TextStyle {
-            medium: true,
-            middle: true,
-            ..TextStyle::default()
-        },
-    );
-    text(
-        scene,
-        [left, line_y + 17.0, (right - left).max(0.0), 14.0],
-        &row.sub,
-        11.0,
-        t2(colors),
-        TextStyle::default(),
-    );
-}
-
-fn draw_activity(
-    scene: &mut UiScene,
-    layout: &RightLayout,
-    state: &PanelsState,
-    pointer: Point,
-    colors: ChromeColors,
-) {
-    let rows = state.act_rows();
-    let items = state.act_items();
-    if rows.is_empty() {
-        let (title, detail) = state.activity.runs_notice.as_deref().map_or(
-            (
-                "No agent activity",
-                "Background work and past agent runs show up here.",
-            ),
-            |notice| ("Run history unavailable", notice),
-        );
-        kit::empty_state(
-            scene,
-            layout.list,
-            TileKind::Notice,
-            title,
-            detail,
-            None,
-            colors,
-        );
-        return;
-    }
-    let keyed = state.focus == Some(PanelFocus::Right) && state.keyboard_focus;
-    let first = state.act_first.min(items.len().saturating_sub(1));
-    let window = act_window(&items, first, layout.list[3]);
-    let mut ring = None;
-    let mut selectable_shown = 0;
-    for (_, y, item) in &window {
-        let at = [
-            layout.list[0],
-            layout.list[1] + y,
-            layout.list[2],
-            act_height(*item),
-        ];
-        match item {
-            ActItem::Caption(title) => {
-                kit::section_header(
-                    scene,
-                    [at[0] - 4.0, at[1], at[2] + 8.0, at[3]],
-                    title,
-                    None,
-                    None,
-                    kit::HeaderStyle::Caption(None),
-                    colors,
-                );
-            }
-            ActItem::Row(n) => {
-                selectable_shown += 1;
-                let Some(row) = rows.get(*n) else { continue };
-                // No row is selected until the keyboard is used here (as in Files and Changes).
-                let selected = keyed && *n == state.act_sel;
-                draw_act_row(scene, at, row, selected || contains(at, pointer), colors);
-                if selected {
-                    ring = Some(at);
-                }
-            }
-        }
-    }
-    if let Some(r) = ring {
-        kit::row_focus_ring(scene, r, colors);
-    }
-    kit::scroll_affordance(
-        scene,
-        layout.list,
-        first,
-        window.len(),
-        items.len(),
-        colors.surface,
-        colors,
-    );
-    let _ = selectable_shown;
-}
+#[path = "right/activity_draw.rs"]
+mod activity_draw;
+use activity_draw::draw_activity;

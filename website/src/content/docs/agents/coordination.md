@@ -41,11 +41,34 @@ Check the [agent support matrix](https://github.com/seyal-org/seyal/blob/main/do
 
 Start agents in tabs or splits using [agent automation](/agents/automation/). Give each a name that describes its job, such as `implement` or `review`. For tasks that edit the same repository independently, give each writer a [separate worktree](/terminal/git-review/).
 
+**Not in release 1.0.0.** You can split and arrange panes below the tool limits. This also applies to commands you type with your pane token in a pane opened by a person, while Seyal has no registered or observed agent in that pane. A shell opened by a tool counts as the tool's, so commands using that shell's pane token follow the tool size limits even when you type them yourself. The token keeps its usual permissions and spawn limits.
+
+**Not in release 1.0.0.** After a window or attached terminal reports a tab’s size, a tool, including a registered or observed agent using a pane token, needs at least 50 columns and 10 lines for a pane it creates, moves into that tab, or makes smaller. Until a client reports, Seyal uses normal placement, including on a headless service and after a service restart. A default or explicitly requested startup grid is only for the new terminal. The last client report still applies after that client disconnects. Only a person can change or reset `agents.min_pane_columns` and `agents.min_pane_lines`. Automatic agent placement tries the direction chosen by `agents.auto_scheme` and then the other axis if it needs more room. With a client report, the default chooses the pane’s physically longer side. Set the scheme to `tab` to follow the tab's insertion scheme. If the requested placement has too little room, the agent runs without its own pane and still appears in `agent.list` and the sidebar. You can show it later with `agent.show` or from the Agents list; see [agents of one request](/terminal/layout/#agents-of-one-request). It starts in the same directory the split would have used, including when `mux.cwd_inherit` takes the directory from the source pane. Closing, terminating, or detaching a pane can go ahead even if the resulting layout has a smaller pane.
+
+**Not in release 1.0.0.** For a tool request, the `placement` result has a `reason`, a `needed` grid, an `available` grid or `null`, and a `placed` object. Grids use integer `columns` and `lines`. With `reason: "minimum_size"`, `placed.kind` is `headless` for an agent that started and `unplaced` for a direct layout request that made no edit. With `reason: "size_unknown"`, placement went ahead without a size report and `available` is `null`. On successful placement, `placed.kind` is `pane` with its `pane` ID, or `layout` with a `tab` ID. When both automatic split directions are too small, `available` describes the first attempt. If `seyalctl run` cannot open a pane, it prints the needed and available grid sizes and exits with a nonzero status, including when you pass `--wait` or `--json`. A refused `plugin.pane` returns `placement` without an `opened` pane.
+
+**Not in release 1.0.0.** If a Kubernetes pane or a `host.install_key` pane approved through `approval.run` cannot fit, the result gives the needed and available grids and returns `spent: false`. After a client reports enough room, retry the same action with the same approval and nonce before it expires.
+
 `agent.task` reserves write access before it starts or queues work. Tasks without an access setting count as writers. Use `"access":"read"` for work that only inspects files. One child can share the lead agent's folder; when a second writer would use the same owning folder, the call returns `shared_writer`. Retry with `"access":"read"` for a reader, `"worktree":true` for an isolated Git worktree, or `"share":true` when both writers must use the same folder. Explicit sharing reports `mixed_changes` because concurrent edits may be combined. For Git folders, ownership resolves to the canonical repository root, so a subfolder or symlink alias does not create a separate writer slot.
 
 In the sidebar's **Agents** list, an agent appears beneath the agent that started it. This also works when the parent opens a Seyal pane and Seyal recognises the agent running in it. Agents you start in panes you opened yourself have their own rows.
 
 Press **Cmd+J** to jump to a blocked agent. It also visits panes with pending requests. Use the [bell](/terminal/notifications/#check-the-bell) to check what needs you. From the CLI, `agent.wait` can wait for any or all named agents to match the states you choose. Read the matching pane and verify tests or diffs before treating the task as complete. Each agent in the answer says where its state came from, `"source":"reported"` (the agent or its hooks said so) or `"source":"observed"` (seen on the terminal).
+
+### Move a running pane or tab
+
+**Not in release 1.0.0.** Call `layout.move` with a `source` and a `destination`. Use `{"kind":"pane","pane":"p1"}` or `{"kind":"tab","tab":"t1"}` for the source. The destination can be any of these objects.
+
+| Destination | JSON |
+| --- | --- |
+| New tab at a zero-based index | `{"kind":"new_tab","workspace":"w1","index":0}` |
+| Beside a pane | `{"kind":"beside","pane":"p2","edge":"left"}` |
+| Existing tab | `{"kind":"tab","tab":"t2"}` |
+| New workspace | `{"kind":"new_workspace","name":"Review"}` |
+
+The other edges are `right`, `top`, and `bottom`. Beside places the source in the target tab's tiled layout. Moving a tab into another tab carries its split tree with it. A tab that loses its last pane closes. All moved processes keep running. A tool move keeps your active workspace, active tab, and focused pane where they still exist. Pass `focus:true` to select the destination. A person's move selects its destination by default.
+
+**Not in release 1.0.0.** The reply includes `previous` with the original workspace and tab IDs, their indices, and up to 256 original pane rectangles. If `previous.rects_truncated` is true, the receipt still restores the full layout. Pass the reply's `undo` number as `{"restore":number}` to `layout.move` to restore the preceding layout, broadcast selection, and tab Back/Forward history. The receipt is valid for the same caller and the current layout revision. It can restore panes that were already below the tool limits.
 
 ### Delegate to a headless worker
 
@@ -71,6 +94,8 @@ For example, send these arguments from the lead. Replace the lead name, worker k
 Keep the returned task ID. Use `agent.await` for settlement and [read the exact result](#read-an-agents-reply) with `agent.reply`. If the response is lost, repeat the same arguments and request ID from the same lead. An explicit ACP request never falls back to typing into a terminal.
 
 Give `agent.task` exactly one target. Use `to` for an existing agent, `new` to launch a worker or `thread` for the worker on a previous task. Choose a nonblank `request_id` of up to 128 bytes with no control characters. Send timeouts as nonnegative integers, `wake` and `context.recap` as booleans and `after` and `context.results` as arrays of up to 16 task IDs each. If Seyal returns `invalid_params`, correct the arguments before retrying.
+
+**Not in release 1.0.0.** Give `agent.task` a short optional `title` such as “Check imports”. Use a verb and a thing, and keep the title to 40 characters, including spaces. Seyal accepts the task when you omit the title and uses the first few words of the assignment for the automatic label in `panel.state`. Agent rows report the label as `agent_title` and its origin as `agent_title_source`, either `manual` for a name you set or `generated` for an automatic label.
 
 During startup, cancellation can arrive while the adapter is connecting. A `cancelled` task with delivery `not_sent` has no prompt to retry automatically. Wait for cleanup to finish before reusing the checkout. If the stop is uncertain, inspect the original worker first.
 
@@ -107,7 +132,7 @@ A delivered handover whose turn settles without an accepted report shows **Turn 
 
 ### Review a handoff to another folder
 
-In the source pane, choose **Hand Off Work…**. Seyal can fill the brief from a settled task reply tied to the agent’s current turn. The form identifies the source of the reply. If the connection to that turn is missing, the brief starts empty. Check the text before sending, including anything the agent proposes as instructions.
+In the source pane, choose **Pass This Task to Another Agent…**. Seyal can fill the brief from a settled task reply tied to the agent’s current turn. The form identifies the source of the reply. If the connection to that turn is missing, the brief starts empty. Check the text before sending, including anything the agent proposes as instructions.
 
 The brief and selected notes each carry up to 4,096 UTF-8 bytes. Enter adds a line in either field. Choose **Review Handoff** to check the full path, profile, brief and notes. Scroll with the wheel, arrow keys or Page Up and Page Down. Cancel has focus first. Use Tab to move to **Hand Off** and Enter to send. The form sends the reviewed text inline. It does not copy files into the destination or give the sender access to that folder. The new agent can make changes there within its own permissions.
 
@@ -128,6 +153,9 @@ A waiting `agent.prompt` returns `outcome: "blocked"` while a permission decisio
 A direct `agent.prompt` can send to a working agent. It checks the current live screen before enqueueing and retries briefly if the screen changes. A pending approval or question stops the submission. If terminal output is already queued when a working report arrives, the first caught-up screen is the baseline for later observed completion.
 
 When a working report expires or an unstamped idle hint replaces it, a prompt already visible during that work cannot establish readiness or finish the turn. Readiness can come from a terminal report stamped for the current submission, or from later output that changes the live view to a settled prompt. After a resize or scroll, Seyal waits for output after the updated view that changes it, even when it has already seen work for the turn. Recognised work or a question shown on the live view after the submission also counts, except the terminal's echo of the submitted text, including a queued reply and an echo that wraps across rows, so a settled prompt drawn again exactly as before can end the turn only after real work. Without a stamped terminal report, a turn finishes only after Seyal has recognised work or a question for that submission, whichever reader saw it. A screen that changes only beside its prompt, such as a status line, can make the agent ready without finishing the turn. The completion event and `agent.prompt` with `wait` decide from the same record, so they agree. The first settled prompt emits the completion once, even if the state read unknown while it settled.
+
+**Not in release 1.0.0.** Messages waiting for an agent (`agent.queue_reply`) can be read, changed and sent early. `agent.queue_messages {"agent":"NAME"}` lists them with their text and says why they wait (`working`, `asks`, `idle`, `ended`). `agent.queue_edit` changes the text of a waiting message, `agent.queue_remove` removes one (`"undo":true` takes the removal back while the agent lives), and `agent.queue_send_now` types one now the way `agent.prompt` would: it is refused while the agent asks a question, waits for an approval or has ended, and the message then stays. You see and change every waiting message; an agent or token sees the text of, and changes, only those it queued itself, and never another agent's. A waiting message is one line: line breaks are removed when it is queued, and the text is at most 4096 characters. Messages are kept in the service's memory only. They are not written to disk and end when the service restarts; a window that restarts against the same service shows them again. If the agent ends, a message that was not sent shows as `dropped` with its text, and stays until you remove it.
+
 
 An unstamped working report received after a correlated terminal report starts a new generation and revokes readiness until an idle report carries the new stamp. A done or failed report with the new stamp settles the worker for its parent and fan slot, also after that report expires, while new input still waits for the stamped idle report.
 
@@ -214,6 +242,10 @@ Only assistant text comes back, never tool input or output or thinking. Secrets 
 
 Use `agent.await` to wait for up to 16 task IDs, including handovers. Set `mode` to `any` or `all` (the default). Each call waits up to `timeout_ms`, which defaults to 60,000 and can be at most 600,000. A blocked or orphaned worker, or a task that needs attention, can end the wait early even in `all` mode. Check each row’s `status` before acting on it. Keep waiting on the remaining `pending` IDs only.
 
+**Not in release 1.0.0.** Agent and task rows share these state words: **Needs you**, **Failed**, **On hold**, **Working**, **Waiting**, **Done** and **Lost**. `agent.get` and `agent.state` use the same assignment state word, including for session-scoped callers who can read the agent. An agent awaiting its children shows **Waiting** unless it is working or needs attention. **Lost** means Seyal found that a restart interrupted the task.
+
+A task whose worker's turn settles as failed without a result shows **Failed** while Seyal gives it time to recover. Dependants keep waiting during that time. The grace period starts when Seyal first observes the settled failure. Repeated reports, report expiry and scrolling leave its deadline in place. After `[agents] failed_turn_grace_secs` (30 seconds by default, or 0 for immediate failure), the task ends as failed and its dependants go **On hold** (`dependency_failed`). A new Working report, retry or result received during that period cancels the grace timer. An accepted result resolves that failure for task settlement, even if the same report is repeated after expiry. A later, different settled failure can still fail the task. Rate limits continue through the task's attention path.
+
 ```sh
 seyal --ctl agent.await '{"tasks":["t1"],"timeout_ms":5000}'
 ```
@@ -290,7 +322,11 @@ Checkpoint and ship actions can include `run_id` to add their resulting IDs and 
 
 ### Choose what to keep
 
-With a persistent service, `runs.enabled` saves new run metadata by default in the private state directory under `runs/<run-id>/run.json`. Switch it off to keep new runs in memory. Existing history stays available. The archive excludes scrollback and transcript contents. `runs.save_text` is off by default. Turn it on to retain up to 500 redacted characters of future submitted prompts and reported replies. Review an export before sharing it. Teamwork task receipts and approval records have their own retention rules.
+With a persistent service, `runs.enabled` saves new run metadata by default in the private state directory under `runs/<run-id>/run.json`. Switch it off to keep new runs in memory. Existing history stays available. The archive excludes scrollback and transcript contents. `runs.save_text` is off by default. Turn it on to retain up to 500 redacted characters of future submitted prompts and reported replies. Review an export before sharing it. Approval records have their own retention rules.
+
+**Not in release 1.0.0.** Save Text also controls text written to new Teamwork task receipts. With the default off, the journal keeps task status, delivery metadata and result acceptance times. The task summary and reply stay available while the service runs. A compatible live update carries those summaries and replies in memory. When both services support transferring reply access, the same submitting pane can still read its replies after the update. If the new service cannot carry the current receipts, the live update stops and the running service keeps them available. Read any task results you need before doing a cold restart into that version. Unfinished waiting, queued and delivered tasks also block live updates.
+
+A cold restart ends unfinished tasks and restores their recorded metadata. Task text saved by an earlier version remains available through recovery. Turn Save Text on to retain bounded, redacted summaries and replies in new receipts. Use the deletion action below to erase previously saved task text.
 
 Run history, Review work tasks and Teamwork agent tasks are separate stores. `privacy.delete` with a reviewed run digest removes eligible run history. `what:["tasks"]` removes Review tasks. To erase settled Teamwork task bodies, use `what:[]`, `confirm:"delete"` and `agent_tasks:true`. Erasure is refused while a task is active or has an unresolved writer hold. Approval records remain separate.
 
@@ -309,7 +345,25 @@ seyal --ctl run.scan '{"run_id":"<run-id>"}'
 seyal --ctl run.changes '{"run_id":"<run-id>","worktree":0}'
 ```
 
-In **Activity**, open a live or retained run. Check the agent name and short run ID above the rows. You can inspect a run while a different pane has focus. The panel also works for ACP and for runs without a Git snapshot.
+In **Activity**, open a live or retained run. You can inspect a run while a different pane has focus. The panel also works for ACP and for runs without a Git snapshot.
+
+**Not in release 1.0.0.** Activity no longer repeats the agents at work. Agents that are working appear in the sidebar's **Agents** list; click one to see its story here. If the sidebar is hidden or its Agents list is folded away, those runs appear here under **Agents at work**. Activity lists:
+
+- **Running without an agent**: jobs and processes that no agent owns, with where they run and for how long, for example `shop, 41 min`. Click one to go to its pane.
+- **Finished today**, **Yesterday** and **Earlier**: finished runs, each group with a count. A row reads the agent's name, then its kind, how many files its Git evidence lists, and the time it finished (for example `Claude, 11 files, 9:40`). Yesterday's rows leave out the time. A part that Core did not record, such as the kind or the file count from an older service, is left out. Nothing is guessed.
+
+A run that failed shows **Failed**, a run that ended without a recorded outcome shows **Ended** or **Ended at restart**, and a finished run that is still open in a pane shows **Done** in the done colour. A run that succeeded carries no word of its own: its group says it finished.
+
+Every view of a run starts with the same header: the agent, its state on the right, then sentences such as `Codex. Given by lead at 10:02. Took 4 min.` Times are your local time. Run and root IDs are not in the header. They are under **Details** in the Summary.
+
+The **Summary** tells the story in words:
+
+- **What it was asked** and **What it answered** appear only when Core kept the words. Saving run text is off by default. Without saved words, the Summary says so and shows no empty heading. An answer is always the answer to the same request, never one borrowed from another turn. While older events are not loaded yet, it names the **first** request instead of guessing the newest.
+- **Changed** shows how many files the run's Git evidence lists and opens **Changes**. Other rows open the tasks, the last reply and the usage the run reported.
+- **Details** (`Ids and times for a bug report`) opens the run and root IDs, the state and driver, and everything the Summary showed before. It also holds **Export**, **Pin** or **Unpin**, and **Prune**.
+- **Review** opens the run's Git changes. **Ask for a Change…** opens a one-line form that sends your request to the same agent through `agent.prompt`. It is available while the agent is running. For a finished run the button is dimmed, and pressing it says why.
+
+Mouse and arrow keys reach every part. Click a view, or press **←** and **→** to step between the views. **Reply** and **Changes** use **←** and **→** themselves (turns and worktrees), so press **Option+←** or **Option+→** there (**Alt** on Linux). In the Summary, **↓** goes through the rows and then to the buttons, and **Enter** opens or presses the one you chose. **Esc** goes back to Activity. The letter keys below keep working and are not needed.
 
 | While the run panel has keyboard focus | What happens |
 | --- | --- |
@@ -319,13 +373,15 @@ In **Activity**, open a live or retained run. Check the agent name and short run
 | **K** | Show task receipts and pending approvals. Select a row with ↑ or ↓. **Enter** expands or collapses a task receipt. Opening an approval leaves the decision pending. |
 | **C** | Show recorded Git changes. Use ← and → to switch between recorded worktrees. |
 | **R** | Refresh Git evidence. A live run scans first. An ended run uses its saved snapshot. |
-| **Space** | Pin or unpin this run. |
-| **E** | Copy a complete Markdown export of this run to the clipboard. If the panel reaches its page limit, use `run.export` to retrieve the pages. |
-| **Delete** | Preview removal of this run’s retained evidence. Review the run ID before confirming. |
+| **Space** | Pin or unpin this run. **Not in release 1.0.0**: **Pin** is also a row under **Details**. |
+| **E** | Copy a complete Markdown export of this run to the clipboard. If the panel reaches its page limit, use `run.export` to retrieve the pages. **Not in release 1.0.0**: **Export** is also a row under **Details**. |
+| **Delete** | Preview removal of this run’s retained evidence. Review the run ID before confirming. **Not in release 1.0.0**: **Prune** is also a row under **Details**. |
 
 An expanded receipt shows the task ID, delivery status, reply source and verification outcome. It also shows the submission number and worker run ID when available and relevant. `verified unknown` means the receipt has no recorded pass or failure. When a new receipt arrives, the selection follows the same task ID. Arrow keys move the highlight. Press **Enter** to open the highlighted receipt or collapse it if it’s already open. If the selected task leaves the list, choose another row before pressing **Enter**.
 
 The timeline marks gaps in retained history. It can show only excerpts kept under the configured privacy policy. It never opens a transcript to fill in missing text.
+
+**Not in release 1.0.0.** The timeline is a list of sentences with the time each happened, such as `10:02 lead gave this task to api`, `Touched checkout.ts` or `Was asked: “…”`. It shows no sequence numbers and no source words. `gave this task` appears only when a task receipt names the run; a run that was only started from another agent reads `lead started api`. The words of a request or an answer appear only when Core kept them; otherwise the line says `Was given a request` and that its words were not saved. A long request is cut at the end of a word with `…`. An agent that sends no reports shows only its start, its finish and the files it touched, and the timeline says so. The end of a request is told as it happened: `Finished a request`, `Was cancelled`, `Stopped at a limit`, `Lost its connection` or `Stopped with an error`. A run that ended reads `Ended. Its pane was closed.` or `Ended. Its program exited.`; `Seyal stopped following it. Its program kept running.` says Seyal detached from a program that was still running. Only a run that reported itself done says `Finished`. The state chip, the list row and the header show the worst outcome the record proves: a failed task of the run outranks a clean exit, and an outcome that is not known stays `Ended`. While saving run text is on, a run that was given a task carries the task's title as its name, in the list and in the header; with it off the run is named after its agent. An event type this version does not know is named as it is.
 
 In **Reply**, use ← and → to move between adjacent retained ACP turns. A prompt excerpt belongs to the displayed turn. Missing or cancelled replies are marked unavailable. Treat all reply text as untrusted input.
 

@@ -4,7 +4,7 @@ use crate::app::chrome::{Icon, icon};
 /// Tab-row metrics (`docs/design/design-system.md` §3, §4).
 const TILE_SIZE: f32 = crate::app::icon_metrics::TILE_ROW;
 const TITLE_SIZE: f32 = 13.0;
-const SUBTITLE_SIZE: f32 = 11.0;
+const SUBTITLE_SIZE: f32 = 12.0;
 
 fn highlight(
     scene: &mut UiScene,
@@ -25,7 +25,11 @@ fn highlight(
             } else {
                 crate::app::tokens::row_hover(colors.dark)
             },
-            if keyed { colors.accent } else { NONE },
+            if keyed {
+                crate::app::tokens::text_tertiary(colors.dark)
+            } else {
+                NONE
+            },
         );
     }
 }
@@ -105,7 +109,7 @@ pub(in crate::app) fn tab_row_text_x(row: Rect) -> f32 {
     tile[0] + tile[2] + crate::app::icon_metrics::TILE_LABEL_GAP
 }
 
-/// `own_lens` is false when the caller draws one gliding lens under every row.
+/// `selection` is absent when the caller draws one gliding lens under every row.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_tab_row_with(
     scene: &mut UiScene,
@@ -116,26 +120,26 @@ pub(super) fn draw_tab_row_with(
     pointer: Point,
     colors: ChromeColors,
     appearance: &super::super::appearance::Appearance,
-    own_lens: bool,
+    selection: Option<Rect>,
 ) {
     let [x, y, w, h] = r;
     let mid = y + h * 0.5;
     // The lens marks the selection: this row, unless its panes are listed and one of them is
     // the selected row.
-    if own_lens && tab.active && !tab.expanded {
-        lens(scene, r, colors);
+    if let Some(rect) = selection {
+        lens(scene, rect, colors);
     }
     highlight(scene, r, false, keyed, pointer, colors, colors.surface);
     let tile_size = TILE_SIZE.min(h - 8.0);
     let tile_x = x + crate::app::icon_metrics::SIDEBAR_TILE_INSET;
-    let surface = if tab.active && !tab.expanded {
+    let surface = if tab.active {
         crate::app::tokens::raised(colors.dark).0
     } else {
         colors.sidebar
     };
     let text_x = tab_row_text_x(r);
     let mut right = x + w - 10.0;
-    // Reserve space for the tab state before drawing the title.
+    // Reserve the compact mark before drawing the title; the full word belongs to the card.
     let status = word
         .or_else(|| tab.status.map(|status| (status, status.tag())))
         .filter(|_| appearance.show_status);
@@ -149,17 +153,14 @@ pub(super) fn draw_tab_row_with(
         colors,
         appearance,
     );
-    if let Some((status, word)) = status {
-        let width = super::agents::tag_width(&word);
-        crate::app::chrome::status_pill_words(
+    let subtitle = tab_subtitle(tab, appearance);
+    right = text_x
+        + crate::app::kit::trailing_tab_mark(
             scene,
-            [right - width, y, width, h],
-            status,
-            &word,
+            [text_x, y, right - text_x, h],
+            status.map(|(status, _)| status),
             colors,
         );
-        right -= width + 6.0;
-    }
     // CONN-004: the environment badge, compact (label and lock, no "Protected" word), only
     // while the title keeps room.
     if let Some(tag) = &tab.environment {
@@ -174,10 +175,12 @@ pub(super) fn draw_tab_row_with(
             if used > 0.0 {
                 right -= used + 6.0;
             }
+        } else if tag.protected && right - text_x >= 30.0 {
+            crate::app::environment_tag::draw_tab_lock(scene, [right - 10.0, mid], tag, colors);
+            right -= 15.0;
         }
     }
     let text_w = (right - text_x).max(0.0);
-    let subtitle = tab_subtitle(tab, appearance);
     let (title_rect, subtitle_rect) = match subtitle {
         Some(_) => (
             [text_x, y + 6.0, text_w, 18.0],
@@ -185,20 +188,19 @@ pub(super) fn draw_tab_row_with(
         ),
         None => ([text_x, y, text_w, h], [0.0; 4]),
     };
-    scene.text(UiText {
-        rect: title_rect,
-        text: tab.title.clone(),
-        color: colors.sidebar_text,
-        size: TITLE_SIZE,
-        weight: tab.active,
-        medium: !tab.active,
-        ellipsize_middle: true,
-        ..UiText::default()
-    });
+    crate::app::kit::state_row(
+        scene, title_rect, &tab.title, None, TITLE_SIZE, tab.active, colors,
+    );
     if let Some(subtitle) = subtitle {
+        let shown = crate::app::kit::fit_middle(
+            &subtitle,
+            SUBTITLE_SIZE,
+            crate::app::kit::Weight::Regular,
+            text_w,
+        );
         scene.text(UiText {
             rect: subtitle_rect,
-            text: subtitle,
+            text: shown,
             color: colors.sidebar_muted,
             size: SUBTITLE_SIZE,
             ..UiText::default()
@@ -252,7 +254,8 @@ fn draw_pane_row(
         .map(|process| crate::app::process_tile::shown_program(process, pane.tile.as_deref()));
     let text_x = x + 8.0 + tile_size + 9.0;
     let info_w = info.as_ref().map_or(0.0, |text| {
-        (text.chars().count() as f32 * (text_size - 1.0) * 0.56 + 6.0).min((x + w - text_x) * 0.45)
+        (text.chars().count() as f32 * (colors.metrics.info_size()) * 0.56 + 6.0)
+            .min((x + w - text_x) * 0.45)
     });
     label(
         scene,
@@ -267,7 +270,7 @@ fn draw_pane_row(
             scene,
             [x + w - info_w - 8.0, y, info_w, h],
             &text,
-            text_size - 1.0,
+            colors.metrics.info_size(),
             crate::app::tokens::text_secondary(colors.dark),
             false,
         );
@@ -329,14 +332,14 @@ fn draw_workspace_header(
             let pip_w = if workspace.waiting > 9 { 20.0 } else { 16.0 };
             crate::app::workspaces::pip(scene, [right - pip_w, mid], workspace.waiting, colors);
             right -= pip_w + 6.0;
-        } else if let Some(status) = workspace.status.filter(|s| s.priority() >= 2) {
-            let d = 7.0;
-            shape(
+        } else if let Some(status) = workspace.status.filter(|s| s.is_prominent()) {
+            let d = crate::app::kit::MarkSize::List.points();
+            crate::app::kit::state_mark(
                 scene,
-                [right - d, mid - d * 0.5, d, d],
-                d * 0.5,
-                colors.status_color(status),
-                NONE,
+                [right - d * 0.5, mid],
+                status,
+                crate::app::kit::MarkSize::List,
+                colors,
             );
             right -= d + 6.0;
         }
@@ -371,7 +374,7 @@ fn draw_rail_item(
         shape(scene, r, 15.0, tokens::row_hover(colors.dark), NONE);
     }
     if keyed {
-        shape(scene, r, 15.0, NONE, colors.accent);
+        shape(scene, r, 15.0, NONE, tokens::text_tertiary(colors.dark));
     }
     let surface = if tab.active {
         tokens::raised(colors.dark).0
@@ -385,7 +388,8 @@ fn draw_rail_item(
         [x + (w - rail) * 0.5, top],
         rail,
         tab.tile.as_deref().or(tab.process.as_deref()),
-        tab.status,
+        tab.status
+            .map(|status| crate::app::kit::lifecycle_mark(status).unwrap_or(status)),
         surface,
         colors,
         appearance,
@@ -398,7 +402,7 @@ fn draw_rail_item(
         } else {
             colors.sidebar_muted
         },
-        size: 10.5,
+        size: 12.0,
         weight: tab.active,
         medium: !tab.active,
         align_center: true,
@@ -407,11 +411,31 @@ fn draw_rail_item(
     });
 }
 
+/// The flat tab list shares its selection inset with the Agents section.
+fn tab_lens_rect(state: &PanelsState, sidebar: Rect, row: Rect) -> Rect {
+    if state.tree_depth == TreeDepth::Workspaces {
+        return row;
+    }
+    let inset = super::agents::ROW_INSET;
+    [
+        sidebar[0] + inset,
+        row[1],
+        (sidebar[2] - 2.0 * inset).max(0.0),
+        row[3],
+    ]
+}
+
 /// The selection lens's target in the sidebar: the active tab row, or the focused pane row.
-pub(super) fn lens_target(state: &PanelsState, rows: &[(Rect, usize)]) -> Option<Rect> {
+pub(super) fn lens_target(
+    state: &PanelsState,
+    sidebar: Rect,
+    rows: &[(Rect, usize)],
+) -> Option<Rect> {
     rows.iter()
         .find_map(|&(r, index)| match state.navigator.get(index)? {
-            NavigatorRow::Tab(tab) if tab.active && !state.rail_shown() && !tab.expanded => Some(r),
+            NavigatorRow::Tab(tab) if tab.active && !state.rail_shown() => {
+                Some(tab_lens_rect(state, sidebar, r))
+            }
             NavigatorRow::Pane(pane) if pane.focused && !state.rail_shown() => {
                 let [x, y, w, h] = r;
                 Some([x + SIDEBAR_CHILD_INSET, y, w - SIDEBAR_CHILD_INSET, h])
@@ -434,7 +458,6 @@ pub(in crate::app) fn draw_sidebar_with(
     appearance: &super::super::appearance::Appearance,
     mut glide: Option<LensGlide<'_>>,
 ) {
-    let text_size = colors.metrics.text_size;
     // No edge line: the sidebar's tint and the pane cards' gap separate it from the panes.
     shape(scene, rect, 0.0, colors.sidebar, NONE);
     let layout = state.sidebar_view(rect);
@@ -453,47 +476,16 @@ pub(in crate::app) fn draw_sidebar_with(
         })
         .count();
     if !state.rail_shown() && !state.tabs_titlebar {
-        // One segment in the sidebar tray ("Targets" joins it when that is approved).
         let [hx, hy, _, hh] = layout.header;
-        let count = tabs.to_string();
-        let title_size = 12.0;
-        let seg_w =
-            crate::app::kit::text_width_w(heading, title_size, crate::app::kit::Weight::Semibold)
-                + 6.0
-                + crate::app::kit::text_width(&count, title_size - 0.5)
-                + 24.0
-                + 6.0;
-        let items = crate::app::kit::segmented(
+        crate::app::kit::section_header(
             scene,
-            [hx, hy, seg_w, hh],
-            &[""],
-            0,
-            crate::app::kit::SegSize::Sidebar,
+            [hx - 10.0, hy, layout.header[2], hh],
+            heading,
+            Some(tabs),
+            None,
+            crate::app::kit::HeaderStyle::Group,
             colors,
         );
-        if let Some(&[ix, iy, _, ih]) = items.first() {
-            let tabs_w = crate::app::kit::text_width_w(
-                heading,
-                title_size,
-                crate::app::kit::Weight::Semibold,
-            ) + 2.0;
-            label(
-                scene,
-                [ix + 12.0, iy, tabs_w, ih],
-                heading,
-                title_size,
-                colors.sidebar_text,
-                true,
-            );
-            label(
-                scene,
-                [ix + 12.0 + tabs_w + 4.0, iy, 28.0, ih],
-                &count,
-                title_size - 0.5,
-                colors.sidebar_muted,
-                false,
-            );
-        }
     }
     if !state.tabs_titlebar {
         if contains(layout.add, pointer) {
@@ -519,7 +511,7 @@ pub(in crate::app) fn draw_sidebar_with(
             scene,
             layout.label,
             "No tabs yet",
-            text_size - 1.0,
+            colors.metrics.info_size(),
             colors.sidebar_muted,
             false,
         );
@@ -527,7 +519,7 @@ pub(in crate::app) fn draw_sidebar_with(
     // With a glide hook the one lens is drawn first, under every row, wherever it is this frame.
     let own_lens = glide.is_none();
     if let Some(glide) = glide.as_mut()
-        && let Some(at) = glide(lens_target(state, &layout.rows))
+        && let Some(at) = glide(lens_target(state, rect, &layout.rows))
     {
         lens(scene, at, colors);
     }
@@ -538,6 +530,7 @@ pub(in crate::app) fn draw_sidebar_with(
         };
         let keyed = state.focus == Some(PanelFocus::Sidebar)
             && state.keyboard_focus
+            && state.agent_keyboard.is_none()
             && state.sidebar_sel == index;
         match entry {
             NavigatorRow::Workspace(workspace) => {
@@ -560,7 +553,7 @@ pub(in crate::app) fn draw_sidebar_with(
                     pointer,
                     colors,
                     appearance,
-                    own_lens,
+                    (own_lens && tab.active).then(|| tab_lens_rect(state, rect, row_rect)),
                 );
             }
             NavigatorRow::Pane(pane) => {
@@ -610,6 +603,7 @@ pub(in crate::app) fn draw_sidebar_with(
     draw_agents(scene, &layout.agents, state, pointer, colors, appearance);
 }
 
+#[cfg(test)]
 pub(in crate::app) fn draw_workspace_menu(
     scene: &mut UiScene,
     menu: &SidebarMenu,
@@ -617,6 +611,28 @@ pub(in crate::app) fn draw_workspace_menu(
     height: f32,
     selected: usize,
     colors: ChromeColors,
+) {
+    let shown = |action: SidebarMenuAction| {
+        action
+            .chord()
+            .map(|chord| crate::app::kit::format_chord(chord, crate::app::kit::MAC))
+    };
+    draw_workspace_menu_with(scene, menu, width, height, selected, colors, &shown);
+}
+
+/// The menu with the keys `chords` gives for each action: the person's own keys, not the defaults.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the menu's own inputs plus the keys"
+)]
+pub(in crate::app) fn draw_workspace_menu_with(
+    scene: &mut UiScene,
+    menu: &SidebarMenu,
+    width: f32,
+    height: f32,
+    selected: usize,
+    colors: ChromeColors,
+    chords: &dyn Fn(SidebarMenuAction) -> Option<String>,
 ) {
     use crate::app::kit::{self, HeaderStyle, Leading, Radius, RowSpec, RowState};
     use crate::app::menu_glyphs::Glyph;
@@ -701,27 +717,51 @@ pub(in crate::app) fn draw_workspace_menu(
             }
             continue;
         }
-        let leading = match action {
-            SidebarMenuAction::RenameWorkspace
-            | SidebarMenuAction::RenameTab
-            | SidebarMenuAction::CustomColor
-            | SidebarMenuAction::RenamePane => Leading::Glyph(Glyph::Pen),
-            SidebarMenuAction::ShowAgentChanges => Leading::Glyph(Glyph::Lines),
-            SidebarMenuAction::MovePaneToTab => Leading::Glyph(Glyph::Arrows),
-            SidebarMenuAction::RevealDirectory | SidebarMenuAction::DownloadFromHost => {
-                Leading::Glyph(Glyph::Folder)
+        // The terminal's menu and a tab's menu are words and keys, with no icons: the labels
+        // line up.
+        let plain = menu.actions.iter().any(|a| {
+            matches!(
+                a,
+                SidebarMenuAction::CopySelection | SidebarMenuAction::MoveTab
+            )
+        });
+        let leading = if plain {
+            Leading::None
+        } else {
+            match action {
+                SidebarMenuAction::RenameWorkspace
+                | SidebarMenuAction::RenameTab
+                | SidebarMenuAction::CustomColor
+                | SidebarMenuAction::RenamePane => Leading::Glyph(Glyph::Pen),
+                SidebarMenuAction::ShowAgentChanges | SidebarMenuAction::ShowAgentRun => {
+                    Leading::Glyph(Glyph::Lines)
+                }
+                SidebarMenuAction::MovePaneToTab | SidebarMenuAction::MoveTab => {
+                    Leading::Glyph(Glyph::Arrows)
+                }
+                SidebarMenuAction::CopySelection
+                | SidebarMenuAction::PasteText
+                | SidebarMenuAction::FindInPane
+                | SidebarMenuAction::SplitPaneRight
+                | SidebarMenuAction::SplitPaneDown
+                | SidebarMenuAction::ZoomPane
+                | SidebarMenuAction::CloseOtherTabs => Leading::None,
+                SidebarMenuAction::CloseTab | SidebarMenuAction::ClosePane => {
+                    Leading::Icon(Icon::Close)
+                }
+                SidebarMenuAction::RevealDirectory | SidebarMenuAction::DownloadFromHost => {
+                    Leading::Glyph(Glyph::Folder)
+                }
+                SidebarMenuAction::CopyWorkspaceId => Leading::Glyph(Glyph::Copy),
+                SidebarMenuAction::CloseWorkspace => Leading::Glyph(Glyph::Trash),
+                SidebarMenuAction::MoveTabsToTitleBar => Leading::Glyph(Glyph::TitleBar),
+                SidebarMenuAction::NewTab => Leading::Icon(Icon::Add),
+                SidebarMenuAction::ClearStatus => Leading::Icon(Icon::Close),
+                SidebarMenuAction::SnoozeStatus | SidebarMenuAction::RestoreStatus => Leading::None,
+                _ => Leading::Icon(Icon::Sidebar),
             }
-            SidebarMenuAction::CopyWorkspaceId => Leading::Glyph(Glyph::Copy),
-            SidebarMenuAction::CloseWorkspace => Leading::Glyph(Glyph::Trash),
-            SidebarMenuAction::MoveTabsToTitleBar => Leading::Glyph(Glyph::TitleBar),
-            SidebarMenuAction::NewTab => Leading::Icon(Icon::Add),
-            SidebarMenuAction::ClearStatus => Leading::Icon(Icon::Close),
-            SidebarMenuAction::SnoozeStatus | SidebarMenuAction::RestoreStatus => Leading::None,
-            _ => Leading::Icon(Icon::Sidebar),
         };
-        let hint = action
-            .chord()
-            .map(|chord| kit::format_chord(chord, kit::MAC));
+        let hint = chords(action);
         let mut spec = RowSpec::new(action.label());
         spec.leading = leading;
         spec.destructive = action.destructive();

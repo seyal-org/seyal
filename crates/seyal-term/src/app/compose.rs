@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "compose/accessibility.rs"]
+mod frame_accessibility;
+
 /// Three cycles of the needs-you pulse (1.25 s each).
 pub(super) const NEEDS_PULSE: Duration = Duration::from_millis(3750);
 
@@ -17,133 +20,114 @@ const FOLLOW_MARGIN: f32 = 14.0;
 const EMPTY_TITLE: &str = "No tabs in this workspace";
 const EMPTY_DETAIL: &str = "Open a terminal to start working here.";
 const EMPTY_BUTTON: &str = "New Tab";
+/// A tab that exists but has no running pane (its program ended and the pane is gone).
+const NO_PANE_TITLE: &str = "This tab has no running pane";
+const NO_PANE_DETAIL: &str = "Its program has ended. Start a new terminal in it, or close the tab.";
+const NO_PANE_BUTTON: &str = "New Terminal";
+/// A tab with no pane at all has nothing to start a terminal in: Core has no action that adds a
+/// pane to an empty tab, so the button opens a new tab and the words say so.
+const NO_PANE_EMPTY_DETAIL: &str = "Open a new tab, or close this one.";
+const NO_PANE_EMPTY_BUTTON: &str = "New Tab";
+const CLOSE_TAB_BUTTON: &str = "Close Tab";
 
 impl App {
-    /// How far a pane's header controls have faded in (0 hidden, 1 shown): `wanted` is whether
-    /// they should show now, and a change of mind restarts the 160 ms fade from the other end.
-    pub(super) fn controls_reveal(&self, pane: &str, wanted: bool) -> f32 {
-        self.reveal(&self.header_reveal, pane, wanted, motion::CONTROLS)
-    }
-
-    /// How far the header's grab handle has faded in over the program tile (0 tile, 1 arrows).
-    pub(super) fn handle_reveal(&self, pane: &str, wanted: bool) -> f32 {
-        self.reveal(&self.handle_reveal, pane, wanted, motion::HANDLE)
-    }
-
-    fn reveal(
-        &self,
-        map: &std::cell::RefCell<HashMap<String, (bool, Instant)>>,
-        pane: &str,
-        wanted: bool,
-        span: Duration,
-    ) -> f32 {
-        if !self.motion_allowed() {
-            return if wanted { 1.0 } else { 0.0 };
-        }
-        let mut map = map.borrow_mut();
-        let now = Instant::now();
-        let entry = map.entry(pane.to_owned()).or_insert((wanted, now - span));
-        if entry.0 != wanted {
-            // Resume from where the other direction had got to, not from a jump.
-            let was = Self::reveal_at(*entry, now, span);
-            *entry = (
-                wanted,
-                now - span.mul_f32(if wanted { was } else { 1.0 - was }),
-            );
-        }
-        Self::reveal_at(*entry, now, span)
-    }
-
-    fn reveal_at((shown, since): (bool, Instant), now: Instant, span: Duration) -> f32 {
-        let t = (now.saturating_duration_since(since).as_secs_f32() / span.as_secs_f32())
-            .clamp(0.0, 1.0);
-        let eased = motion::Curve::EASE_OUT.at(t);
-        if shown { eased } else { 1.0 - eased }
-    }
-
-    /// True while a header's controls are fading or a tray, a tooltip or a toast is arriving.
-    fn small_motion(&self, now: Instant) -> bool {
-        if !self.motion_allowed() {
-            return false;
-        }
-        self.header_reveal
-            .borrow()
-            .values()
-            .any(|(_, since)| now.saturating_duration_since(*since) < motion::CONTROLS)
-            || self
-                .handle_reveal
-                .borrow()
-                .values()
-                .any(|(_, since)| now.saturating_duration_since(*since) < motion::HANDLE)
-            || self
-                .tray_at
-                .is_some_and(|at| now.saturating_duration_since(at) < motion::TRAY)
-            || self.hints.tip.arriving(now, motion::TIP).is_some()
-            || self
-                .inbox_leaving
-                .as_ref()
-                .is_some_and(|(_, _, at)| now.saturating_duration_since(*at) < motion::SLIDE_OUT)
-    }
-
-    /// True while an animation that is built into the scene from the clock is running: the
-    /// header controls, the tab tray, a tooltip, an inbox row leaving, a dialog dropping in, or a
-    /// popover's chevron. The GPU does not move these; the scene must be rebuilt for each frame.
-    fn scene_motion(&self, now: Instant) -> bool {
-        self.small_motion(now)
-            || self
-                .strip
-                .as_ref()
-                .is_some_and(|s| self.motion_allowed() && s.opened.elapsed() < motion::DROP)
-            || self
-                .popover_transition
-                .is_some_and(|(started, opening)| started.elapsed() < self.popover_span(opening))
-            || self.tab_strip.moving(now)
-    }
-
-    /// Whether this tick must rebuild the scene for a clock-driven animation: true for every
-    /// frame it runs and once more when it has ended (that frame draws it at rest). Idle, and
-    /// with motion off, it is false.
-    pub(super) fn scene_motion_frame(&mut self, now: Instant) -> bool {
-        if self.scene_motion(now) {
-            self.scene_motion_settled = false;
-            true
-        } else {
-            !std::mem::replace(&mut self.scene_motion_settled, true)
-        }
-    }
-
-    pub(super) fn active_transition(&self) -> bool {
-        let pane = self
-            .transition
-            .as_ref()
-            .is_some_and(|(t, _)| t.elapsed() < self.pane_duration());
-        let popover = self
-            .popover_transition
-            .as_ref()
-            .is_some_and(|(t, opening)| t.elapsed() < self.popover_span(*opening));
-        let strip = self
-            .strip
-            .as_ref()
-            .is_some_and(|s| self.motion_allowed() && s.opened.elapsed() < motion::DROP);
-        pane || popover
-            || strip
-            || self.small_motion(Instant::now())
-            || self.toast_fading(Instant::now())
-            || self.focus_ring_moving(Instant::now())
-            || self.sidebar_lens_moving(Instant::now())
-            || self.tab_strip.moving(Instant::now())
-            || self.ws_sliding(Instant::now())
-            || self.settings_animating()
-    }
     /// The terminal area while the active workspace has no tabs, where its empty state stands.
     pub(super) fn empty_workspace_rect(&self) -> Option<Rect> {
         (self.views.is_empty() && !self.workspace.is_empty()).then(|| self.geometry().workspace)
     }
-    /// The empty state's "New Tab" button: the same `tab.create` as the + control.
-    pub(super) fn empty_workspace_button(&self) -> Option<Rect> {
-        self.empty_workspace_rect()
-            .map(|rect| kit::empty_state_button(rect, EMPTY_DETAIL, EMPTY_BUTTON))
+    /// Whether the empty area is a tab with nothing running, and not a workspace without tabs.
+    pub(super) fn empty_is_tab_without_pane(&self) -> bool {
+        self.empty_workspace_rect().is_some()
+            && super::active_workspace_tabs(&self.last_layout)
+                .iter()
+                .any(|tab| tab["id"] == self.tab.as_str())
     }
+
+    /// The pane the layout still names in the shown tab, with the session it last had: the
+    /// place a new terminal can start. None when the tab's last pane was closed (no root).
+    fn empty_tab_pane(&self) -> Option<(String, String)> {
+        let pane = super::active_workspace_tabs(&self.last_layout)
+            .iter()
+            .find(|tab| tab["id"] == self.tab.as_str())
+            .and_then(|tab| first_pane(&tab["root"]))?;
+        let session = self.last_layout["model"]["panes"]
+            .as_array()?
+            .iter()
+            .find(|candidate| candidate["id"] == pane.as_str())?["session"]
+            .as_str()?
+            .to_owned();
+        Some((pane, session))
+    }
+
+    /// What the empty area says: (title, detail, first button).
+    pub(super) fn empty_words(&self) -> (&'static str, &'static str, &'static str) {
+        if self.empty_is_tab_without_pane() {
+            if self.empty_tab_pane().is_some() {
+                (NO_PANE_TITLE, NO_PANE_DETAIL, NO_PANE_BUTTON)
+            } else {
+                (NO_PANE_TITLE, NO_PANE_EMPTY_DETAIL, NO_PANE_EMPTY_BUTTON)
+            }
+        } else {
+            (EMPTY_TITLE, EMPTY_DETAIL, EMPTY_BUTTON)
+        }
+    }
+
+    /// The empty state's first button: "New Tab" without tabs, "New Terminal" in a tab with no pane.
+    pub(super) fn empty_workspace_button(&self) -> Option<Rect> {
+        let (_, detail, label) = self.empty_words();
+        self.empty_workspace_rect()
+            .map(|rect| kit::empty_state_button(rect, detail, label))
+    }
+
+    /// "Close Tab", under the first button, only where the tab exists.
+    pub(super) fn empty_close_tab_button(&self) -> Option<Rect> {
+        let first = self
+            .empty_workspace_button()
+            .filter(|_| self.empty_is_tab_without_pane())?;
+        let width = kit::button_width(CLOSE_TAB_BUTTON, None, false);
+        Some([
+            first[0] + (first[2] - width) * 0.5,
+            first[1] + first[3] + 8.0,
+            width,
+            kit::BUTTON_HEIGHT,
+        ])
+    }
+
+    /// A press at `point` on the empty state's buttons. True when one took it.
+    pub(super) fn press_empty_workspace(&mut self, point: Point) -> bool {
+        if let Some(button) = self.empty_close_tab_button()
+            && contains(button, point)
+        {
+            let tab = self.tab.clone();
+            self.open_confirm("tab.close", json!({ "tab": tab }));
+            return true;
+        }
+        let Some(button) = self
+            .empty_workspace_button()
+            .filter(|b| contains(*b, point))
+        else {
+            return false;
+        };
+        if self.empty_is_tab_without_pane() {
+            // Start a shell where the ended pane was when the layout still names it. Core skips
+            // the restore when that session still exists, so a running program is never ended.
+            match self.empty_tab_pane() {
+                Some((pane, session)) => {
+                    self.call(
+                        "pane.restore",
+                        json!({ "pane": pane, "expected_missing_session": session }),
+                    );
+                    self.refresh_layout();
+                }
+                None => self.new_tab(),
+            }
+        } else {
+            let _ = button;
+            self.new_tab();
+        }
+        true
+    }
+
     /// True while the tab strip slides after a workspace switch. The slide is built into the
     /// scene from the clock, so every frame it runs needs a scene rebuild.
     pub(super) fn ws_sliding(&self, now: Instant) -> bool {
@@ -275,15 +259,19 @@ impl App {
                 },
             )
     }
-    pub(super) fn resize(&mut self, s: winit::dpi::PhysicalSize<u32>, scale: f32) {
+    pub(super) fn resize(&mut self, s: winit::dpi::PhysicalSize<u32>, device_scale: f32) {
         if s.width == 0 || s.height == 0 {
             return;
         }
+        // The text zoom grows every point, so the lists and the terminal grow together.
+        let zoom = self.ui_zoom();
+        self.device_scale = device_scale;
+        let scale = device_scale * zoom;
         self.scale = scale;
         self.viewport_size = (s.width, s.height);
         if let Some(g) = &mut self.gpu {
             g.painter.set_ui_font(&self.ui_font);
-            g.painter.set_font_size(self.font_size);
+            g.painter.set_font_size(self.font_size / zoom);
             g.painter.set_font_options(
                 self.font_family.clone(),
                 self.font_fallback.clone(),
@@ -335,6 +323,7 @@ impl App {
         let window = self.window.clone();
         if self.rt.is_remote() {
             let mut shown: Vec<String> = self.views.iter().map(|v| v.session.clone()).collect();
+            shown.extend(self.layout_picker_preview_sessions().map(str::to_owned));
             shown.sort();
             shown.dedup();
             self.rt.follow(shown);
@@ -348,6 +337,7 @@ impl App {
         if restarted {
             // A different service run: its screen generations cannot be reused.
             self.seen_restarts = restarts;
+            self.close_layout_picker();
             self.restore_notices = restore_notice::Notices::default();
             self.themed_sessions.clear();
             self.pane_sizes.clear();
@@ -356,8 +346,10 @@ impl App {
         }
         #[cfg(target_os = "macos")]
         self.sync_option_as_alt_setting(restarted);
-        let current_generations: Vec<_> = self
-            .views
+        let layout_preview = self.layout_picker_views();
+        let current_generations: Vec<_> = layout_preview
+            .as_deref()
+            .unwrap_or(&self.views)
             .iter()
             .filter_map(|v| {
                 self.rt
@@ -375,6 +367,7 @@ impl App {
         let mut images_pending = false;
         let (width, height) = self.viewport_size;
         let geometry = self.geometry();
+        self.report_tab_grid(&geometry);
         let [_, _, logical_width, logical_height] = geometry.viewport;
         let colors = self.chrome_colors();
         self.signal_budget.set(Self::SIGNAL_MOTION_PANES);
@@ -420,11 +413,15 @@ impl App {
         // the focus. Drawn over the text in the chrome layer, so it costs no cell instance.
         let mut hollow_cursors: Vec<([f32; 4], [f32; 4], bool)> = Vec::new();
         let mut unthemed = Vec::new();
-        for view in &self.views {
+        self.waiting_frame(&geometry);
+        let frame_views = layout_preview.as_deref().unwrap_or(&self.views);
+        let previewing_layout = self.layout_picker_previewing();
+        let frame_focus = self.layout_picker_focused().to_owned();
+        for view in frame_views {
             let Some((screen, generation)) = self.rt.screen(&view.session) else {
                 continue;
             };
-            if !self.themed_sessions.contains(&view.session) {
+            if !previewing_layout && !self.themed_sessions.contains(&view.session) {
                 if self.set_session_theme(
                     &view.session,
                     (!self.shell_palette).then(|| self.current_theme.clone()),
@@ -437,7 +434,14 @@ impl App {
             let snap = ScreenSnap { screen, generation };
             gs.push((view.session.clone(), snap.generation));
             let pane = geometry.view(view);
-            if view.pane == self.focused && self.views.len() > 1 {
+            if view.pane == frame_focus
+                && (frame_views.len() > 1
+                    || self
+                        .panels
+                        .pane_metadata(&view.pane)
+                        .is_some_and(|row| row.agent.is_some())
+                    || self.agent_status.contains_key(&view.pane))
+            {
                 focused_card = Some(pane.card);
             }
             if view.floating {
@@ -475,7 +479,11 @@ impl App {
             }
             let [x, y] = pane.slot;
             let [cw, ch] = pane.size;
-            let pane_transform = self.pane_transform(view, &pane);
+            let pane_transform = if previewing_layout {
+                identity
+            } else {
+                self.pane_transform(view, &pane)
+            };
             let motion = [
                 pane_transform[0],
                 pane_transform[1],
@@ -516,6 +524,11 @@ impl App {
                 zoomed: self.zoomed(&view.pane),
                 title: title.clone(),
                 tab: active_tab_title.clone(),
+                pager: self.agent_pager(&view.pane, pane.header).map(|pager| {
+                    let [previous, _, next] = pager.rects(pane.header);
+                    [previous, next]
+                }),
+                place_menu: self.place_menu_on(&view.pane),
                 process_description: self.with_restore_words(&view.session, {
                     let process = metadata.and_then(|row| {
                         row.process_description(
@@ -573,7 +586,8 @@ impl App {
                 continue;
             }
             let target_size = (cw as u16, ch as u16);
-            if self.pane_sizes.get(&view.pane) != Some(&target_size)
+            if !previewing_layout
+                && self.pane_sizes.get(&view.pane) != Some(&target_size)
                 && !self.cx_keeps_size(&view.pane)
             {
                 let cell = (self.cell.0.round() as u32, self.cell.1.round() as u32);
@@ -628,7 +642,7 @@ impl App {
                 s.rows[y + yy][x..x + len].clone_from_slice(&row[..len]);
                 cell_offsets[start..start + len].fill(Some(pane.offset));
             }
-            if view.pane == self.focused {
+            if view.pane == frame_focus {
                 s.cursor = snap.screen.cursor.and_then(|cursor| {
                     let (xx, yy) = (usize::from(cursor.x), usize::from(cursor.y));
                     let slot = cell_index(xx, yy);
@@ -726,7 +740,7 @@ impl App {
         if let Some((target, edge)) = &self.drop_preview
             && let Some(view) = self.views.iter().find(|view| &view.pane == target)
         {
-            let rect = pane_drop_indicator(geometry.view(view).card, edge);
+            let rect = move_drop::half_rect(geometry.view(view).card, edge);
             let [r, g, b, _] = colors.accent;
             chrome::shape(&mut chrome, rect, 8.0, [r, g, b, 57], colors.accent);
         }
@@ -738,7 +752,7 @@ impl App {
             let [r, g, b, _] = colors.accent;
             chrome::shape(
                 &mut chrome,
-                [0.0, 0.0, geometry.viewport[2], super::scene::TITLE_HEIGHT],
+                chrome::window_drag_strip(self, geometry),
                 0.0,
                 [r, g, b, 40],
                 colors.accent,
@@ -891,9 +905,10 @@ impl App {
             panels::draw_right(&mut chrome, rect, &self.panels, pointer, colors);
             fade_with_width(&mut chrome, start, rect, panel_full[1]);
         }
+        self.draw_move_drop(&mut chrome, colors);
         if let Some(ring) = focus_ring {
             let surfaces = [
-                Some([0.0, 0.0, logical_width, super::scene::TITLE_HEIGHT]),
+                Some(chrome::toolbar_surface(self, geometry)),
                 Some(geometry.status_line()),
                 left,
                 right,
@@ -906,15 +921,27 @@ impl App {
             );
         }
         if let Some(rect) = self.empty_workspace_rect() {
+            let (title, detail, button) = self.empty_words();
             kit::empty_state(
                 &mut chrome,
                 rect,
                 process_tile::TileKind::Process(None),
-                EMPTY_TITLE,
-                EMPTY_DETAIL,
-                Some((EMPTY_BUTTON, kit::ButtonKind::Secondary)),
+                title,
+                detail,
+                Some((button, kit::ButtonKind::Secondary)),
                 colors,
             );
+            if let Some(close) = self.empty_close_tab_button() {
+                kit::pill_button(
+                    &mut chrome,
+                    close,
+                    CLOSE_TAB_BUTTON,
+                    kit::ButtonKind::Plain,
+                    kit::ButtonState::default(),
+                    None,
+                    colors,
+                );
+            }
         }
         agent_ui::draw_cards(
             &mut chrome,
@@ -937,8 +964,6 @@ impl App {
                 Some("GPU buffer limit reached · Some cells are outside the render buffer")
             } else if self.copy_mode {
                 Some("Copy mode · arrows move · V select · Y yank · Esc exit")
-            } else if self.window_mode {
-                Some("Window mode · HJKL focus · D/S split · Esc exit")
             } else {
                 self.layout_notice
                     .as_deref()
@@ -947,11 +972,36 @@ impl App {
             }
         });
         let scene_interruption = self.draw_workspace_banner(&mut chrome, &geometry, colors, banner);
+        if banner.is_none() && self.arrange_hint() {
+            self.draw_arrange_hint(&mut chrome, self.banner_area(&geometry), colors);
+        }
         self.draw_restore_strips(&mut chrome, &geometry, colors);
+        self.draw_first_steps(
+            &mut chrome,
+            colors,
+            s.cursor
+                .map(|c| (f32::from(c.y) + 1.0) * self.cell.1 / self.scale),
+        );
+        self.draw_away(
+            &mut chrome,
+            colors,
+            s.cursor
+                .map(|c| (f32::from(c.y) + 1.0) * self.cell.1 / self.scale),
+        );
         self.recovery_refresh();
         self.watch_list();
         self.cx_reads();
         popover::draw_pane_close(self, &mut chrome, &geometry);
+        self.commands_frame();
+        let command = self.command_target();
+        self.commands.a11y = command
+            .as_ref()
+            .map(|target| command_results_a11y::shown(self, target));
+        if let Some(target) = command {
+            command_results_draw::draw(self, &mut chrome, &target, colors);
+        }
+        self.waiting.a11y = super::waiting_a11y::shown(self);
+        super::waiting_draw::draw(self, &mut chrome, colors);
         panels::draw_popups(
             &mut chrome,
             &self.popup_layout(),
@@ -970,18 +1020,14 @@ impl App {
             && self.pane_progress(Instant::now()) >= 1.0
             && let Some((pane, rect, control)) = self.header_control_at(self.logical_pointer())
         {
-            chrome::header_tooltip(
-                &mut chrome,
-                rect,
-                &format!(
-                    "{}  ·  {}",
-                    control.label_for(self.zoomed(pane), self.floating_pane() == Some(pane)),
-                    control.shortcut()
-                ),
-                geometry.viewport,
-                colors,
-            );
+            let label = control.label_for(self.zoomed(pane), self.floating_pane() == Some(pane));
+            let text = self
+                .header_control_chord(pane, control.command())
+                .map_or_else(|| label.to_owned(), |key| format!("{label}  ·  {key}"));
+            chrome::header_tooltip(&mut chrome, rect, &text, geometry.viewport, colors);
         } else if let Some((rect, text)) = self.chip_tooltip() {
+            chrome::header_tooltip(&mut chrome, rect, &text, geometry.viewport, colors);
+        } else if let Some((rect, text)) = self.cut_title_tooltip() {
             chrome::header_tooltip(&mut chrome, rect, &text, geometry.viewport, colors);
         } else if self.appearance.show_cwd
             && let Some((row, text)) = geometry
@@ -1099,263 +1145,6 @@ impl App {
         }
         self.profiler.sync_end();
     }
-    /// The accessibility tree of the current frame.
-    pub(super) fn accessible_tree(
-        &self,
-        ids: &mut AccessibilityIds,
-        accessible_panes: &[AccessiblePane],
-        geometry: &Geometry,
-    ) -> TreeUpdate {
-        // The same request the popover draws and the keys answer; the screen reader gets the
-        // same escaped text, in reading order.
-        let shown = self.eligible_request().map(|request| {
-            let [_, _, w, h] = geometry.viewport;
-            let (card, laid) = self.lay_out_card(request, w, h);
-            let text = laid
-                .items
-                .iter()
-                .filter_map(|item| match item {
-                    super::request_layout::Item::Text { text, .. } if !text.is_empty() => {
-                        Some(text.as_str())
-                    }
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-                .join(". ");
-            let drawn = self
-                .drawn_approval
-                .borrow()
-                .as_ref()
-                .is_some_and(|(d, _)| d == request["id"].as_str().unwrap_or(""));
-            let question = !matches!(
-                card.kind,
-                super::request_card::Kind::Approve(_) | super::request_card::Kind::AgentPrompt(_)
-            );
-            let _ = drawn;
-            (text, laid.controls, question)
-        });
-        let (approval_text, card_controls, question) =
-            shown.unwrap_or((String::new(), vec![], false));
-        // The paste prompt is read the same way: its text and its two buttons.
-        let paste = (self.overlay == Overlay::Paste)
-            .then_some(self.paste_summary.as_ref())
-            .flatten()
-            .map(|summary| {
-                let [_, _, w, h] = geometry.viewport;
-                let laid = super::paste_card::lay_out(summary, self.paste_focus, (w, h));
-                let text = laid
-                    .items
-                    .iter()
-                    .filter_map(|item| match item {
-                        super::request_layout::Item::Text { text, .. } if !text.is_empty() => {
-                            Some(text.as_str())
-                        }
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join(". ");
-                (text, laid.controls)
-            });
-        // The wide view covers the right panel: a screen reader meets the view instead.
-        let right = geometry.right_panel.is_some() && self.overlay != Overlay::ReviewView;
-        let mut panel_nodes = panels::accessible_panels(&self.panels, right, ids);
-        if right {
-            panel_nodes.extend(panels::accessible_review(&self.panels));
-        }
-        // Pop-ups that are up: one row each (press it to dismiss), so a reader can reach them.
-        let popups = self.popup_layout();
-        if !popups.is_empty() {
-            panel_nodes.push(panels::AccessiblePanel {
-                id: accessibility::A11Y_POPUPS,
-                label: "Notifications".into(),
-                rows: popups
-                    .iter()
-                    .enumerate()
-                    .flat_map(|(i, p)| {
-                        let first = (
-                            accessibility::A11Y_POPUPS + 1 + i as u64,
-                            format!(
-                                "{}. {} Press to {}.",
-                                p.title,
-                                p.rows.join(" "),
-                                if p.attention {
-                                    "close it for later"
-                                } else {
-                                    "dismiss"
-                                }
-                            ),
-                            false,
-                        );
-                        let jump = p.jump.map(|_| {
-                            (
-                                accessibility::A11Y_POPUPS + 9 + i as u64,
-                                format!("Jump to the agent: {}", p.rows.join(" ")),
-                                false,
-                            )
-                        });
-                        let settings = p.agent_settings.map(|_| {
-                            (
-                                accessibility::A11Y_POPUPS + 9 + i as u64,
-                                "Open Agent Settings".to_owned(),
-                                false,
-                            )
-                        });
-                        std::iter::once(first).chain(jump).chain(settings)
-                    })
-                    .collect(),
-            });
-        }
-        if self.overlay == Overlay::Bell {
-            panel_nodes.push(self.accessible_inbox());
-        }
-        if let Some(panel) = self.cx_or_recovery_accessible() {
-            panel_nodes.push(panel);
-        }
-        if geometry
-            .left_panel
-            .is_some_and(|rect| self.panels.sidebar_view(rect).host[2] > 0.0)
-        {
-            panel_nodes.push(self.accessible_host_chip());
-        }
-        if let Some(rect) = geometry.left_panel
-            && self.panels.rail_shown()
-            && self.panels.sidebar_view(rect).agents.empty.is_some()
-        {
-            // The rail's quiet tile has no text: say what it stands for.
-            panel_nodes.push(panels::AccessiblePanel {
-                id: A11Y_RAIL_EMPTY - 1,
-                label: "Agents".into(),
-                rows: vec![(A11Y_RAIL_EMPTY, RAIL_EMPTY_TEXT.into(), false)],
-            });
-        }
-        if geometry.left_panel.is_some() {
-            panel_nodes.insert(0, ids.navigation_panel(&self.panels, self.appearance));
-        } else {
-            ids.clear_navigation();
-        }
-        let accessible_tabs: Vec<AccessibleTab> = active_workspace_tabs(&self.last_layout)
-            .iter()
-            .enumerate()
-            .filter_map(|(index, tab)| {
-                let selected = tab["id"] == self.tab.as_str();
-                Some(AccessibleTab {
-                    key: tab["id"].as_str()?.to_owned(),
-                    label: super::tab_jump::title_of(self, tab, index),
-                    selected,
-                    status: self
-                        .panels
-                        .tab_status(tab["id"].as_str()?)
-                        .filter(|_| self.appearance.show_status)
-                        .map(super::appearance::Status::label),
-                })
-            })
-            .collect();
-        let (settings_controls, settings_notes) = if self.overlay == Overlay::Settings {
-            self.settings_tree()
-        } else {
-            (Vec::new(), Vec::new())
-        };
-        let settings_focus = self.settings_sheet.as_ref().and_then(|sheet| {
-            settings_controls
-                .iter()
-                .position(|hit| hit.target == sheet.focus)
-        });
-        // A closed pane's undo notice is announced like any other status change.
-        let toast_announcement = self.undo_toast.as_ref().map(|t| {
-            let undo = if t.toast.can_undo {
-                " Undo is available."
-            } else {
-                ""
-            };
-            format!("{}. {}{undo}", t.toast.title, t.toast.body)
-        });
-        let mut tree = accessibility_tree(
-            ids,
-            accessible_panes,
-            &self.focused,
-            self.scale,
-            match self.overlay {
-                Overlay::Palette if self.renaming_sidebar_item() => {
-                    AccessibleOverlay::WorkspaceRename {
-                        labels: self.sidebar_rename_labels(),
-                        action: if self.editing_workspace_color() {
-                            "Apply"
-                        } else {
-                            "Rename"
-                        },
-                        enabled: self.sidebar_edit_can_apply(),
-                        name: &self.query,
-                        selected: self.selected,
-                    }
-                }
-                Overlay::Palette if self.form.is_some() => self
-                    .form
-                    .as_ref()
-                    .map_or(AccessibleOverlay::None, AccessibleOverlay::Form),
-                Overlay::Palette => AccessibleOverlay::Palette {
-                    query: &self.query,
-                    actions: &self.filtered,
-                    selected: self.selected,
-                    choosing: self.pick.as_ref().map(|p| p.announcement()),
-                },
-                Overlay::Attention => AccessibleOverlay::Attention {
-                    approval_text: if approval_text.is_empty() {
-                        "Request"
-                    } else {
-                        &approval_text
-                    },
-                    controls: &card_controls,
-                    focus: self.card_focus,
-                    question,
-                    focused: self.attention_focused,
-                },
-                Overlay::Paste => match &paste {
-                    Some((text, controls)) => AccessibleOverlay::Attention {
-                        approval_text: text,
-                        controls,
-                        focus: self.paste_focus,
-                        question: false,
-                        focused: true,
-                    },
-                    None => AccessibleOverlay::None,
-                },
-                Overlay::WorkspaceMenu => self
-                    .panels
-                    .workspace_menu
-                    .as_ref()
-                    .map_or(AccessibleOverlay::None, |menu| {
-                        AccessibleOverlay::SidebarMenu(menu, self.selected)
-                    }),
-                Overlay::Settings => AccessibleOverlay::Settings {
-                    controls: &settings_controls,
-                    focused: settings_focus,
-                    notes: &settings_notes,
-                },
-                Overlay::Quit => self
-                    .quit
-                    .as_ref()
-                    .map_or(AccessibleOverlay::None, AccessibleOverlay::Quit),
-                Overlay::Confirm => self
-                    .confirm
-                    .as_ref()
-                    .map_or(AccessibleOverlay::None, AccessibleOverlay::Confirm),
-                _ => self
-                    .strip
-                    .as_ref()
-                    .filter(|s| self.views.iter().any(|v| v.pane == s.pane))
-                    .map_or(AccessibleOverlay::None, AccessibleOverlay::Strip),
-            },
-            toast_announcement
-                .as_deref()
-                .unwrap_or_else(|| self.announcement_now()),
-            AccessibleLists {
-                panels: &panel_nodes,
-                tabs: &accessible_tabs,
-            },
-        );
-        self.describe_editors(&mut tree);
-        tree
-    }
     pub(super) fn draw(&mut self) {
         self.profiler.frame_begin(perf::WakeReason::Other);
         let now = Instant::now();
@@ -1458,3 +1247,15 @@ pub(super) fn pane_images(
 pub(super) use super::compose_motion::{
     animation_progress, fade_with_width, rect_transform, resize_terminal,
 };
+
+/// The first pane a tab's layout tree names.
+fn first_pane(node: &Value) -> Option<String> {
+    node["pane"].as_str().map(str::to_owned).or_else(|| {
+        ["a", "b"].iter().find_map(|side| {
+            node[side]
+                .is_object()
+                .then(|| first_pane(&node[side]))
+                .flatten()
+        })
+    })
+}

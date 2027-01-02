@@ -1,6 +1,7 @@
 //! Pointer policy through the handlers the window's mouse events call: real moves, presses,
 //! drags and wheel turns in, observable layout, selection, overlay and screen state out.
 
+use super::move_drop::half_rect;
 use super::ui_tests::{screen_text_of, serve_for_window_tests, window_on};
 use super::*;
 use winit::dpi::PhysicalPosition;
@@ -279,11 +280,11 @@ fn drop_edges_follow_the_nearest_side_and_the_middle_swaps() {
     assert_eq!(drop_edge(0.5, 0.95), "bottom");
     assert_eq!(drop_edge(0.1, 0.9), "left");
     let rect = [10.0, 20.0, 100.0, 50.0];
-    assert_eq!(pane_drop_indicator(rect, "left"), [10.0, 20.0, 32.0, 50.0]);
-    assert_eq!(pane_drop_indicator(rect, "right"), [78.0, 20.0, 32.0, 50.0]);
-    assert_eq!(pane_drop_indicator(rect, "top"), [10.0, 20.0, 100.0, 16.0]);
-    assert_eq!(pane_drop_indicator(rect, "bottom")[1], 54.0);
-    assert_eq!(pane_drop_indicator(rect, "center"), rect);
+    assert_eq!(half_rect(rect, "left"), [10.0, 20.0, 50.0, 50.0]);
+    assert_eq!(half_rect(rect, "right"), [60.0, 20.0, 50.0, 50.0]);
+    assert_eq!(half_rect(rect, "top"), [10.0, 20.0, 100.0, 25.0]);
+    assert_eq!(half_rect(rect, "bottom")[1], 45.0);
+    assert_eq!(half_rect(rect, "center"), rect);
 }
 
 #[test]
@@ -539,6 +540,23 @@ fn dropping_a_header_on_the_empty_title_bar_moves_the_pane_to_a_new_tab() {
 }
 
 #[test]
+fn a_tabs_only_pane_dropped_on_the_empty_title_bar_is_not_refused() {
+    let mut app = window();
+    let tabs = tab_ids(&app).len();
+    let only = app.focused.clone();
+    app.refresh_layout();
+    app.drop_pane_in_new_tab(&only);
+    app.refresh_layout();
+    assert_eq!(tab_ids(&app).len(), tabs, "the tab stays one tab");
+    let note = app
+        .notices
+        .latest()
+        .map(|n| n.text.clone())
+        .unwrap_or_default();
+    assert!(!note.contains("out of range"), "{note}");
+}
+
+#[test]
 fn a_header_click_without_movement_only_focuses() {
     let mut app = window();
     let (left, right) = two_panes(&mut app);
@@ -549,66 +567,8 @@ fn a_header_click_without_movement_only_focuses() {
     assert_eq!((view(&app, &left).rect, view(&app, &right).rect), before);
 }
 
-#[test]
-fn the_sidebar_button_toggles_and_the_jump_field_opens_the_palette() {
-    let mut app = window();
-    let was = app.panels.sidebar_on;
-    ck!(app, tool_point(&app, |t| *t == Tool::Sidebar));
-    assert_ne!(app.panels.sidebar_on, was);
-    ck!(app, tool_point(&app, |t| *t == Tool::Sidebar));
-    assert_eq!(app.panels.sidebar_on, was);
-    // The title bar has the "Jump to anything" field with the palette chord, left of the bell.
-    let width = app.geometry().viewport[2];
-    let toolbar = Toolbar::new(&app, width);
-    let field = toolbar.control_rect(&Tool::Jump).expect("the field shows");
-    let bell = toolbar.control_rect(&Tool::Attention).expect("the bell");
-    assert!(field[0] + field[2] <= bell[0], "before the bell");
-    assert_eq!((field[2], field[3]), (190.0, 32.0));
-    let mut scene = UiScene::default();
-    toolbar.draw(&mut scene, &app, width, app.chrome_colors());
-    let texts: Vec<_> = scene.texts().iter().map(|t| t.text.clone()).collect();
-    assert!(texts.iter().any(|t| t == "Jump to anything"), "{texts:?}");
-    let chord = if cfg!(target_os = "macos") {
-        "\u{21e7}\u{2318}P"
-    } else {
-        "Ctrl+Shift+P"
-    };
-    assert!(texts.iter().any(|t| t == chord), "{texts:?}");
-    // A click on it opens the same palette the shortcut and the menu open.
-    assert!(app.overlay != Overlay::Palette);
-    ck!(app, tool_point(&app, |t| *t == Tool::Jump));
-    assert!(app.overlay == Overlay::Palette);
-    app.settle_palette();
-    assert!(!app.filtered.is_empty(), "the palette lists actions");
-}
-
-#[test]
-fn the_jump_field_hides_in_a_narrow_bar_and_before_the_title_bar_tabs_lose_room() {
-    let mut app = window();
-    let width = app.geometry().viewport[2];
-    assert!(Toolbar::new(&app, width).has_jump(), "room at {width} pt");
-    // Narrow: no room beside the workspace button, so no field (the bell and panel stay).
-    app.viewport_size = (400, 480);
-    app.refresh_layout();
-    let narrow = Toolbar::new(&app, app.geometry().viewport[2]);
-    assert!(!narrow.has_jump());
-    assert!(narrow.control_rect(&Tool::Attention).is_some());
-    // Many tabs: the field gives its room to them.
-    app.viewport_size = (800, 480);
-    let workspace = app.workspace.clone();
-    for _ in 0..12 {
-        app.call("tab.create", json!({"workspace": workspace}));
-    }
-    app.refresh_layout();
-    let width = app.geometry().viewport[2];
-    let crowded = Toolbar::new(&app, width);
-    assert!(!crowded.has_jump(), "tabs keep the room");
-    let with_field = Toolbar::build(&app, width, true);
-    assert!(
-        crowded.tab_window().unwrap().1 > with_field.tab_window().unwrap().1,
-        "more tabs show without the field"
-    );
-}
+#[path = "mouse_tests/window_chrome.rs"]
+mod window_chrome;
 
 #[test]
 fn the_new_tab_button_adds_a_tab_and_clicking_a_tab_activates_it() {
@@ -1469,3 +1429,9 @@ mod selection_ownership;
 
 #[path = "mouse_tests/reporting.rs"]
 mod reporting;
+
+#[path = "mouse_tests/moves.rs"]
+mod moves;
+
+#[path = "mouse_tests/moves_review.rs"]
+mod moves_review;

@@ -244,7 +244,6 @@ impl Runtime {
         pane: &str,
         kind: &str,
         event: &str,
-        raw_fields: &Value,
         fields: &Value,
         hooks: &HookProfile,
     ) -> Option<CallResult> {
@@ -259,7 +258,7 @@ impl Runtime {
         let outcome = profile.outcome.clone()?;
         let receipt = || {
             let provider_session = fields.get(hooks.session_field.as_ref()?)?.as_str()?;
-            let anchor = raw_fields.get(&outcome.anchor_field)?.as_str()?;
+            let anchor = fields.get(&outcome.anchor_field)?.as_str()?;
             if !resume_id_ok(provider_session) || !resume_id_ok(anchor) {
                 return None;
             }
@@ -500,11 +499,7 @@ impl Runtime {
                 return;
             }
             let model = self.model.locked();
-            if !model
-                .panes
-                .iter()
-                .any(|pane| pane.id == receipt.pane && pane.session == receipt.session)
-            {
+            if !model.pane_seats(&receipt.pane, &receipt.session) {
                 return;
             }
             let Some(report) = agent.report.as_mut().filter(|r| r.state == State::Working) else {

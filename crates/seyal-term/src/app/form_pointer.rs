@@ -172,7 +172,10 @@ impl App {
             return None;
         }
         let form = self.form.as_ref()?;
-        let field = form.fields.get(form.focus)?;
+        let field = form
+            .fields
+            .get(form.focus)
+            .filter(|field| field.multiline())?;
         let (_, area) = self
             .form_areas()
             .into_iter()
@@ -187,7 +190,9 @@ impl App {
         let (_, area) = self.form_areas().into_iter().find(|(i, _)| *i == at)?;
         let field = &form.fields[at];
         let focused = form.focus == at && !form.on_choose;
-        let (layout, first, scroll) = form_ui::view(field, area, focused, "");
+        let preedit = if focused { self.preedit.as_str() } else { "" };
+        let (layout, first, scroll, _) =
+            form_ui::editing_view(field, area, focused, preedit, form.selected);
         let [x, y, ..] = area.rect;
         let y = if field.multiline() {
             let mut inside = pointer[1] - y;
@@ -198,7 +203,19 @@ impl App {
         } else {
             area.line_height * 0.5
         };
-        Some(layout.byte_at(pointer[0] - x + scroll, y))
+        let (byte, upstream) = layout.byte_at(pointer[0] - x + scroll, y);
+        let byte = if preedit.is_empty() {
+            byte
+        } else {
+            let caret = field.caret();
+            let selection = if form.selected {
+                0..field.text.len()
+            } else {
+                field.selection().unwrap_or(caret..caret)
+            };
+            super::field_editor::composed_byte(byte, selection, preedit.len())
+        };
+        Some((byte, upstream))
     }
 
     /// A press on the text field at `at`: place the caret, extend with Shift, select a word on

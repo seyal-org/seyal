@@ -35,7 +35,7 @@ pub(crate) fn target_param(method: &str) -> Option<&'static str> {
         "agent.handover" | "agent.task" => Some("to"),
         "agent.await" => Some("tasks"),
         "agent.mail_read" | "agent.mail_ack" => Some("agent"),
-        "agent.task_cancel" => Some("task"),
+        "agent.task_cancel" | "agent.task_start_now" | "agent.task_retry" => Some("task"),
         _ => ON_DESCENDANT
             .iter()
             .find(|(m, _)| *m == method)
@@ -55,6 +55,8 @@ pub(crate) fn decided_by_spawn(method: &str) -> bool {
             | "agent.mail_read"
             | "agent.mail_ack"
             | "agent.task_cancel"
+            | "agent.task_start_now"
+            | "agent.task_retry"
             | "agent.guide"
             | "agent.handovers"
             | "agent.result"
@@ -113,7 +115,11 @@ impl Runtime {
                     ))
                 }
             }
-            "agent.await" | "agent.reply" | "agent.task_cancel" => {
+            "agent.await"
+            | "agent.reply"
+            | "agent.task_cancel"
+            | "agent.task_start_now"
+            | "agent.task_retry" => {
                 let ids: Vec<String> = match method {
                     "agent.await" => params["tasks"]
                         .as_array()

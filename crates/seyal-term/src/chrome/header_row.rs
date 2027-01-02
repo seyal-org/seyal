@@ -14,6 +14,13 @@ pub(super) fn header_right(app: &App, view: &PaneView, bounds: Rect, card: Rect)
             right = right.min(rect[0] - 4.0);
         }
     }
+    if let Some(pager) = app.agent_pager(&view.pane, bounds) {
+        right = right.min(pager.left(bounds) - 4.0);
+    }
+    // The count of waiting messages, where the strip has no room for them.
+    if let Some(left) = app.waiting_chip_left(&view.pane) {
+        right = right.min(left - 4.0);
+    }
     right
 }
 
@@ -28,6 +35,7 @@ pub(super) struct HeaderRow {
     pub third: Option<String>,
     pub status: Option<Status>,
     pub words: Option<String>,
+    pub status_style: PaneStatusStyle,
     pub chip_on_first: bool,
     pub lines: u8,
     pub alloc: HeaderAlloc,
@@ -59,6 +67,13 @@ pub(super) fn header_row(
         .status
         .filter(|_| appearance.show_status)
         .filter(|status| *status != Status::Idle || process.is_some());
+    let status_style = if app.panels.pane_metadata(&view.pane).is_some_and(|row| {
+        row.agent.is_some() && row.status_source.as_deref() != Some("session_exit")
+    }) {
+        PaneStatusStyle::Agent
+    } else {
+        PaneStatusStyle::Process
+    };
     let words = status.map(|status| {
         text.status_words
             .map_or_else(|| status.label(), str::to_owned)
@@ -88,7 +103,7 @@ pub(super) fn header_row(
         .pane_metadata(&view.pane)
         .and_then(|row| row.environment.as_ref());
     // A chip with a menu keeps room for its chevron.
-    let chevron = if app.chip_kind(&view.pane).is_some() {
+    let chevron = if app.chip_kind(&view.pane).is_some() || app.place_menu_on(&view.pane) {
         CHEVRON
     } else {
         0.0
@@ -113,6 +128,7 @@ pub(super) fn header_row(
                 .as_deref()
                 .filter(|_| chip_on_first)
                 .map(status_pill_width_for),
+            compact_chip: status.map_or(0.0, |status| status_style.compact_width(status)),
         },
     );
     HeaderRow {
@@ -122,6 +138,7 @@ pub(super) fn header_row(
         third,
         status,
         words,
+        status_style,
         chip_on_first,
         lines,
         alloc,
@@ -171,6 +188,39 @@ pub(super) fn place_chips(
     (chip, cursor)
 }
 
+/// Where [`header`] draws the title when it is cut (the same numbers as the drawing), so a
+/// hover over it can say the whole title. `None` when the title is shown whole.
+pub(in crate::app) fn cut_title_rect(
+    app: &App,
+    view: &PaneView,
+    bounds: Rect,
+    text: &HeaderText<'_>,
+) -> Option<Rect> {
+    let [_, y, w, h] = bounds;
+    if w < PANE_CONTROL_SIZE || h < 14.0 {
+        return None;
+    }
+    let card = app.geometry().view(view).card;
+    let row = header_row(
+        app,
+        view,
+        bounds,
+        header_right(app, view, bounds, card),
+        text,
+    );
+    let focused = view.pane == app.focused;
+    let weight = if focused {
+        crate::app::kit::Weight::Semibold
+    } else {
+        crate::app::kit::Weight::Medium
+    };
+    let shown = crate::app::kit::fit_title(text.title, HEADER_TITLE_SIZE, weight, row.alloc.title);
+    let first_line = HEADER_HEIGHT
+        .max(app.chrome_colors().metrics.text_size + 5.0)
+        .min(h);
+    (shown != text.title).then_some([row.title_x, y, row.alloc.title, first_line])
+}
+
 /// Where [`header`] draws the host chip for these words, in the pane's own coordinates: the same
 /// numbers as the drawing, and nothing kept from it.
 pub(in crate::app) fn location_rect(
@@ -207,7 +257,7 @@ pub(in crate::app) fn location_rect(
         ],
         environment,
         text.location,
-        app.chip_kind(&view.pane).is_some(),
+        app.chip_kind(&view.pane).is_some() || app.place_menu_on(&view.pane),
         colors,
     )
     .0

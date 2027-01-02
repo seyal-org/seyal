@@ -20,7 +20,7 @@ use crate::runtime::{ActionSpec, CallResult, Runtime, err, params};
 pub(crate) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "activity.state",
-        description: "Everything running: agents (subagents nested; their state is observed or claimed) and running work (managed jobs; the program in front of a terminal's shell, foreground:true, once it has held the terminal for activity.min_age_secs; and processes of a terminal that lead their own process group without being its foreground). Agent rows carry stable run and lineage IDs and, when Core has an unambiguous current managed assignment, its task link and reported attention. An agent row's parent comes from recorded delegation or pane creation. Agents are ranked (needs you, unseen, working, rest) before activity.max_items is applied; counts cover the full list. Rows come those with an owning agent first, jobs before processes in each part, and activity.max_items cuts from the end (a job names no agent: Core has no identity for one). A pure read. processes:false skips the process-table read; processes_available is false when the process table could not be read",
+        description: "Everything running: agents (subagents nested; their state is observed or claimed) and running work (managed jobs; the program in front of a terminal's shell, foreground:true, once it has held the terminal for activity.min_age_secs; and processes of a terminal that lead their own process group without being its foreground). Agent rows carry stable run and lineage IDs and, when Core has an unambiguous current managed assignment, its task link and reported attention. An agent row's parent comes from recorded delegation or pane creation. Agents are ranked by shared state before activity.max_items is applied; counts cover the full list. Rows come those with an owning agent first, jobs before processes in each part, and activity.max_items cuts from the end (a job names no agent: Core has no identity for one). A pure read. processes:false skips the process-table read; processes_available is false when the process table could not be read",
         scope: "read",
         params: "{processes?}",
     },
@@ -46,6 +46,153 @@ pub(crate) fn handles(m: &str) -> bool {
 pub(crate) const MAX_SUBAGENTS: usize = 64;
 pub(crate) const MAX_LABEL: usize = 160;
 const DEFAULT_MAX_ITEMS: u64 = 100;
+/// The longest place the activity rows carry; the whole path is in `agent.get`.
+const MAX_PLACE: usize = 64;
+/// What the places of all rows may add to one `activity.state` reply.
+const MAX_PLACE_BYTES: usize = 8 << 10;
+
+/// A path cut to its last characters behind an ellipsis, on a character boundary.
+fn cut_path(path: &str, max: usize) -> String {
+    let count = path.chars().count();
+    if count <= max {
+        return path.to_owned();
+    }
+    let tail: String = path.chars().skip(count - (max - 1)).collect();
+    format!("\u{2026}{tail}")
+}
+
+/// The home with each long string cut to its tail; a short home is sent as it is.
+fn bound_home(home: &Value) -> Value {
+    let mut home = home.clone();
+    for (path, max) in [
+        (["path"].as_slice(), MAX_PLACE),
+        (["repo"].as_slice(), MAX_PLACE),
+        (["branch"].as_slice(), 64),
+        (["worktree", "name"].as_slice(), 64),
+        (["worktree", "branch"].as_slice(), 64),
+    ] {
+        let mut at = Some(&mut home);
+        for key in path {
+            at = at.and_then(|v| v.get_mut(*key));
+        }
+        let Some(at) = at else { continue };
+        if let Some(text) = at.as_str().filter(|t| t.chars().count() > max) {
+            *at = json!(cut_path(text, max));
+        }
+    }
+    home
+}
+
+/// Places are sent in rank order until their share of the reply is used up. A row past that
+/// says so (`place_omitted`); its full place is in `agent.get`.
+fn bound_places(items: &mut [Value]) {
+    let mut place_bytes = 0;
+    for row in items {
+        let size: usize = PLACE_KEYS
+            .iter()
+            .map(|key| row[*key].to_string().len())
+            .sum();
+        if place_bytes + size > MAX_PLACE_BYTES {
+            for key in PLACE_KEYS {
+                row[key] = Value::Null;
+            }
+            row["place_omitted"] = json!(true);
+        } else {
+            place_bytes += size;
+        }
+    }
+}
+
+const PLACE_KEYS: [&str; 3] = ["home", "current_dir", "last_other_repo"];
+
+#[cfg(test)]
+mod place_tests {
+    use super::*;
+
+    /// A `cd` in the agent's shell shows in the activity rows on the next read; the row then
+    /// carries the new folder and the home it started in.
+    #[test]
+    fn a_cd_in_the_agents_shell_shows_as_current_dir_with_the_home_kept() {
+        let root = crate::test_support::unique_dir("activity-away")
+            .canonicalize()
+            .unwrap();
+        let (home, away) = (root.join("home"), root.join("away"));
+        for dir in [&home, &away] {
+            std::fs::create_dir_all(dir).unwrap();
+            assert!(
+                std::process::Command::new("git")
+                    .current_dir(dir)
+                    .args(["init", "-q"])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        let rt = crate::runtime::Runtime::new();
+        rt.call(
+            "agent.start",
+            json!({"name":"mover","kind":"worker","placement":"tab","cwd":home,
+            "argv":["/bin/sh","-c",format!("sleep 1; cd {}; exec sleep 60", away.display())]}),
+        )
+        .unwrap();
+        let row = |rt: &std::sync::Arc<crate::runtime::Runtime>| {
+            rt.call("activity.state", json!({})).unwrap()["agents"]
+                .as_array()
+                .and_then(|a| a.iter().find(|x| x["agent"] == "mover").cloned())
+                .unwrap()
+        };
+        assert_eq!(
+            row(&rt)["current_dir"],
+            home.to_str().unwrap(),
+            "still at home"
+        );
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let moved = loop {
+            let now = row(&rt);
+            if now["current_dir"] != home.to_str().unwrap() || std::time::Instant::now() > end {
+                break now;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        };
+        assert_eq!(moved["current_dir"], away.to_str().unwrap(), "{moved}");
+        assert_eq!(moved["home"]["path"], home.to_str().unwrap(), "{moved}");
+        rt.shutdown(std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn places_of_many_rows_stay_within_their_share_and_the_first_rows_keep_theirs() {
+        let long = "x".repeat(MAX_PLACE);
+        let mut rows: Vec<Value> = (0..400)
+            .map(|_| {
+                json!({"home": {"path": long, "repo": long, "worktree": {"branch": "b"}},
+                "current_dir": long, "last_other_repo": long})
+            })
+            .collect();
+        bound_places(&mut rows);
+        let kept = rows
+            .iter()
+            .take_while(|r| r["place_omitted"] != true)
+            .count();
+        assert!(kept > 20 && kept < 400, "{kept}");
+        assert!(
+            rows[kept..]
+                .iter()
+                .all(|r| r["place_omitted"] == true && r["home"].is_null())
+        );
+        let bytes: usize = rows[..kept]
+            .iter()
+            .map(|r| {
+                PLACE_KEYS
+                    .iter()
+                    .map(|k| r[*k].to_string().len())
+                    .sum::<usize>()
+            })
+            .sum();
+        assert!(bytes <= MAX_PLACE_BYTES, "{bytes}");
+        assert_eq!(cut_path(&"é".repeat(200), 10).chars().count(), 10);
+        assert_eq!(cut_path("/short", 10), "/short");
+    }
+}
 /// Background processes read per terminal before ranking and the item cap.
 /// A program in front of the shell is listed once it has run this long (`activity.min_age_secs`),
 /// so instant commands never flicker in and out.
@@ -493,7 +640,10 @@ impl Runtime {
             })
             .collect();
         for (name, session, report, approval) in &live {
-            let Ok(s) = self.get(session) else { continue };
+            let Ok(s) = self.get(session) else {
+                self.publish_acp_state(name, session);
+                continue;
+            };
             let now = Obs {
                 session: session.clone(),
                 generation: s.generation(),
@@ -682,7 +832,9 @@ impl Runtime {
             let tree = self.pane_tree.locked();
             agents
                 .iter()
-                .filter(|agent| agent["parent"].is_null() && agent["pane"].is_string())
+                .filter(|agent| {
+                    agent["parent"].is_null() && crate::agent::view_pane(agent).is_some()
+                })
                 .filter_map(|agent| {
                     let session = agent["session"].as_str()?;
                     let (creator, created) = tree.activity_creator(session)?;
@@ -719,42 +871,59 @@ impl Runtime {
                 let parent = x["parent"]
                     .as_str()
                     .or_else(|| pane_parents.get(sid).copied());
-                json!({"agent": name, "kind": x["kind"], "state": x["state"],
+                // The window's row needs a short place, not every path: full paths come from
+                // `agent.get`. The home is cut to its tail; every string of it is bounded.
+                let home = bound_home(&x["home"]);
+                let current_dir = x["current_dir"]
+                    .as_str()
+                    .map(|dir| cut_path(dir, MAX_PLACE));
+                let last_other_repo = x["repos"]
+                    .as_array()
+                    .and_then(|repos| repos.iter().rev().find(|repo| **repo != x["home"]["repo"]))
+                    .and_then(Value::as_str)
+                    .map(|repo| cut_path(repo, MAX_PLACE));
+                let mut row = json!({"agent": name, "kind": x["kind"], "state": x["state"],
+                    "state_id": x["state_id"], "state_word": x["state_word"],
+                    "state_priority": x["state_priority"],
                     "source": x["source"], "pane": x["pane"], "session": x["session"],
                     "workspace": x["workspace"], "tab": x["tab"]["id"], "parent": parent,
                     "message": x["reported_message"], "wait": x["wait"], "unseen": unseen,
                     "run_id": x["run_id"], "parent_run_id": x["parent_run_id"],
                     "root_run_id": x["root_run_id"], "driver": x["driver"],
                     "current_task": x["current_task"],
-                    "state_secs": x["state_secs"], "subagents": sub,
+                    "state_secs": x["state_secs"], "state_since_ms": x["state_since_ms"], "subagents": sub,
+                    "home": home, "last_other_repo": last_other_repo,
+                    "current_dir": current_dir, "exited": x["process"]["exited"],
                     "repo_count": x["repos"].as_array().map_or(0, Vec::len) as u64
-                        + x["repos_more"].as_u64().unwrap_or(0)})
+                        + x["repos_more"].as_u64().unwrap_or(0)});
+                // Not in the layout: `pane` is null as in 1.0.0, the id held for it is additive.
+                if let Some(held) = x["held_pane"].as_str() {
+                    row["held_pane"] = json!(held);
+                }
+                row
             })
             .collect();
-        // Needs the person first, then finished-unseen, then working, then the rest; ranked
-        // before the cap so the cap never hides what needs attention.
-        items.sort_by_key(|x| {
-            match (
-                x["state"].as_str(),
-                x["unseen"] == true,
-                x["current_task"]["needs_attention"].is_object(),
-            ) {
-                (Some("blocked"), _, _) | (_, _, true) => 0,
-                (Some("failed"), _, _) | (_, true, _) => 1,
-                (Some("working"), _, _) => 2,
-                _ => 3,
-            }
+        // Rank before the cap so an unseen completion cannot hide a higher-priority state.
+        items.sort_by_key(|row| {
+            (
+                std::cmp::Reverse(row["state_priority"].as_u64()),
+                row["unseen"] != true,
+            )
         });
         let count = |f: &dyn Fn(&Value) -> bool| items.iter().filter(|x| f(x)).count();
         let agent_total = items.len();
-        let blocked =
-            count(&|x| x["state"] == "blocked" || x["current_task"]["needs_attention"].is_object());
+        let blocked = count(&|x| {
+            x["state_id"] == "needs_you"
+                || x["state"] == "blocked"
+                || x["current_task"]["needs_attention"].is_object()
+        });
         let unseen = count(&|x| x["unseen"] == true);
         let subagent_total: usize = items
             .iter()
             .map(|x| x["subagents"].as_array().map_or(0, Vec::len))
             .sum();
         items.truncate(max);
+        bound_places(&mut items);
 
         let mut bg: Vec<Value> = vec![];
         let jobs = self
@@ -766,6 +935,14 @@ impl Runtime {
             bg.push(json!({"kind": "job", "id": j["job"],
                 "label": plain(&redact(j["command"].as_str().unwrap_or("")), MAX_LABEL),
                 "secs": j["elapsed_ms"].as_u64().unwrap_or(0) / 1000, "started_by": j["started_by"]}));
+        }
+        if let Ok(runs) = self.call("workflow.runs", json!({}))
+            && let Some(runs) = runs.as_array()
+        {
+            bg.extend(runs.iter().map(|run| json!({
+                "kind":"workflow","id":run["run_id"],"label":plain(&redact(run["name"].as_str().unwrap_or_default()), MAX_LABEL),
+                "steps":run["steps"],"stopped":run["stopped"],"active":run["active"],
+            })));
         }
         if let Some(Some(table)) = table {
             self.background_processes(agents, table, &mut bg);
@@ -1160,6 +1337,28 @@ mod tests {
         if let (Some(a), Some(b)) = (a, b) {
             assert!(Arc::ptr_eq(&a, &b), "one read serves both callers");
         }
+    }
+
+    #[test]
+    fn activity_applies_projected_rank_before_its_cap() {
+        let rt = Runtime::new();
+        rt.call(
+            "settings.set",
+            json!({"key":"activity.max_items","value":2}),
+        )
+        .unwrap();
+        rt.x_per("finished", "s1", |per| per.unread = true);
+        let view = rt.activity_view(
+            &[
+                json!({"agent":"finished","session":"s1","state":"done","state_priority":1}),
+                json!({"agent":"broken","session":"s2","state":"failed","state_priority":5}),
+                json!({"agent":"asking","session":"s3","state":"unknown","state_priority":6}),
+            ],
+            false,
+        );
+        assert_eq!(view["agents"].as_array().unwrap().len(), 2);
+        assert_eq!(view["agents"][0]["agent"], "asking");
+        assert_eq!(view["agents"][1]["agent"], "broken");
     }
 
     #[test]

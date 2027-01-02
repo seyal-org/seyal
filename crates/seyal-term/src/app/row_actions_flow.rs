@@ -1,10 +1,21 @@
 //! The actions menu of a highlighted row (⌘K, `palette.actions_key`): the key, asking Core what
 //! the row can do, showing it in the palette's own pick list, and running the chosen item as
 //! the typed action it is (`row_actions.rs` is the model). The key belongs to the palette and
-//! its lists only: it is looked at before the palette's own keys and never in a terminal pane.
+//! its lists and the workspace navigator. It is never handled by this flow in a terminal pane.
 
 use super::*;
-use super::{form_build, pick, row_actions};
+use super::{form_build, move_pick, pick, row_actions};
+
+/// Menu items whose result `edit.undo` reverses in Core, and whose notice offers Undo.
+const UNDOABLE: &[&str] = &["layout.template.delete"];
+
+/// Whether an `actions.search` reply lists `edit.undo`: the service keeps the edit history that
+/// brings a deletion back. An older service does not, so nothing there may skip the question.
+pub(super) fn undo_is_known(reply: &Value) -> bool {
+    reply["results"]
+        .as_array()
+        .is_some_and(|rows| rows.iter().any(|row| row["id"] == "edit.undo"))
+}
 
 impl App {
     /// The palette's favorite and actions chords are the lists' too; reads the live settings.
@@ -22,6 +33,36 @@ impl App {
     pub(super) fn is_actions_key(&self, key: &WinitKey) -> bool {
         keyboard::key_chord(key, self.modifiers).as_deref()
             == Some(self.palette_actions_key.as_str())
+    }
+
+    /// The sidebar uses the same menu as its mouse and accessibility actions.
+    pub(super) fn open_sidebar_row_actions(&mut self, key: &WinitKey) -> bool {
+        if self.overlay != Overlay::None
+            || self.panels.focus != Some(panels::PanelFocus::Sidebar)
+            || !self.is_actions_key(key)
+        {
+            return false;
+        }
+        if let Some(selected) = &self.panels.agent_keyboard {
+            // An agent is highlighted: its menu, or nothing when it is gone, never a tab's.
+            let activity = &self.panels.activity;
+            if let Some(&at) = activity
+                .tree
+                .iter()
+                .find(|&&i| selected.matches(&activity.agents[i]))
+            {
+                let name = activity.agents[at].name.clone();
+                self.sidebar_menu_for_target(accessibility::NavigationTarget::Agent(format!(
+                    "agent:{name}"
+                )));
+            }
+            return true;
+        }
+        let Some(row) = self.panels.navigator.get(self.panels.sidebar_sel) else {
+            return false;
+        };
+        self.sidebar_menu_for_target(row.target());
+        true
     }
 
     /// The highlighted row as something with a menu: a thing in a pick list (a saved layout, an
@@ -50,12 +91,23 @@ impl App {
         }
         let saved = pick::Saved {
             query: self.query.clone(),
+            query_edit: self.query_edit.clone(),
             rows: self.filtered.clone(),
             selected: self.selected,
         };
         if let Some(chosen) = pick::Pick::for_menu(menu, saved, self.pick.clone()) {
             self.enter_pick(chosen);
         }
+    }
+
+    /// Asks the service once whether it lists `edit.undo` (an older one does not).
+    fn service_keeps_undo(&self) -> bool {
+        self.rt
+            .call(
+                "actions.search",
+                json!({"query": "edit.undo", "limit": 10, "brief": true}),
+            )
+            .is_ok_and(|reply| undo_is_known(&reply))
     }
 
     /// Runs item `option` of the open menu: its action with the row and the item's values
@@ -70,6 +122,17 @@ impl App {
         {
             return;
         }
+        // Moving asks where to: the row's own tab or pane, never the current one.
+        let moving = match (menu.subject.kind.as_str(), item.action.as_str()) {
+            ("tab", "tab.move") => Some(move_pick::Source::Tab(menu.subject.id.clone())),
+            ("pane", "pane.move") => Some(move_pick::Source::Pane(menu.subject.id.clone())),
+            _ => None,
+        };
+        if let Some(source) = moving {
+            self.pick = None;
+            self.open_move_picker(source);
+            return;
+        }
         self.pick = None;
         self.row_item_words = Some((item.action.clone(), item.title.clone()));
         let row = item.form_row();
@@ -80,7 +143,10 @@ impl App {
             context.cwd = None;
         }
         let mut form = form_build::generic(&row, &context);
-        form.confirm = item.destructive || form_build::asks_confirmation(&row);
+        // What Core can put back (`edit.undo`) does not ask: the notice offers Undo. Everything
+        // else that destroys asks first, as before.
+        let undoable = UNDOABLE.contains(&item.action.as_str()) && self.service_keeps_undo();
+        form.confirm = !undoable && (item.destructive || form_build::asks_confirmation(&row));
         if form.fields.is_empty() && form.blocked.is_none() {
             self.run_form(form);
         } else {

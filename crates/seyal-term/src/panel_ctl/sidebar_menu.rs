@@ -1,4 +1,4 @@
-use super::panels::run_now::{NowRowKind, now_summary, run_segments};
+use super::panels::run_now::{NowButtonKind, NowRowKind, RunAction, now_summary, run_segments};
 use super::*;
 
 impl App {
@@ -69,6 +69,10 @@ impl App {
                 let (view, pane, point) = self.pane_at(anchor)?;
                 contains(pane.header, point).then(|| NavigationTarget::Pane(view.pane.clone()))
             });
+        if target.is_none() && self.overlay == Overlay::None && self.right_click_in_terminal(anchor)
+        {
+            return;
+        }
         if let Some(target) = target {
             self.show_sidebar_menu(target, anchor);
         } else if self.overlay == Overlay::WorkspaceMenu {
@@ -76,6 +80,36 @@ impl App {
             self.set_overlay(Overlay::None);
         }
         self.sync();
+    }
+
+    /// A right-click in a pane's text. A program that asked for the mouse gets the click unless
+    /// Option or Shift is held; everything else opens the terminal's menu. True when handled.
+    fn right_click_in_terminal(&mut self, anchor: super::super::Point) -> bool {
+        let Some((view, pane, point)) = self.pane_at(anchor) else {
+            return false;
+        };
+        if !contains(pane.content, point) {
+            return false;
+        }
+        let (id, session) = (view.pane.clone(), view.session.clone());
+        let mouse_mode = self
+            .rt
+            .screen(&session)
+            .is_some_and(|(screen, _)| screen.mouse);
+        if mouse_mode && !self.modifiers.shift_key() && !self.modifiers.alt_key() {
+            let (x, y) = self.geometry().terminal_cell(&pane, point);
+            for action in ["Press", "Release"] {
+                let event =
+                    json!({"action":action,"button":"Right","x":x,"y":y,"mods":self.mouse_mods()});
+                self.terminal_input("session.mouse", json!({"session":session,"event":event}));
+            }
+            return true;
+        }
+        self.terminal_input("pane.focus", json!({"pane":id}));
+        self.focused = id.clone();
+        self.show_sidebar_menu_with(NavigationTarget::Pane(id), anchor, true);
+        self.sync();
+        true
     }
 
     fn workspace_directory(&self, id: &str) -> Option<&std::path::Path> {
@@ -89,10 +123,29 @@ impl App {
             .filter(|path| path.is_absolute())
     }
 
-    fn show_sidebar_menu(&mut self, target: NavigationTarget, anchor: super::super::Point) {
+    #[cfg(test)]
+    pub(crate) fn show_sidebar_menu_in_text_for_test(&mut self, pane: &str) {
+        self.show_sidebar_menu_with(NavigationTarget::Pane(pane.to_owned()), [10.0, 10.0], true);
+    }
+
+    pub(in crate::app) fn show_sidebar_menu(
+        &mut self,
+        target: NavigationTarget,
+        anchor: super::super::Point,
+    ) {
+        self.show_sidebar_menu_with(target, anchor, false);
+    }
+
+    fn show_sidebar_menu_with(
+        &mut self,
+        target: NavigationTarget,
+        anchor: super::super::Point,
+        in_text: bool,
+    ) {
         use super::panels::{SidebarMenu, SidebarMenuAction::*};
         let colors = self.chrome_colors();
         let mut caption = None;
+        let mut run_id = None;
         let mut current_color = None;
         let tabs_in_titlebar = self.panels.tabs_titlebar;
         let actions = match &target {
@@ -124,11 +177,25 @@ impl App {
             }
             NavigationTarget::Tab(_) => vec![
                 RenameTab,
+                MoveTab,
+                CloseOtherTabs,
+                CloseTab,
                 if tabs_in_titlebar {
                     MoveTabsToSidebar
                 } else {
                     MoveTabsToTitleBar
                 },
+            ],
+            NavigationTarget::Pane(_) if in_text => vec![
+                CopySelection,
+                GiveToAgent,
+                PasteText,
+                FindInPane,
+                SplitPaneRight,
+                SplitPaneDown,
+                MovePaneToTab,
+                ZoomPane,
+                ClosePane,
             ],
             NavigationTarget::Pane(id) => {
                 let mut actions = vec![
@@ -144,6 +211,8 @@ impl App {
                     .is_some_and(|row| row.agent.is_some())
                 {
                     actions.push(HandoffAgent);
+                } else {
+                    actions.push(GiveToAgent);
                 }
                 if self.transfer_host(id).is_some() {
                     actions.push(DownloadFromHost);
@@ -179,12 +248,28 @@ impl App {
                 },
             ],
             NavigationTarget::TabTray => vec![MoveTabsToSidebar],
-            NavigationTarget::Agent(_) => vec![ShowAgentChanges],
+            NavigationTarget::Agent(key) => {
+                run_id = key.strip_prefix("agent:").and_then(|name| {
+                    self.panels
+                        .activity
+                        .agents
+                        .iter()
+                        .find(|agent| agent.name == name)?
+                        .run_id
+                        .clone()
+                });
+                let mut actions = vec![ShowAgentChanges];
+                if run_id.is_some() {
+                    actions.push(ShowAgentRun);
+                }
+                actions
+            }
         };
         self.panels.workspace_menu = Some(SidebarMenu {
             target,
             anchor,
             actions,
+            run_id,
             caption,
             current_color,
         });
@@ -226,25 +311,42 @@ impl App {
             self.sync();
             return;
         }
-        let index = self
-            .panels
-            .navigator
-            .iter()
-            .position(|row| row.target() == target);
-        if index.is_none()
-            && !matches!(&target, NavigationTarget::Pane(id) if self.panels.rows.iter().any(|row| &row.pane == id))
-        {
-            return;
-        }
         let Some(rect) = self.geometry().left_panel else {
             return;
         };
         let layout = self.panels.sidebar_view(rect);
-        let row = layout
-            .rows
-            .iter()
-            .find(|(_, i)| Some(*i) == index)
-            .map_or(layout.header, |(row, _)| *row);
+        let row = if let NavigationTarget::Agent(key) = &target {
+            let Some((_, item)) = self
+                .panels
+                .activity_items()
+                .into_iter()
+                .find(|(id, _)| id == key)
+            else {
+                return;
+            };
+            layout
+                .agents
+                .rows
+                .iter()
+                .find(|(_, candidate)| *candidate == item)
+                .map_or(layout.agents.header, |(row, _)| *row)
+        } else {
+            let index = self
+                .panels
+                .navigator
+                .iter()
+                .position(|row| row.target() == target);
+            if index.is_none()
+                && !matches!(&target, NavigationTarget::Pane(id) if self.panels.rows.iter().any(|row| &row.pane == id))
+            {
+                return;
+            }
+            layout
+                .rows
+                .iter()
+                .find(|(_, i)| Some(*i) == index)
+                .map_or(layout.header, |(row, _)| *row)
+        };
         self.show_sidebar_menu(target, [row[0] + 15.0, row[1] + row[3]]);
         self.menu_lens = true;
         self.sync();
@@ -344,8 +446,37 @@ impl App {
                     }
                 }
                 (ShowAgentChanges, NavigationTarget::Agent(key)) => self.open_agent_changes(&key),
+                (ShowAgentRun, NavigationTarget::Agent(_)) => {
+                    if let Some(id) = menu.run_id {
+                        self.open_run_changes(&id);
+                    }
+                }
                 (RenameTab, NavigationTarget::Tab(id)) => self.rename_tab_at(&id),
                 (RenamePane, NavigationTarget::Pane(id)) => self.rename_pane_at(&id),
+                (MoveTab, NavigationTarget::Tab(id)) => {
+                    self.open_move_picker(crate::app::move_pick::Source::Tab(id));
+                }
+                (CloseTab, NavigationTarget::Tab(id)) => {
+                    self.confirm_action("tab.close", "tab", &id)
+                }
+                (CloseOtherTabs, NavigationTarget::Tab(id)) => {
+                    self.confirm_action("tab.close_others", "tab", &id)
+                }
+                (CopySelection, NavigationTarget::Pane(_)) => {
+                    self.copy_selection(&mut crate::clipboard::RealClipboard)
+                }
+                (PasteText, NavigationTarget::Pane(_)) => self.handle_paste(),
+                (FindInPane, NavigationTarget::Pane(_)) => self.open_find(),
+                (SplitPaneRight, NavigationTarget::Pane(id)) => {
+                    self.activate_pane_control(&id, crate::app::chrome::PaneControl::SplitRight)
+                }
+                (SplitPaneDown, NavigationTarget::Pane(id)) => {
+                    self.activate_pane_control(&id, crate::app::chrome::PaneControl::SplitDown)
+                }
+                (ZoomPane, NavigationTarget::Pane(id)) => {
+                    self.activate_pane_control(&id, crate::app::chrome::PaneControl::Zoom)
+                }
+                (ClosePane, NavigationTarget::Pane(id)) => self.request_pane_close(&id),
                 (MovePaneToTab, NavigationTarget::Pane(id)) => {
                     self.set_overlay(Overlay::Palette);
                     self.start_palette_action(
@@ -370,15 +501,13 @@ impl App {
                 }
                 (ViewObjective, NavigationTarget::Pane(id)) => {
                     let value = self.call("pane.objective.get", json!({"pane":id}));
-                    let objective = value["objective"]
-                        .as_str()
-                        .unwrap_or("No objective retained");
+                    let objective = value["objective"].as_str().unwrap_or("Nothing noted yet");
                     let label = if value["source"] == "assignment" {
                         "Current assignment"
                     } else if value["historical"] == true {
-                        "Objective · historical"
+                        "What it is for · earlier note"
                     } else {
-                        "Objective"
+                        "What it is for"
                     };
                     self.confirm(format!(
                         "{label}: {}",
@@ -388,7 +517,7 @@ impl App {
                 (ClearObjective, NavigationTarget::Pane(id)) => {
                     let result = self.call("pane.objective.clear", json!({"pane":id}));
                     if result.get("error").is_none() {
-                        self.confirm("Objective cleared");
+                        self.confirm("Note cleared");
                     } else {
                         self.note_action_result("pane.objective.clear", &result);
                     }
@@ -401,6 +530,13 @@ impl App {
                     {
                         self.open_cross_folder_handoff(&agent, &id);
                     }
+                }
+                (GiveToAgent, NavigationTarget::Pane(id)) => {
+                    if self.focused != id {
+                        self.terminal_input("pane.focus", json!({"pane": id}));
+                        self.focused = id;
+                    }
+                    self.give_to_agent();
                 }
                 (DownloadFromHost, NavigationTarget::Pane(id)) => self.open_download(&id),
                 (ClearStatus | SnoozeStatus | RestoreStatus, NavigationTarget::Pane(id)) => {
@@ -507,6 +643,11 @@ impl App {
             if self.changes_click(&layout, point) || self.review_click(&layout, point) {
                 return true;
             }
+            if self.click_run_button(&layout, point) {
+                self.force_dirty = true;
+                self.sync();
+                return true;
+            }
             match right_hit(&layout, point, self.panels.run_evidence.is_some()) {
                 Some(RightHit::Tab(RightMode::Changes)) => {
                     self.clear_run_detail_for_context_change();
@@ -533,6 +674,7 @@ impl App {
                 Some(RightHit::RunSegment(index)) => {
                     self.click_run_segment(index);
                 }
+                Some(RightHit::NeedsCard) if self.failed_card_click(layout.card, point) => {}
                 Some(RightHit::NeedsCard) => {
                     self.open_run_attention();
                 }
@@ -547,6 +689,31 @@ impl App {
             self.force_dirty = true;
         }
         false
+    }
+
+    /// A press on one of the Summary's buttons.
+    fn click_run_button(&mut self, layout: &RightLayout, point: super::super::Point) -> bool {
+        let Some(run) = self
+            .panels
+            .run_evidence
+            .as_ref()
+            .filter(|run| run.view == panels::RunView::Now)
+        else {
+            return false;
+        };
+        let summary = now_summary(run, 0);
+        let hit = panels::button_rects(layout.footer, &summary.buttons)
+            .iter()
+            .position(|rect| contains(*rect, point));
+        let Some(hit) = hit else {
+            return false;
+        };
+        if summary.buttons[hit].enabled {
+            self.panels.selected =
+                summary.rows.len() + summary.buttons[..hit].iter().filter(|b| b.enabled).count();
+        }
+        self.press_run_button(summary.buttons[hit].kind);
+        true
     }
 
     /// Takes the person to the pane of the selected Activity row.
@@ -618,7 +785,8 @@ impl App {
         }
     }
 
-    /// Enter or a click on a Summary row: a linked fact opens its view, Details opens or closes.
+    /// Enter or a click on a Summary row: a linked fact opens its view, Details opens or closes,
+    /// an action of the run acts, and the rows after the last one are its buttons.
     pub(super) fn activate_now_row(&mut self, index: usize) -> bool {
         let Some(run) = self
             .panels
@@ -628,15 +796,87 @@ impl App {
         else {
             return false;
         };
-        let Some(row) = now_summary(run, 0).rows.get(index).cloned() else {
+        let summary = now_summary(run, 0);
+        if let Some(button) = summary.button_at(index).map(|at| &summary.buttons[at]) {
+            self.press_run_button(button.kind);
+            return true;
+        }
+        let Some(row) = summary.rows.get(index).cloned() else {
             return false;
         };
         match (row.kind, row.link) {
             (NowRowKind::Toggle, _) => run.details_open = !run.details_open,
+            (NowRowKind::Action(action), _) => match action {
+                RunAction::Export => self.export_selected_run(),
+                RunAction::Pin => self.toggle_selected_run_pin(),
+                RunAction::Prune => self.preview_selected_run_prune(),
+            },
             (_, Some(view)) => self.show_run_view(view),
             _ => return false,
         }
         true
+    }
+
+    /// A screen reader pressing one of the Summary's buttons or a run action under Details.
+    pub(super) fn activate_run_control(&mut self, control: panels::RunControl) -> bool {
+        match control {
+            panels::RunControl::Button(kind) => self.press_run_button(kind),
+            panels::RunControl::Action(RunAction::Export) => self.export_selected_run(),
+            panels::RunControl::Action(RunAction::Pin) => self.toggle_selected_run_pin(),
+            panels::RunControl::Action(RunAction::Prune) => self.preview_selected_run_prune(),
+            _ => return false,
+        }
+        true
+    }
+
+    /// The Summary's buttons: Review opens the run's changes; Ask for a Change writes to the same
+    /// agent through `agent.prompt`, and says why it cannot when the agent is not running.
+    pub(super) fn press_run_button(&mut self, kind: NowButtonKind) {
+        let Some(run) = self.panels.run_evidence.as_ref() else {
+            return;
+        };
+        match kind {
+            NowButtonKind::Review => self.show_run_view(panels::RunView::Changes),
+            NowButtonKind::Ask if run.disposition == "live" && !run.agent.is_empty() => {
+                let (agent, run_id) = (run.agent.clone(), run.run_id.clone());
+                if let Err(reason) = self.agent_runs_this(&agent, &run_id) {
+                    self.failed("Ask for a Change is not possible now", reason.to_string());
+                    return;
+                }
+                // `expected_run` is checked when the text is sent and never reaches Core.
+                self.ask_sidebar_name(
+                    "agent.prompt",
+                    "text",
+                    json!({ "agent": agent, "expected_run": run_id }),
+                    String::new(),
+                );
+            }
+            NowButtonKind::Ask => self.failed(
+                "Ask for a Change is not possible now",
+                "The agent is not running. Start it again to ask it for a change.",
+            ),
+        }
+    }
+
+    /// Whether the agent named `agent` is now working on run `run_id`: a later run of the same
+    /// name is another piece of work, and a request meant for this one must not reach it.
+    pub(in crate::app) fn agent_runs_this<'a>(
+        &self,
+        agent: &'a str,
+        run_id: &str,
+    ) -> Result<(), RunMismatch<'a>> {
+        let current = self
+            .panels
+            .activity
+            .agents
+            .iter()
+            .find(|node| node.name == agent)
+            .and_then(|node| node.run_id.as_deref());
+        match current {
+            Some(current) if current == run_id => Ok(()),
+            Some(_) => Err(RunMismatch::Another(agent)),
+            None => Err(RunMismatch::NotRunning(agent)),
+        }
     }
 
     /// A click on a list row selects it; a second click on the selected row opens it.
@@ -828,7 +1068,7 @@ impl App {
 
     /// A key while a panel has the keyboard. True when the panel used it; Escape hands the
     /// keyboard back to the terminal.
-    pub(in crate::app) fn panel_key(&mut self, key: &WinitKey) -> bool {
+    pub(super) fn panel_key_other(&mut self, key: &WinitKey) -> bool {
         let Some(focus) = self.panels.focus else {
             return false;
         };
@@ -845,7 +1085,22 @@ impl App {
         if !self.panel_unobstructed() {
             return false;
         }
-        if focus == PanelFocus::Right && (self.review_key(key) || self.changes_key(key)) {
+        // Reply and Changes use Left and Right themselves; with Alt they step the run's views.
+        if focus == PanelFocus::Right
+            && self.modifiers.alt_key()
+            && self.panels.run_evidence.is_some()
+            && let WinitKey::Named(named @ (NamedKey::ArrowLeft | NamedKey::ArrowRight)) = key
+        {
+            self.step_run_segment(if *named == NamedKey::ArrowRight {
+                1
+            } else {
+                -1
+            });
+            return true;
+        }
+        if focus == PanelFocus::Right
+            && (self.review_key(key) || self.changes_key(key) || self.failed_card_key(key))
+        {
             return true;
         }
         if focus == PanelFocus::Right
@@ -1190,4 +1445,27 @@ impl App {
     }
 
     // ----------------------------------------------------------- palette
+}
+
+/// Why a request meant for one run of an agent is not sent: the name is now another run's, or
+/// nothing.
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::app) enum RunMismatch<'a> {
+    Another(&'a str),
+    NotRunning(&'a str),
+}
+
+impl std::fmt::Display for RunMismatch<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Another(agent) => write!(
+                f,
+                "{agent} is now working on another run. Open that run to ask it for a change."
+            ),
+            Self::NotRunning(agent) => write!(
+                f,
+                "{agent} is not running this work now. Start it again to ask it for a change."
+            ),
+        }
+    }
 }

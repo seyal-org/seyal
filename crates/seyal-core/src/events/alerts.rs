@@ -328,6 +328,22 @@ pub(crate) fn is_early_approval(ev: &Event) -> bool {
         && ev.data["wait"]["source"] == "reported"
 }
 
+/// Ordinary news from a snoozed agent is quiet until the deadline.
+pub(super) fn is_snoozed_news(rt: &Runtime, ev: &Event) -> bool {
+    if ev.kind != "agent.state"
+        || !matches!(ev.data["state"].as_str(), Some("done" | "failed" | "idle"))
+    {
+        return false;
+    }
+    let (Some(agent), Some(session)) = (ev.data["agent"].as_str(), ev.data["session"].as_str())
+    else {
+        return false;
+    };
+    rt.x_per_of(agent, session, |per| per.snoozed_until)
+        .flatten()
+        .is_some_and(|until| until > now_ms())
+}
+
 /// Called for every event: raises an alert when the policy says someone should hear of it. A
 /// reported approval waits out `APPROVAL_GRACE` first (see `release_due`).
 pub(crate) fn on_event(rt: &Runtime, ev: &Event) {
@@ -457,9 +473,20 @@ fn raise(rt: &Runtime, ev: &Event) {
     let tab = pane
         .as_deref()
         .and_then(|p| rt.model.locked().tab_id_of_pane(p));
+    // An agent that is not in the layout has no pane, as in 1.0.0; the id held for it is the
+    // additive `held_pane`.
+    let held_pane = match (&pane, &session) {
+        (Some(p), Some(s)) if tab.is_none() => {
+            let model = rt.model.locked();
+            (model.reserved_pane(s) == Some(p.as_str())).then(|| p.clone())
+        }
+        _ => None,
+    };
+    let pane = if held_pane.is_some() { None } else { pane };
     let subagents = setting("notify.subagents")
         .and_then(|v| v.as_str().map(String::from))
         .unwrap_or_default();
+    let snoozed = is_snoozed_news(rt, ev);
     forget_past_news(rt);
     let mut st = rt.alerts.locked();
     // News about an agent repeats by agent; each approval request is its own news.
@@ -470,6 +497,8 @@ fn raise(rt: &Runtime, ev: &Event) {
     };
     let hold = if channel == "off" {
         Some("channel_off")
+    } else if snoozed {
+        Some("snoozed")
     } else if agent.as_ref().is_some_and(|a| st.muted.contains(a)) {
         Some("muted")
     } else if parent.is_some() && subagents != "show" {
@@ -530,7 +559,7 @@ fn raise(rt: &Runtime, ev: &Event) {
         "line": line, "reason": reason,
         "request": request, "channel": channel, "sound": sound,
         "delay_ms": setting("notify.delay_ms"), "position": setting("notify.position"),
-        "target": {"agent": agent, "pane": pane, "tab": tab, "session": session},
+        "target": {"agent": agent, "pane": pane, "held_pane": held_pane, "tab": tab, "session": session},
         "tab": tab, "unread": true, "at_ms": now_ms()});
     st.list.push_back(alert.clone());
     while st.list.len() > MAX_ALERTS {

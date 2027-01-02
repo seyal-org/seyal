@@ -193,7 +193,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
         name: "agent.snooze",
         description: "Snooze an agent in the inbox",
         scope: "control",
-        params: "{agent, for_ms}",
+        params: "{agent, for_ms, until_ms?:integer}",
     },
     ActionSpec {
         name: "agent.queue_reply",
@@ -206,6 +206,30 @@ pub(super) const SPECS: &[ActionSpec] = &[
         description: "Queued replies and their delivery status",
         scope: "read",
         params: "{agent}",
+    },
+    ActionSpec {
+        name: "agent.queue_messages",
+        description: "Waiting messages of an agent with their text (yours; a person sees all) and why they wait",
+        scope: "read",
+        params: "{agent, session?}",
+    },
+    ActionSpec {
+        name: "agent.queue_edit",
+        description: "Change the text of a message still waiting for an agent",
+        scope: "input",
+        params: "{agent, id:integer, text, holder?, session?}",
+    },
+    ActionSpec {
+        name: "agent.queue_remove",
+        description: "Remove a waiting message, or take a removal back (undo)",
+        scope: "input",
+        params: "{agent, id:integer, undo?:boolean, session?}",
+    },
+    ActionSpec {
+        name: "agent.queue_send_now",
+        description: "Type a waiting message now, as agent.prompt would; refused while the agent asks, waits for an approval or has ended",
+        scope: "input",
+        params: "{agent, id:integer, holder?, session?}",
     },
     ActionSpec {
         name: "agent.mail_send",

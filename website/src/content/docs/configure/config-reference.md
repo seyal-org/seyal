@@ -30,9 +30,10 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `ui.status_running` | `"#2fa14a"` | Colour for a running command or a successful finish. |
 | `ui.status_failed` | `"#d9453b"` | Colour for a verified failure. |
 | `ui.status_idle` | `"#97a2b6"` | Colour for a verified idle agent. The dark palettes use brighter defaults. A status colour you set applies in both appearances. |
-| `ui.text_size` | `12` | Size of sidebar, tabs and dialogs. Does not change terminal text. |
+| `ui.text_size` | `12` | Size of sidebar, tabs and dialogs. Does not change terminal text. **Not in release 1.0.0:** a value under 12 no longer makes informative text smaller than 12 points. |
+| `ui.zoom_base_font` | `0` | **Not in release 1.0.0.** The terminal font size at which the interface has its normal size, in points. It is `0` until the window first runs after the update; it then records the font size you had at that moment (for example 18), so an earlier choice leaves the interface as it was and only zooming from then on grows both together. Change it to make the interface larger or smaller against the terminal font. |
 | `term.font_family` | `"monospace"` | The font used inside every pane. Needs a monospaced font. |
-| `term.font_size` | `14` | Size of terminal text. |
+| `term.font_size` | `14` | Size of terminal text. **Not in release 1.0.0:** zooming with the keys (`Cmd+=`, `Cmd+-`, `Cmd+0`) above the size the interface started from also grows rows, headers, menus, cards and their click areas (up to twice their size), so the lists stay in step with the terminal. Below that size only the terminal shrinks. A font size you had already chosen before updating does not make the window larger by itself: see `ui.zoom_base_font`. Words that inform are never drawn under 12 points, and names are 13. |
 | `ui.pane_header` | `"minimal"` | One header row in every mode, with **Pane Headers: Folder** (`minimal`), **Pane Headers: Program** (`compact`) and **Pane Headers: Folder and Program** (`detailed`) presets. |
 | `ui.pane_header_lines` | `1` | Rows in each pane header (1 to 3). `1` keeps the folder or program after the title. `2` moves them to a second row. `3` puts the folder on the second row and the program and status on the third, moving up a row when there is no folder to show. The terminal starts below the last row, and the header buttons stay on the first. Set it in the config file only, for example `pane_header_lines = 2` under `[ui]`. |
 | `term.animations` | `true` | Animate panes and popovers. |
@@ -90,7 +91,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `ui.window_inset` | `5` | Margin around the panes so rounded window corners do not clip them. 0 turns it off. |
 | `mux.last_tab_behavior` | `"keep_empty"` | Keep an empty workspace, or end its session. |
 | `mux.close_on_exit` | `"clean"` | Closes a pane when its program exits, for example when you type `exit` at the shell prompt: after any exit (`always`), only after exit code 0 (`clean`), or never (`never`). The last pane closes its tab, and the last tab closes the window. The session ends with the pane, so there is no undo. A workspace whose last pane exits closes too, when another workspace remains. Only a default shell closes this way: agent panes and commands started with their own program (for example `seyalctl run`) stay open. |
-| `mux.undo_close_secs` | `10` | Seconds to keep a closed pane’s session for [undo](/terminal/session-state/) when its tab is still open and unchanged. `0` ends it immediately. |
+| `mux.undo_close_secs` | `10` | Seconds to keep a closed pane’s session for [undo](/terminal/session-state/). `0` ends it immediately. **Not in release 1.0.0.** If a move or tab close removes the original tab, the retained pane can reopen in its own tab. |
 | `mux.zoom_focus` | `"unzoom"` | What focusing another pane does while one is zoomed. |
 | `mux.cwd_inherit` | `"source"` | Where a new split or tab starts: your shell's default, or the folder of the pane it came from. |
 | `layout.autobalance` | `true` | Share space equally after a split, close or move, in every tab (**Keep panes balanced** in Settings; a tab can differ). |
@@ -110,6 +111,8 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `agents.autodetect` | `true` | Notice agents you start in a pane by the program's name. |
 | `agents.auto_tab_cap` | `4` | New agents split the pane until the tab holds this many, then open a tab. 0 never opens one for that reason. |
 | `agents.auto_scheme` | `"longest_side"` | Split the longer side of the focused pane, or follow the tab's own scheme. |
+| `agents.min_pane_columns` | `50` | Minimum width in columns for tool placement after a client reports the tab size. Only a person can change or reset it. If placement cannot meet this size, the agent runs without a pane. **Not in release 1.0.0.** |
+| `agents.min_pane_lines` | `10` | Minimum height in lines for tool placement after a client reports the tab size. Only a person can change or reset it. If placement cannot meet this size, the agent runs without a pane. **Not in release 1.0.0.** |
 | `agents.cross_workspace` | `true` | Allow hand-offs to an explicit working folder outside the sender's recorded run folders. Agent requests need your approval for the exact folder, kind, task text and selected context. |
 | `agents.max_parallel_turns` | `4` | Most tasks one orchestrating agent may have running at once. More needs your approval. |
 | `agents.approval_rules` | `""` | Rules that answer an approval prompt of an agent started below another one, without asking you. A JSON list such as `[{"rule":"my-rule","digest":"…","decision":"approve"}]`. It applies only to a prompt rule whose author marked it `auto` and anchored to the last screen line; `agent.blocked` shows the rule id and its digest. Everything else asks you. Only you can change it; a change in the config file is held until you approve it. |
@@ -118,6 +121,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `agents.spawn_max_depth` | `2` | Deepest spawn tree a tool may create. Deeper needs your approval. |
 | `agent.draft_wait_secs` | `120` | Text queued for an agent waits while you have an unsent draft in its input. After this long the task shows it is waiting for you; nothing is typed meanwhile. |
 | `agent.task_wait_secs` | `600` | How long a task or handover waits for its agent to take the text, and the longest one `agent.await` call. A call can set its own. When it runs out the task shows it timed out; work already started is not stopped. |
+| `agents.failed_turn_grace_secs` | `30` | **Not in release 1.0.0.** Time for a settled terminal-agent failure without a result to recover. The task shows Failed while its dependants wait. Accepts 0 to 86,400 seconds. Set to `0` to end the task immediately. Rate limits keep their attention behavior. |
 | `agent.human_grace_secs` | `3` | Automation waits this long after you last typed. |
 | `budget.run_tokens` | `0` | Token budget (input plus output) for one run. 0 is no budget, the default. Usage an agent does not report is not counted. |
 | `budget.run_enforce` | `"warn"` | When the run budget is reached: `warn`, `ask` before the next start, or `stop` the next start. Running work is never ended. |
@@ -138,7 +142,9 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `notify.sound_done` | `"chime"` | Sound name in Core’s completion, failure and finished-turn alerts. It is passed to the system notifier when set. |
 | `notify.sound_request` | `"ping"` | Sound name in Core’s alerts about blocked agents or pending approvals. The desktop window requests it for system notifications when set. |
 | `notify.subagents` | `"suppress"` | Whether Core creates separate alerts for sub-agents. |
+| `notify.show_words` | `true` | Whether system notifications carry the agent’s name and its question or error. Off, a notification says only “An agent needs you” and names the workspace; several at once become “3 agents need you”. Turn it off before you share your screen. **Not in release 1.0.0.** |
 | `ui.toasts` | `"important"` | Important shows errors, agents that need you or fail, and brief feedback. All adds finished-agent pop-ups. Off hides these pop-ups and prevents the background service from scheduling further agent notifications. Already scheduled notifications can still arrive. An agent that needs input and an approval card still appear. Requests remain in the inbox. |
+| `ui.away_minutes` | `30` | After this many minutes without any input or focus in the window, one card lists what needs you, failed, finished and still runs when you come back (0 to 1440; 0 turns it off). **Not in release 1.0.0.** |
 | `ui.attention_snooze_minutes` | `60` | How long **Snooze** hides a pane's failed, exited or finished status, in minutes (1 to 1440). Set it in the config file only, for example `attention_snooze_minutes = 15` under `[ui]`. The status comes back quietly when the time is up, and at once if the pane shows a new outcome. |
 | `term.bell` | `"visual"` | How a bell from a program is announced: its BEL, or an OSC 9 or OSC 777 notification. |
 
@@ -225,7 +231,7 @@ Environment labels and protected targets. See [Environment labels](/terminal/con
 
 ### Kubernetes
 
-These settings are not shown in the Settings window. See [Kubernetes contexts](/terminal/connecting-machines/#kubernetes-contexts).
+These settings are not shown in the Settings window. See [Kubernetes contexts](/terminal/kubernetes/#kubernetes-contexts).
 
 | Key | Default | Use |
 | --- | --- | --- |

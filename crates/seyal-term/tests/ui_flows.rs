@@ -228,8 +228,9 @@ fn five_workers_write_in_separate_worktrees_across_tabs_and_return_to_shell() {
     steps.extend([
         json!({"key":"Activity"}),
         json!({"wait_ms":350}),
-        json!({"key":"End"}),
-        json!({"key":"Enter"}),
+        // Working agents are listed in the sidebar, not in Activity (E1.1): their story opens
+        // from the sidebar row, which is what this step does.
+        json!({"open_run_of":"release"}),
         json!({"wait_ms":250}),
         json!({"assert_run_view":"now"}),
         json!({"key":"T"}),

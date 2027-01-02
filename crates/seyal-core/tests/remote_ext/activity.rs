@@ -32,7 +32,7 @@ fn each_remote_call_writes_one_record_without_output_or_secrets() {
     let f = ok(
         &r,
         "forward.open",
-        json!({"host_id": h, "direction": "local", "listen_port": 47911, "target_port": 3000}),
+        json!({"host_id": h, "direction": "local", "listen_port": 27911, "target_port": 3000}),
     );
     ok(&r, "forward.close", json!({"forward_id": f["forward_id"]}));
     let all = records(&r, json!({}));
@@ -204,8 +204,8 @@ fn every_recorded_action_writes_exactly_one_record_and_the_store_survives_restar
         ),
         (
             "forward.open",
-            json!({"host_id": h, "direction": "local", "listen_port": 47912, "target_port": 3000}),
-            "-L 47912:127.0.0.1:3000".into(),
+            json!({"host_id": h, "direction": "local", "listen_port": 27912, "target_port": 3000}),
+            "-L 27912:127.0.0.1:3000".into(),
             None,
         ),
         (

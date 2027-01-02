@@ -27,11 +27,12 @@ mod process;
 pub(crate) mod project;
 mod typed_record;
 pub(crate) mod typed_ssh;
+mod workflow_target;
 
 pub(crate) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "panel.state",
-        description: "Rows for panes in workspace and tab order, the focused pane, and activity. Each row may have a foreground process label and a separate lifecycle status with a source. A row's title_source says where its title came from: manual (set by a person), template (expanded from the title template) or none (no title was set; title is then the pane id). An agent on a row carries its kind, stable run and lineage IDs, driver, and the current explicit managed task when available; task attention is included only when Core reports it. If a terminal title contains a recognised spinner or repeats the folder, agent_title carries the cleaned title for the agent row. processes:false skips process-table inspection; by default background processes are included while the sidebar is shown. Each row's attention has class, text, source, inferred, code (an exit code where stated), key and hidden: an outcome (failed, exited, success) with stated evidence has a key that inbox.dismiss, inbox.snooze and inbox.restore take, and new evidence gets a new key; hidden is {until_ms} while cleared (null) or snoozed",
+        description: "Rows for panes in workspace and tab order, the focused pane, and activity. Each row may have a foreground process label and a separate lifecycle status with a source. A row's title_source says where its title came from: manual (set by a person), template (expanded from the title template) or none (no title was set; title is then the pane id). An agent on a row carries its kind, stable run and lineage IDs, driver, and the current explicit managed task when available; task attention is included only when Core reports it. An agent row carries the display label in agent_title and its provenance in agent_title_source (manual or generated). processes:false skips process-table inspection; by default background processes are included while the sidebar is shown. Each row's attention has class, text, source, inferred, code (an exit code where stated), key and hidden: an outcome (failed, exited, success) with stated evidence has a key that inbox.dismiss, inbox.snooze and inbox.restore take, and new evidence gets a new key; hidden is {until_ms} while cleared (null) or snoozed",
         scope: "read",
         params: "{processes?}",
     },
@@ -219,16 +220,27 @@ impl Runtime {
             .iter()
             .map(|(session, m)| (session.clone(), (m.endpoint(), m.host.clone())))
             .collect();
-        let agents = self
+        let mut agents = self
             .call("agent.list", json!({}))
             .ok()
             .and_then(|v| v.as_array().cloned())
             .unwrap_or_default();
+        let approvals = self.panes_awaiting_approval();
+        if !approvals.is_empty() {
+            for agent in &mut agents {
+                let identity = crate::agent::view_pane(agent).zip(agent["session"].as_str());
+                if identity.is_some_and(|(pane, session)| {
+                    approvals.contains(&(pane.to_owned(), session.to_owned()))
+                }) {
+                    agent["approval_pending"] = json!(true);
+                    self.add_agent_state_projection(agent);
+                }
+            }
+        }
         let agents_by_location: HashMap<_, _> = agents
             .iter()
             .filter_map(|a| Some(((a["pane"].as_str()?, a["session"].as_str()?), a)))
             .collect();
-        let approvals = self.panes_awaiting_approval();
         let inspect = a.processes.unwrap_or(true);
         let personal = crate::access::acts_for_person(&crate::access::current());
         let background = a
@@ -305,6 +317,7 @@ impl Runtime {
             }
             let agent = pane_agent.map(|a| {
                 json!({"agent": a["agent"], "kind": a["kind"], "state": a["state"], "source": a["source"],
+                    "state_id": a["state_id"], "state_word": a["state_word"], "state_priority": a["state_priority"],
                     "message": a["reported_message"], "state_secs": a["state_secs"], "wait": a["wait"],
                     "run_id": a["run_id"], "parent_run_id": a["parent_run_id"], "root_run_id": a["root_run_id"],
                     "driver": a["driver"], "current_task": a["current_task"]})
@@ -320,6 +333,10 @@ impl Runtime {
                 && let Some(title) = t["agent_title"].as_str()
             {
                 row["agent_title"] = json!(title);
+                row["agent_title_source"] = t["agent_title_source"].clone();
+                if let Some(task) = t.get("agent_title_task") {
+                    row["agent_title_task"] = task.clone();
+                }
             }
             if let Some(host) = remote_host {
                 // Where this pane runs: the ssh destination it was opened with.
@@ -334,6 +351,14 @@ impl Runtime {
                 .filter(|name| !left || self.label_protected(name))
             {
                 row["environment"] = self.label_view(&name);
+            }
+            // A Kubernetes pane whose place is not known counts as protected until it is.
+            if left
+                && row["environment"]["protected"] != true
+                && self.unknown_place_protection(sid).is_some()
+                && self.protection_on()
+            {
+                row["protected_until_known"] = json!(true);
             }
             if endpoint == "unknown" {
                 // Not known to be this machine: a client must not show or inspect it as local.
@@ -448,6 +473,14 @@ impl Runtime {
                 ) {
                     row["process_status"] = json!(status);
                     row["process_status_source"] = json!(source);
+                    if source == "session_exit" && status == "failed" && row["agent"].is_object() {
+                        crate::agents::task::add_task_state_fields(
+                            &mut row["agent"],
+                            "failed",
+                            false,
+                            None,
+                        );
+                    }
                 }
             }
             let status = row["process_status"]
@@ -523,7 +556,6 @@ impl Runtime {
         }
         let focused = rows.iter().find(|r| r["focused"] == true).cloned();
         // The places noted above are part of this reading, not the next one.
-        let mut agents = agents;
         for agent in &mut agents {
             let places = self.agent_places(
                 agent["agent"].as_str().unwrap_or(""),
@@ -533,7 +565,8 @@ impl Runtime {
                 agent.extend(places);
             }
         }
-        let activity = self.activity_view_with_table(&agents, background.then_some(table));
+        let mut activity = self.activity_view_with_table(&agents, background.then_some(table));
+        self.add_panel_tasks(&mut activity, &agents);
         self.remember_typed_ssh(&fronts);
         Ok(json!({"tab": tab, "focused": focused, "rows": rows, "activity": activity}))
     }

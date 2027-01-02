@@ -11,6 +11,8 @@ fn accessible_test_pane(screen: Screen) -> AccessiblePane {
         title: "Shell".into(),
         tab: "Terminal".into(),
         process_description: None,
+        pager: None,
+        place_menu: false,
     }
 }
 
@@ -163,7 +165,7 @@ fn tabs_are_a_tab_list_with_selection_and_the_pane_states_its_place_focus_zoom_a
             key: "t1".into(),
             label: "work".into(),
             selected: true,
-            status: Some("Needs input".into()),
+            status: Some("Needs you".into()),
         },
         AccessibleTab {
             key: "t2".into(),
@@ -210,7 +212,7 @@ fn tabs_are_a_tab_list_with_selection_and_the_pane_states_its_place_focus_zoom_a
     assert_eq!(
         found,
         [
-            (Role::Tab, "work", Some(true), Some("Needs input")),
+            (Role::Tab, "work", Some(true), Some("Needs you")),
             (Role::Tab, "notes", Some(false), None)
         ]
     );
@@ -519,7 +521,7 @@ fn a_tab_row_names_its_program_and_status_in_words() {
     assert!(
         nav.rows
             .iter()
-            .any(|(_, text, _)| text == "Tab Jobs, claude, Needs input"),
+            .any(|(_, text, _)| text == "Tab Jobs, claude, Needs you"),
         "{:?}",
         nav.rows
     );
@@ -815,6 +817,7 @@ fn every_accessibility_id_base_is_distinct_and_leaves_room_for_its_rows() {
         ("inbox", A11Y_INBOX, 4 * 64 + 8),
         ("confirmation body", A11Y_CONFIRM_BODY, 0x1000),
         ("palette form", A11Y_FORM, 0x1_0000),
+        ("away card", super::away::A11Y_AWAY, 0x200),
     ];
     for (i, (a, base_a, room_a)) in bases.iter().enumerate() {
         for (b, base_b, room_b) in &bases[i + 1..] {
@@ -1225,4 +1228,85 @@ fn what_a_form_draws_beside_its_fields_is_spoken() {
     ] {
         assert!(said.contains(drawn), "{drawn}: {said}");
     }
+}
+
+#[test]
+fn the_agent_pager_arrows_are_labelled_buttons_that_map_back_to_their_pane() {
+    let mut pane = accessible_test_pane(Screen::default());
+    pane.pager = Some([[200.0, 24.0, 18.0, 18.0], [260.0, 24.0, 18.0, 18.0]]);
+    let mut ids = AccessibilityIds::default();
+    let update = accessibility_tree(
+        &mut ids,
+        &[pane],
+        "pane-1",
+        2.0,
+        AccessibleOverlay::None,
+        "",
+        AccessibleLists {
+            panels: &[],
+            tabs: &[],
+        },
+    );
+    let arrows: Vec<_> = update
+        .nodes
+        .iter()
+        .filter(|(id, _)| ids.pager_control(*id).is_some())
+        .collect();
+    assert_eq!(arrows.len(), 2);
+    for (id, button) in arrows {
+        assert_eq!(button.role(), Role::Button);
+        assert!(button.supports_action(Action::Click));
+        let (pane, forward) = ids.pager_control(*id).unwrap();
+        assert_eq!(pane, "pane-1");
+        let label = button.label().unwrap();
+        assert_eq!(
+            label,
+            if forward {
+                "Show next agent"
+            } else {
+                "Show previous agent"
+            }
+        );
+    }
+}
+
+#[test]
+fn a_panes_place_is_a_button_a_screen_reader_can_press_to_open_its_menu() {
+    let mut ids = AccessibilityIds::default();
+    let mut pane = accessible_test_pane(Screen::default());
+    let build = |ids: &mut AccessibilityIds, pane: AccessiblePane| {
+        accessibility_tree(
+            ids,
+            &[pane],
+            "pane-1",
+            2.0,
+            AccessibleOverlay::None,
+            "",
+            AccessibleLists {
+                panels: &[],
+                tabs: &[],
+            },
+        )
+    };
+    let none = build(&mut ids, accessible_test_pane(Screen::default()));
+    assert!(
+        none.nodes
+            .iter()
+            .all(|(id, _)| ids.pane_place(*id).is_none()),
+        "a pane without a place menu has no such button"
+    );
+    pane.place_menu = true;
+    let tree = build(&mut ids, pane);
+    let (id, button) = tree
+        .nodes
+        .iter()
+        .find(|(id, _)| ids.pane_place(*id).is_some())
+        .expect("the place button");
+    assert_eq!(ids.pane_place(*id), Some("pane-1"));
+    assert_eq!(button.role(), Role::Button);
+    assert_eq!(button.label(), Some("Change cluster or namespace"));
+    assert!(button.supports_action(Action::Click));
+    // It is not taken for one of the header's controls, and is a child of its pane.
+    assert_eq!(ids.pane_control(*id), None);
+    assert!(tree.nodes[1].1.children().contains(id));
 }

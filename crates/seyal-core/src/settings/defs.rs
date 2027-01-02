@@ -159,6 +159,12 @@ pub const DEFS: &[Def] = &[
         description: "Text size of interface text (sidebar, tabs, popovers) in points",
     },
     Def {
+        key: "ui.zoom_base_font",
+        kind: Kind::Int(0, 72),
+        default: || json!(0),
+        description: "The terminal font size at which the interface has its normal size, in points. 0 until the window first runs; it then records the font size of that moment, so an earlier font choice does not enlarge the interface and zooming from then on changes both",
+    },
+    Def {
         key: "ui.appearance",
         kind: Kind::Choice(&["system", "light", "dark"]),
         default: || json!("system"),
@@ -315,6 +321,12 @@ pub const DEFS: &[Def] = &[
         description: "How long Snooze hides a pane's failed, exited or finished status, in minutes. It comes back quietly when the time is up, and at once if the pane shows a new outcome",
     },
     Def {
+        key: "ui.away_minutes",
+        kind: Kind::Int(0, 1440),
+        default: || json!(30),
+        description: "After this many minutes without any input or focus in the window, one card lists what needs you, failed, finished and still runs when you come back, in minutes. 0 turns it off",
+    },
+    Def {
         key: "ui.pane_padding",
         kind: Kind::Int(0, 24),
         default: || json!(18),
@@ -367,6 +379,18 @@ pub const DEFS: &[Def] = &[
         kind: Kind::Choice(&["longest_side", "tab"]),
         default: || json!("longest_side"),
         description: "Where an auto-placed agent splits: the longer side of the focused pane (a grid), or the tab's own insertion scheme",
+    },
+    Def {
+        key: "agents.min_pane_columns",
+        kind: Kind::Int(1, 500),
+        default: || json!(50),
+        description: "Minimum width in columns for tool placement after a client reports the tab size",
+    },
+    Def {
+        key: "agents.min_pane_lines",
+        kind: Kind::Int(1, 200),
+        default: || json!(10),
+        description: "Minimum height in lines for tool placement after a client reports the tab size",
     },
     Def {
         key: "agents.spawn_max_children",
@@ -842,6 +866,12 @@ pub const DEFS: &[Def] = &[
         description: "Flag a working run after this long without new activity. No action is taken on its behalf.",
     },
     Def {
+        key: "agents.failed_turn_grace_secs",
+        kind: Kind::Int(0, 86_400),
+        default: || json!(30),
+        description: "How long a settled terminal-agent failure without a result can recover before its task ends as failed. Zero ends it immediately.",
+    },
+    Def {
         key: "agent.report_ttl_secs",
         kind: Kind::Int(5, 86_400),
         default: || json!(120),
@@ -960,6 +990,12 @@ pub const DEFS: &[Def] = &[
         kind: Kind::Choice(&["top_right", "top_left", "bottom_right", "bottom_left"]),
         default: || json!("top_right"),
         description: "Corner where in-app alerts appear",
+    },
+    Def {
+        key: "notify.show_words",
+        kind: Kind::Bool,
+        default: || json!(true),
+        description: "Show agent names and questions in system notifications (off: only the workspace)",
     },
     Def {
         key: "notify.sound_done",

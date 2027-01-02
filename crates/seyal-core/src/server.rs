@@ -592,7 +592,19 @@ fn same_user(conn: &UnixStream) -> bool {
     ok
 }
 
+/// A stream socket on macOS holds 8 KiB in flight by default, so a reply of about that size (the
+/// `core.info` one is) needs the reader to run between two halves of the write: about 3 us more
+/// per call. 64 KiB covers every ordinary reply; larger ones (listings) are still written in
+/// pieces, and the write deadline of `Deadline` applies as before.
+#[cfg(target_os = "macos")]
+fn widen_send_buffer(conn: &UnixStream) {
+    const SEND_BUFFER: usize = 64 * 1024;
+    let _ = nix::sys::socket::setsockopt(conn, nix::sys::socket::sockopt::SndBuf, &SEND_BUFFER);
+}
+
 fn handle(rt: Arc<Runtime>, mut conn: UnixStream, g: Arc<Gauges>) -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    widen_send_buffer(&conn);
     static CLIENTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let id = format!(
         "c{}",
@@ -611,6 +623,7 @@ fn handle(rt: Arc<Runtime>, mut conn: UnixStream, g: Arc<Gauges>) -> std::io::Re
     let r = handle_inner(&rt, &mut conn, id.clone(), &g);
     // Whatever the peer left half-uploaded goes with it.
     crate::bulk::drop_owner(&rt, &id);
+    rt.release_layout_previews(&id);
     // A window that ends while showing a tab must not mute that tab's alerts for good (#536).
     crate::events::alerts::forget_connection(&rt, &id);
     let why = match &r {
@@ -633,7 +646,7 @@ fn handle_inner(
         crate::platform::process::start_identity(pid)
             .map(|start| crate::runtime::state::SocketPeer { pid, start })
     });
-    let origin = crate::pane_peer::classify(rt, peer_pid);
+    let origin = rt.classify_socket_peer(peer_pid);
     let mut acc = Access {
         caller: origin.as_ref().map_or_else(Caller::full, capped_caller),
         token: None,

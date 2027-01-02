@@ -108,3 +108,41 @@ fn keep_mac_awake_in_the_menu_asks_core_for_an_explicit_state_and_follows_the_an
     let status = app.rt.call("power.status", json!({})).unwrap();
     assert_eq!(status["on"], false);
 }
+
+#[test]
+fn the_dock_number_is_the_bells_number_from_the_same_count() {
+    let mut app = app();
+    app.refresh_menu();
+    assert_eq!(dock::shown(), None, "nothing needs you, no number");
+    let mut ids = Vec::new();
+    for i in 0..3 {
+        let made = app
+            .rt
+            .call(
+                "request.create",
+                json!({"kind": "approve", "title": format!("r{i}"), "detail": "d"}),
+            )
+            .unwrap();
+        ids.push(made["id"].as_str().unwrap().to_owned());
+    }
+    app.refresh_pending();
+    app.refresh_menu();
+    assert_eq!(app.attention_count(), 3);
+    assert_eq!(dock::shown().as_deref(), Some("3"));
+    // An answer given anywhere lowers both.
+    app.rt
+        .call("request.answer", json!({"id": ids[0], "approve": false}))
+        .unwrap();
+    app.refresh_pending();
+    app.refresh_menu();
+    assert_eq!(dock::shown(), dock::label(app.attention_count()));
+    assert_eq!(dock::shown().as_deref(), Some("2"));
+    for id in &ids[1..] {
+        app.rt
+            .call("request.answer", json!({"id": id, "approve": false}))
+            .unwrap();
+    }
+    app.refresh_pending();
+    app.refresh_menu();
+    assert_eq!(dock::shown(), None);
+}

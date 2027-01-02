@@ -20,6 +20,12 @@ pub(super) struct Choice {
     pub badge: Option<String>,
     /// Cannot be picked; the reason is in `detail`.
     pub disabled: bool,
+    /// Parameter value for a labeled choice whose wire type is not a string.
+    pub parameter: Option<Value>,
+    /// Quiet until a wall-clock instant, regardless of dispatch delay.
+    pub until: Option<std::time::SystemTime>,
+    /// An optional swatch shown beside the choice's name.
+    pub swatch: Option<super::gpu::UiColor>,
 }
 
 impl Choice {
@@ -30,7 +36,21 @@ impl Choice {
             detail: None,
             badge: None,
             disabled: false,
+            parameter: None,
+            until: None,
+            swatch: None,
         }
+    }
+
+    pub(super) fn available(&self) -> bool {
+        !self.disabled
+            && self
+                .until
+                .is_none_or(|until| until > std::time::SystemTime::now())
+    }
+
+    fn parameter(&self) -> Value {
+        self.parameter.clone().unwrap_or_else(|| json!(self.value))
     }
 }
 
@@ -84,6 +104,7 @@ pub(super) struct Field {
     history_of: u64,
     /// How far a long single line is scrolled (read and kept by the drawing, hence the cell).
     pub scroll: std::cell::Cell<f32>,
+    pub scroll_start: std::cell::Cell<usize>,
     pub on: bool,
     /// Selected option of a choice or picker.
     pub index: usize,
@@ -102,6 +123,8 @@ pub(super) struct Field {
     pub browsing: bool,
     /// What the parameter refers to (`layout`, `agent`, `tab`, ...), as Core declares it.
     pub kind: Option<String>,
+    /// Shown and selectable, never edited (the lines a card will send).
+    pub read_only: bool,
 }
 
 impl Field {
@@ -119,6 +142,7 @@ impl Field {
             history: History::default(),
             history_of: 0,
             scroll: std::cell::Cell::new(0.0),
+            scroll_start: std::cell::Cell::new(0),
             on: false,
             index: 0,
             unset: false,
@@ -128,6 +152,7 @@ impl Field {
             must_be_on: false,
             window: std::cell::Cell::new(0),
             browsing: false,
+            read_only: false,
         }
     }
 
@@ -139,14 +164,15 @@ impl Field {
     }
 
     pub(super) fn accepts_text(&self) -> bool {
-        matches!(
-            self.control,
-            Control::Text
-                | Control::Multiline { .. }
-                | Control::Number { .. }
-                | Control::Folder
-                | Control::Repository(_)
-        )
+        !self.read_only
+            && matches!(
+                self.control,
+                Control::Text
+                    | Control::Multiline { .. }
+                    | Control::Number { .. }
+                    | Control::Folder
+                    | Control::Repository(_)
+            )
     }
 
     pub(super) fn caret(&self) -> usize {
@@ -234,7 +260,7 @@ impl Field {
     pub(super) fn picked(&self) -> Option<&Choice> {
         self.options()
             .get(self.index)
-            .filter(|c| !c.disabled && !self.unset)
+            .filter(|c| c.available() && !self.unset)
     }
 }
 
@@ -292,6 +318,8 @@ pub(super) enum Kind {
     },
     /// A person-reviewed handoff to a newly started agent in another folder.
     Handover,
+    /// Gives selected text or a command's output to an agent (`app/give_agent.rs`).
+    Give(Box<super::give_agent::Give>),
     /// Removes a worktree: its `name` choices follow the chosen repository. Each entry is a
     /// repository path and the worktrees Core reported for it.
     RemoveWorktree { by_repo: Vec<(String, Vec<Choice>)> },
@@ -304,6 +332,8 @@ pub(super) enum Kind {
     /// Sends review comments to a running agent (`review_flow.rs`).
     /// The sentence that saves a port forward (`cx/forward_form.rs`).
     Forward(Box<super::cx::forward_form::Sheet>),
+    /// Edits a message waiting for an agent (`app/waiting.rs`).
+    Waiting(Box<super::waiting::Edit>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -518,6 +548,9 @@ impl Form {
         if let Kind::Forward(sheet) = &mut self.kind {
             sheet.plain = plain;
         }
+        if let Kind::Give(give) = &mut self.kind {
+            give.now = plain;
+        }
     }
 
     fn folder_at_focus(&self) -> bool {
@@ -585,6 +618,7 @@ impl Form {
             FormKey::Enter
                 if self.focus < self.fields.len()
                     && matches!(self.fields[self.focus].control, Control::Multiline { .. })
+                    && self.fields[self.focus].accepts_text()
                     && !self.on_choose =>
             {
                 let at = self.focus;
@@ -921,6 +955,9 @@ impl Form {
         if matches!(self.kind, Kind::Forward(_)) {
             super::cx::forward_form::changed(self, at);
         }
+        if matches!(self.kind, Kind::Give(_)) {
+            super::give_agent::changed(self);
+        }
         if let Kind::StartAgent { .. } = self.kind {
             match self.fields.get(at).map(|f| f.key.as_str()) {
                 Some("kind") => super::agent_form::agent_changed(self),
@@ -962,6 +999,7 @@ impl Form {
         {
             field.on = !field.on;
             self.focus_field(at);
+            self.field_changed(at);
         }
     }
 
@@ -1054,10 +1092,62 @@ impl Form {
             }
             ok = false;
         }
+        if ok {
+            ok = self.check_alternatives();
+        }
         if !ok && let Some(i) = self.fields.iter().position(|f| f.error.is_some()) {
             self.focus = i;
         }
         ok
+    }
+
+    /// Whether `key` has a value: typed in its field or decided in the preset.
+    fn has_value(&self, key: &str) -> bool {
+        let decided = self
+            .preset
+            .get(key)
+            .is_some_and(|v| !v.is_null() && v.as_str() != Some(""));
+        decided
+            || self.fields.iter().any(|f| {
+                f.key == key
+                    && match &f.control {
+                        Control::Choice(_) | Control::Pick(_) => f.picked().is_some(),
+                        Control::Toggle | Control::Value => false,
+                        _ => !is_blank(&f.text),
+                    }
+            })
+    }
+
+    /// Values that only make sense together, said in plain words: a pod logs take a pod or a
+    /// label selector (one of them), and a forward needs a target port unless it is dynamic.
+    fn check_alternatives(&mut self) -> bool {
+        let (key, message) = match self.action.as_str() {
+            "kube.logs_pane" => match (self.has_value("pod"), self.has_value("selector")) {
+                (false, false) => ("pod", "Give a pod or a label selector."),
+                (true, true) => ("pod", "Give a pod or a label selector, not both."),
+                _ => return true,
+            },
+            "forward.open" => {
+                let dynamic = self.preset.get("direction").and_then(Value::as_str)
+                    == Some("dynamic")
+                    || self.fields.iter().any(|f| {
+                        f.key == "direction" && f.picked().is_some_and(|c| c.value == "dynamic")
+                    });
+                if dynamic || self.has_value("target_port") || self.has_value("rule_id") {
+                    return true;
+                }
+                (
+                    "target_port",
+                    "Enter the target port, or choose a dynamic forward.",
+                )
+            }
+            _ => return true,
+        };
+        match self.fields.iter_mut().find(|f| f.key == key) {
+            Some(field) => field.error = Some(message.into()),
+            None => return true,
+        }
+        false
     }
 
     /// Whether Run is available: nothing blocks the form and every consent is given.
@@ -1134,7 +1224,16 @@ impl Form {
         for field in &self.fields {
             let value = match &field.control {
                 Control::Toggle => Some(json!(field.on)),
-                Control::Choice(_) | Control::Pick(_) => field.picked().map(|c| json!(c.value)),
+                Control::Choice(_) | Control::Pick(_) => field.picked().map(|choice| {
+                    if let Some(until) = choice.until {
+                        let timestamp = until
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default();
+                        out.insert("until_ms".into(), json!(timestamp.as_millis() as u64));
+                        return json!(0);
+                    }
+                    choice.parameter()
+                }),
                 Control::Number { integer, .. } => field
                     .text
                     .trim()

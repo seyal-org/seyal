@@ -191,6 +191,14 @@ impl FrameClass {
 /// Methods whose reply is metadata (a listing, a layout, an event batch): bigger than a control
 /// reply, still bounded.
 const METADATA_METHODS: &[&str] = &[
+    // Up to 32 waiting messages of 4096 bytes each.
+    "agent.queue_messages",
+    "workflow.get",
+    "workflow.check",
+    "workflow.import",
+    "workflow.run",
+    "workflow.resume",
+    "workflow.runs",
     "run.get",
     "run.reply",
     "run.timeline",
@@ -214,6 +222,7 @@ const METADATA_METHODS: &[&str] = &[
     "agent.rollup",
     "agent.reply",
     "session.find",
+    "session.command_results",
     "pane.multi_search",
     "skill.get",
     "fan.compare",
@@ -258,6 +267,7 @@ const SCREEN_METHODS: &[&str] = &[
     "screen.sync",
     "screen.image",
     "session.screen",
+    "session.copy_command",
     "session.read",
     "agent.read",
     "pane.capture",

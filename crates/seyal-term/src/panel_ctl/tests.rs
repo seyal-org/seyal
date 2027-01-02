@@ -554,7 +554,16 @@ fn a_tab_menu_offers_to_move_the_tabs_and_the_workspace_menu_has_a_swatch_row() 
     let mut app = sidebar_app();
     let tab = app.tab.clone();
     app.sidebar_menu_for_target(NavigationTarget::Tab(tab));
-    assert_eq!(menu_actions(&app), [RenameTab, MoveTabsToTitleBar]);
+    assert_eq!(
+        menu_actions(&app),
+        [
+            RenameTab,
+            MoveTab,
+            CloseOtherTabs,
+            CloseTab,
+            MoveTabsToTitleBar
+        ]
+    );
     app.finish_workspace_menu(None);
     let workspace = app.workspace.clone();
     app.sidebar_menu_for_target(NavigationTarget::Workspace(workspace.clone()));
@@ -740,15 +749,28 @@ fn show_changes_on_an_agent_row_lists_its_repositories_and_escape_goes_back() {
     use crate::app::panels::{AgentNode, SidebarMenuAction::ShowAgentChanges};
     let mut app = sidebar_app();
     app.panels.activity.agents.push(AgentNode {
+        session: None,
+        run_id: None,
+        owned_tasks: None,
         name: "fixer".into(),
         title: "Fixer".into(),
         named: true,
         kind: None,
         depth: 0,
+        state_secs: None,
+        state_since_ms: None,
         message: None,
         dot: crate::app::agent_ui::Dot::Working,
+        has_projection: false,
+        projection: None,
         parent: None,
         place: None,
+        home: None,
+        home_repo: None,
+        home_branch: None,
+        current_dir: None,
+        repos: vec![],
+        exited: false,
         subagents: vec![],
         unseen: false,
     });
@@ -920,7 +942,36 @@ fn a_confirmed_folder_is_carried_for_a_pane_that_is_not_trusted() {
 #[path = "tests/run.rs"]
 mod run;
 
+#[path = "tests/run_story.rs"]
+mod run_story;
 #[path = "tests/run_summary.rs"]
 mod run_summary;
 #[path = "tests/run_timing.rs"]
 mod run_timing;
+
+#[test]
+fn after_a_restart_the_right_panel_still_gives_way_before_the_sidebar() {
+    let mut app = sidebar_app();
+    app.viewport_size = (760, 520);
+    // As at a start: nothing read yet.
+    app.panels.pref_read = false;
+    app.panels.right_first = false;
+    app.panels.pref = RightPref::Hidden;
+    let mut values: HashMap<&'static str, Value> = HashMap::new();
+    values.insert("ui.sidebar", json!("full"));
+    values.insert("ui.right_panel", json!("changes"));
+    // The first read after the start is the saved choice.
+    app.apply_panel_settings(&values);
+    assert!(
+        !app.panels.right_first,
+        "a saved panel is not a request of this session"
+    );
+    let plan = app.panel_plan();
+    assert!(plan.left > 0.0 || plan.rail, "the sidebar is kept");
+    // Opening it in this session is a request: it wins.
+    values.insert("ui.right_panel", json!("hidden"));
+    app.apply_panel_settings(&values);
+    values.insert("ui.right_panel", json!("activity"));
+    app.apply_panel_settings(&values);
+    assert!(app.panels.right_first);
+}

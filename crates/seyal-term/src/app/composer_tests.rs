@@ -701,6 +701,16 @@ fn the_input_methods_candidates_sit_at_the_boxs_caret_and_after_its_unfinished_t
         app.panels.review.preedit = "にほん".into();
         let composing = app.ime_area(Some(CURSOR)).expect("somewhere");
         assert!(composing[0] > area[0], "{composing:?} {area:?}");
+        let composer = app.panels.review.composer.as_mut().unwrap();
+        composer
+            .editor
+            .apply(crate::app::text_edit::EditCommand::Extend(
+                crate::app::text_edit::Motion::CharLeft,
+            ));
+        assert_eq!(
+            composer.shown("にほん"),
+            ("aにほん".into(), "aにほん".len())
+        );
         app.panels.review.preedit.clear();
         app.composer_text("\n\n");
         assert!(app.ime_area(None).expect("also with no cursor")[1] > area[1]);
@@ -726,6 +736,13 @@ fn the_input_methods_candidates_sit_at_the_sheets_caret() {
             "view={view} {area:?} {text:?}"
         );
         assert!(area[0] > f64::from(text[0]), "after the text");
+        let sheet = app.panels.review.sheet.as_mut().unwrap();
+        sheet
+            .message
+            .apply(crate::app::text_edit::EditCommand::Extend(
+                crate::app::text_edit::Motion::CharLeft,
+            ));
+        assert_eq!(sheet.shown("は"), ("hellは".into(), "hellは".len()));
     }
 }
 

@@ -39,6 +39,60 @@ const NEAR: usize = 5;
 /// Every one is an explicit person's action except `host.status`, which runs no remote command.
 const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
     (
+        "form_build.rs",
+        "forward.open",
+        1,
+        "a saved rule asks for no direction or ports in the forward form (calls nothing itself)",
+    ),
+    (
+        "form.rs",
+        "forward.open",
+        1,
+        "checks the fields of a submitted forward form (calls nothing itself)",
+    ),
+    (
+        "palette_here.rs",
+        "forward.open",
+        2,
+        "a palette row of this place: it runs only when the person chooses it, calls nothing itself",
+    ),
+    (
+        "palette_here.rs",
+        "host.check",
+        1,
+        "a palette row of this place: it runs only when the person chooses it, calls nothing itself",
+    ),
+    (
+        "palette_here.rs",
+        "host.connect",
+        1,
+        "a palette row of this place: it runs only when the person chooses it, calls nothing itself",
+    ),
+    (
+        "palette_here.rs",
+        "host.copy_from",
+        1,
+        "a palette row of this place: it runs only when the person chooses it, calls nothing itself",
+    ),
+    (
+        "palette_here.rs",
+        "host.copy_to",
+        1,
+        "a palette row of this place: it runs only when the person chooses it, calls nothing itself",
+    ),
+    (
+        "palette_here.rs",
+        "host.disconnect",
+        1,
+        "a palette row of this place: it runs only when the person chooses it, calls nothing itself",
+    ),
+    (
+        "palette_here.rs",
+        "host.import_ssh_config",
+        1,
+        "a palette row of this place: it runs only when the person chooses it, calls nothing itself",
+    ),
+    (
         "app/commands.rs",
         "host.copy_from",
         1,
@@ -263,8 +317,8 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
     (
         "cx/pages.rs",
         "token.revoke",
-        3,
-        "Stop Access pressed, then the card's own button; and the answer's handling; a third names its reply to say which panes were kept (calls nothing)",
+        2,
+        "handling the answer and saying which panes were kept (calls nothing)",
     ),
     (
         "cx/pages_read.rs",
@@ -289,6 +343,12 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         "host.connect",
         3,
         "a switch pressed on a host that is not connected: asked once, its guard released by the answer",
+    ),
+    (
+        "cx/pages_stop.rs",
+        "token.revoke",
+        1,
+        "Stop Access pressed, then the confirmation card's own button",
     ),
     (
         "cx/pages_wait.rs",
@@ -561,6 +621,12 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         "the same for a typed host (calls nothing)",
     ),
     (
+        "recently_closed/mod.rs",
+        "closed.reopen",
+        1,
+        "Return or click on a closed item or the reopen-last shortcut; a person confirms reconnecting any ended saved host",
+    ),
+    (
         "transfer.rs",
         "host.copy_from",
         4,
@@ -617,13 +683,18 @@ fn is_signature(code: &str) -> bool {
 const CORE_LITERALS: &[(&str, usize, &str)] = &[
     (
         "src/access.rs",
-        22,
+        23,
         "target and scope tables, and the forward's own host (HNC-08)",
     ),
     (
-        "src/agents/mod.rs",
+        "src/agents/extension_actions.rs",
         2,
         "delegates: agent.list/agent.get with host_id",
+    ),
+    (
+        "src/approvals.rs",
+        2,
+        "single-use approval for the exact closed item; the names whose approval survives a refusal for size",
     ),
     (
         "src/grant_work.rs",
@@ -638,15 +709,15 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
     ),
     (
         "src/policy.rs",
-        4,
+        5,
         "dispatch rule for remote.open_session, remote.open_typed and remote.reopen_session",
     ),
     (
         "src/policy_retry.rs",
-        48,
+        50,
         "idempotency and cancellation tables",
     ),
-    ("src/policy_table.rs", 43, "effect and sensitivity tables"),
+    ("src/policy_table.rs", 44, "effect and sensitivity tables"),
     ("src/presentation.rs", 1, "action description"),
     ("src/profiles.rs", 6, "grant profile data"),
     (
@@ -685,11 +756,23 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
         1,
         "sshkey.list dispatch (its ssh -G runs carry the census marker)",
     ),
+    (
+        "src/runtime/closed_items.rs",
+        2,
+        "availability and approval checks",
+    ),
+    ("src/runtime/closed_restore.rs", 2, "layout events"),
+    (
+        "src/runtime/edit_history/layout.rs",
+        1,
+        "delegates: undo of a close",
+    ),
     ("src/runtime/sessions.rs", 2, "event payloads"),
+    ("src/runtime/specs/layout.rs", 1, "action spec"),
     ("src/runtime/specs/tools.rs", 4, "action specs"),
     (
         "src/untargeted.rs",
-        4,
+        5,
         "untargeted action list (`forward.close` is targeted by its forward's host, HNC-08)",
     ),
     ("src/work/flow.rs", 1, "delegates: files.* with host_id"),

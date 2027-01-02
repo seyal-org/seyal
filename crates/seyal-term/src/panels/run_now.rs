@@ -3,6 +3,8 @@
 //! touches the window, so every wording rule is unit-tested. The drawing is in `right/run_evidence.rs`.
 
 use super::activity::RunState;
+use super::right::activity_groups::{duration_words, files_words, kind_words};
+use super::right::local_time::local;
 use super::{RunEvidence, RunView, plain};
 use crate::app::appearance::Status;
 
@@ -102,6 +104,15 @@ pub(in crate::app) struct NeedsYou {
     pub hint: Option<&'static str>,
 }
 
+/// What a run's Details offer to do with the whole run. Each is also a key that works anywhere in
+/// the run's views: `E`, Space and Delete.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum RunAction {
+    Export,
+    Pin,
+    Prune,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum NowRowKind {
     Fact,
@@ -109,6 +120,33 @@ pub(in crate::app) enum NowRowKind {
     Toggle,
     /// A low-level line shown once Details is open.
     Detail,
+    /// An action on the whole run, shown once Details is open.
+    Action(RunAction),
+}
+
+/// A button under the Summary's rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum NowButtonKind {
+    /// Opens the run's Git changes.
+    Review,
+    /// Writes a request to the same agent.
+    Ask,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::app) struct NowButton {
+    pub kind: NowButtonKind,
+    pub label: String,
+    pub primary: bool,
+    /// False when it cannot work now; pressing it says why.
+    pub enabled: bool,
+}
+
+/// A paragraph of the run's story: what it was asked, what it answered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::app) struct StoryBlock {
+    pub heading: &'static str,
+    pub text: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -131,11 +169,33 @@ pub(in crate::app) struct NowSummary {
     pub nothing_note: Option<String>,
     pub rows: Vec<NowRow>,
     pub details_open: bool,
-    /// The keys that act on the whole run, shown under the rows.
-    pub footer: &'static str,
+    /// What it was asked and what it answered, when Core kept the words.
+    pub story: Vec<StoryBlock>,
+    /// Said instead of the story when the run had turns but their words were not kept.
+    pub story_note: Option<String>,
+    pub buttons: Vec<NowButton>,
 }
 
-pub(in crate::app) const FOOTER: &str = "E export \u{b7} Space pin \u{b7} Delete prune";
+impl NowSummary {
+    /// How many rows the keyboard reaches: the list, then each button that can be pressed.
+    pub(in crate::app) fn selectable(&self) -> usize {
+        self.rows.len() + self.buttons.iter().filter(|button| button.enabled).count()
+    }
+
+    /// The button the keyboard selection `selected` stands for, as an index into `buttons`.
+    pub(in crate::app) fn button_at(&self, selected: usize) -> Option<usize> {
+        let at = selected.checked_sub(self.rows.len())?;
+        self.buttons
+            .iter()
+            .enumerate()
+            .filter(|(_, button)| button.enabled)
+            .nth(at)
+            .map(|(index, _)| index)
+    }
+}
+
+/// The words under the Details row: what opening it shows.
+pub(in crate::app) const DETAILS_HINT: &str = "Ids and times for a bug report";
 
 pub(in crate::app) fn now_ms() -> u64 {
     std::time::SystemTime::now()
@@ -174,35 +234,53 @@ fn plural(count: u64, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
-/// How the run's state reads. Only states the record carries are named; anything else says it is
-/// unknown, and a lapsed report says so with the idle colour.
+/// The exact live agent's projected state, or a retained run's recorded outcome.
 fn state_pill(run: &RunEvidence, now_ms: u64) -> StatePill {
+    let pill = state_pill_of(run, now_ms);
+    // A run that would say Done while a task of it failed says Failed.
+    if run.task_failed && pill.words == "Done" {
+        return StatePill {
+            words: "Failed".into(),
+            status: Status::Failed,
+        };
+    }
+    pill
+}
+
+fn state_pill_of(run: &RunEvidence, _now_ms: u64) -> StatePill {
     let pill = |words: &str, status| StatePill {
         words: words.to_owned(),
         status,
     };
     let state = run.run_state.as_str();
     let ended = matches!(run.disposition.as_str(), "closed" | "orphaned");
-    if !ended
-        && (!run.approvals.is_empty()
-            || run.attention.is_some()
-            || state.eq_ignore_ascii_case("blocked"))
-    {
-        return pill("Waiting for you", Status::AwaitingInput);
+    if !ended {
+        if !run.approvals.is_empty() {
+            return pill("Needs you", Status::AwaitingInput);
+        }
+        if let Some(mark) = &run.state_mark {
+            return pill(&mark.word, mark.status);
+        }
+        if run.has_state_projection {
+            return pill("", Status::Idle);
+        }
+        if run.attention.is_some() || state.eq_ignore_ascii_case("blocked") {
+            return pill("Needs you", Status::AwaitingInput);
+        }
     }
-    let ago = run
-        .ended_ms
-        .map(|ended| format!(" \u{b7} {} ago", elapsed(now_ms, ended)))
-        .unwrap_or_default();
+    // The worst proven outcome wins: a failed task of this run outranks a clean process exit.
+    if ended && run.task_failed {
+        return pill("Failed", Status::Failed);
+    }
     match run.disposition.as_str() {
         // Core sets `orphaned` when the service restarted under the run; it does not check tasks.
         "orphaned" => return pill("Ended at restart", Status::Exited),
         "closed" => {
             // A closed run can still have unfinished work, so only a recorded outcome is named.
             return match RunState::parse(state) {
-                RunState::Failed => pill(&format!("Failed{ago}"), Status::Failed),
-                RunState::Completed => pill(&format!("Finished{ago}"), Status::Succeeded),
-                _ => pill(&format!("Ended{ago}"), Status::Exited),
+                RunState::Failed => pill("Failed", Status::Failed),
+                RunState::Completed => pill("Done", Status::Completed),
+                _ => pill("Ended", Status::Exited),
             };
         }
         _ => {}
@@ -210,41 +288,95 @@ fn state_pill(run: &RunEvidence, now_ms: u64) -> StatePill {
     match state {
         "working" if run.stalled == Some(true) => pill("Stalled", Status::Stale),
         "working" => pill("Working", Status::Working),
-        "idle" => pill("Idle", Status::Idle),
-        "done" => pill("Done", Status::Succeeded),
+        "idle" => pill("", Status::Idle),
+        "done" => pill("Done", Status::Completed),
         "failed" => pill("Failed", Status::Failed),
         _ => pill("State unknown", Status::Stale),
     }
 }
 
+/// When a run started, for a sentence: `at 10:02` on the day of `now_ms`, else `on 3 Mar at 10:02`.
+fn at_phrase(at_ms: u64, now_ms: u64) -> String {
+    let (at, now) = (local(at_ms), local(now_ms));
+    if at.day == now.day {
+        format!("at {}", at.clock())
+    } else {
+        format!("on {} at {}", at.date(), at.clock())
+    }
+}
+
+/// The line under the run's name, in sentences: what it is, who gave it and when, how long it
+/// took. Only what the record holds; a part Core did not record is left out.
 fn context_line(run: &RunEvidence, now_ms: u64) -> String {
-    let mut parts = Vec::new();
+    let mut who = Vec::new();
+    if run.title.is_some() && !run.agent.is_empty() {
+        who.push(plain(&run.agent, 24));
+    }
     if known(&run.kind) && !run.kind.eq_ignore_ascii_case(&run.agent) {
-        let mut chars = plain(&run.kind, 24).chars().collect::<Vec<_>>();
-        if let Some(first) = chars.first_mut() {
-            *first = first.to_uppercase().next().unwrap_or(*first);
-        }
-        parts.push(chars.into_iter().collect::<String>());
+        who.push(kind_words(&run.kind));
     }
     let place = leaf(&run.path);
     if !place.is_empty() {
-        parts.push(plain(place, 32));
+        who.push(plain(place, 32));
     }
-    match run.source.as_str() {
-        "observed" => parts.push("observed in a terminal".into()),
-        "reported" => parts.push("reported by the agent".into()),
-        _ => {}
+    let mut sentences = Vec::new();
+    if !who.is_empty() {
+        sentences.push(who.join(", "));
     }
     if let Some(started) = run.started_ms {
-        parts.push(format!("started {} ago", elapsed(now_ms, started)));
+        let when = at_phrase(started, now_ms);
+        sentences.push(match (&run.parent_agent, &run.parent_run_id) {
+            (Some(parent), _) if run.task_given => {
+                format!("Given by {} {when}", plain(parent, 32))
+            }
+            (Some(parent), _) => format!("Started by {} {when}", plain(parent, 32)),
+            (None, Some(id)) if !id.is_empty() && run.task_given => {
+                format!("Given by another agent {when}")
+            }
+            (None, Some(id)) if !id.is_empty() => format!("Started by another agent {when}"),
+            _ => format!("Started {when}"),
+        });
     }
-    if let Some(last) = run.last_activity_ms {
-        parts.push(format!("last activity {} ago", elapsed(now_ms, last)));
+    match (run.started_ms, run.ended_ms) {
+        (Some(started), Some(ended)) if ended >= started => {
+            sentences.push(format!(
+                "Took {}",
+                duration_words((ended - started) / 1_000)
+            ));
+            // "Finished" only for a run that recorded it finished; an unknown or failed outcome
+            // says only when it ended.
+            let finished = RunState::parse(&run.run_state) == RunState::Completed
+                && !run.task_failed
+                && run.disposition != "orphaned";
+            sentences.push(format!(
+                "{} {}",
+                if finished { "Finished" } else { "Ended" },
+                at_phrase(ended, now_ms)
+            ));
+        }
+        _ => {
+            if let Some(last) = run.last_activity_ms
+                && now_ms.saturating_sub(last) >= 60_000
+                && !matches!(run.disposition.as_str(), "closed" | "orphaned")
+            {
+                sentences.push(format!(
+                    "Last activity {} ago",
+                    duration_words(now_ms.saturating_sub(last) / 1_000)
+                ));
+            }
+        }
+    }
+    if run.source == "observed" {
+        sentences.push("Seyal watched it in a terminal".into());
     }
     if run.pinned_known && run.pinned {
-        parts.push("pinned".into());
+        sentences.push("Pinned".into());
     }
-    parts.join(" \u{b7} ")
+    if sentences.is_empty() {
+        String::new()
+    } else {
+        format!("{}.", sentences.join(". "))
+    }
 }
 
 fn needs_you(run: &RunEvidence) -> Option<NeedsYou> {
@@ -273,16 +405,21 @@ fn needs_you(run: &RunEvidence) -> Option<NeedsYou> {
                 .then_some("Press K to review"),
         });
     }
-    run.run_state
-        .eq_ignore_ascii_case("blocked")
-        .then(|| NeedsYou {
-            title: if run.wait.is_empty() {
-                "The agent is waiting for you".into()
-            } else {
-                plain(&run.wait, 80)
-            },
-            hint: None,
-        })
+    let needs_you = if run.has_state_projection {
+        run.state_mark
+            .as_ref()
+            .is_some_and(|mark| mark.status.needs_you())
+    } else {
+        run.run_state.eq_ignore_ascii_case("blocked")
+    };
+    needs_you.then(|| NeedsYou {
+        title: if run.wait.is_empty() {
+            "The agent needs you".into()
+        } else {
+            plain(&run.wait, 80)
+        },
+        hint: None,
+    })
 }
 
 fn nothing_note(run: &RunEvidence) -> Option<String> {
@@ -362,7 +499,7 @@ fn reply_is_latest(run: &RunEvidence) -> bool {
     }
 }
 
-fn fact_rows(run: &RunEvidence) -> Vec<NowRow> {
+fn fact_rows(run: &RunEvidence, answered_shown: bool) -> Vec<NowRow> {
     let fact = |label: &str, value: String, link| NowRow {
         kind: NowRowKind::Fact,
         label: label.into(),
@@ -373,17 +510,15 @@ fn fact_rows(run: &RunEvidence) -> Vec<NowRow> {
     if run.worktrees_known && run.worktrees > 0 {
         let value = match run.files_touched {
             Some(0) => "No file changes recorded".into(),
-            Some(count) => format!(
-                "{} recorded across the run",
-                plural(count as u64, "file", "files")
-            ),
+            Some(count) => files_words(Some(count as u64)).unwrap_or_default(),
             None => "File change count unavailable".into(),
         };
         rows.push(fact("Changed", value, Some(RunView::Changes)));
     }
     // The loaded text belongs to the turn Reply last showed, so it stands for the run's last
     // reply only while Reply follows the newest turn.
-    if reply_is_latest(run)
+    if !answered_shown
+        && reply_is_latest(run)
         && let Some(text) = &run.reply_text
         && let Some(line) = text.lines().map(str::trim).find(|line| !line.is_empty())
     {
@@ -430,7 +565,13 @@ fn fact_rows(run: &RunEvidence) -> Vec<NowRow> {
 /// the Summary existed is here, in its original words.
 pub(in crate::app) fn detail_lines(run: &RunEvidence, now_ms: u64) -> Vec<String> {
     let mut state_parts = vec![
-        known(&run.run_state).then(|| plain(&run.run_state, 24)),
+        run.state_mark
+            .as_ref()
+            .map(|mark| mark.word.clone())
+            .or_else(|| {
+                (!run.has_state_projection && known(&run.run_state))
+                    .then(|| plain(&run.run_state, 24))
+            }),
         known(&run.disposition).then(|| plain(&run.disposition, 24)),
         known(&run.source).then(|| plain(&run.source, 24)),
         (run.pinned_known && run.pinned).then(|| "pinned".into()),
@@ -527,7 +668,14 @@ pub(in crate::app) fn detail_lines(run: &RunEvidence, now_ms: u64) -> Vec<String
             .tasks
             .iter()
             .find(|task| known(&task.status))
-            .map(|task| format!(" \u{b7} recent status {}", plain(&task.status, 20)))
+            .map(|task| {
+                let word = if task.state_word.is_empty() {
+                    &task.status
+                } else {
+                    &task.state_word
+                };
+                format!(" \u{b7} recent status {}", plain(word, 20))
+            })
             .unwrap_or_default();
         rows.push(format!(
             "{count} task receipt{} recorded{status}",
@@ -588,13 +736,100 @@ pub(in crate::app) fn detail_lines(run: &RunEvidence, now_ms: u64) -> Vec<String
     rows
 }
 
+/// The newest request and its answer that Core kept, when the words were kept. While older
+/// events are not loaded yet the newest turn is not known, so the first one is told and named so.
+fn story_blocks(run: &RunEvidence) -> Vec<StoryBlock> {
+    let complete = !run.timeline_more && !run.timeline_gap;
+    let pick = |turns: Vec<u64>| {
+        if complete {
+            turns.into_iter().max()
+        } else {
+            turns.into_iter().min()
+        }
+    };
+    let Some(generation) = pick(run.prompt_excerpts.iter().map(|(g, _)| *g).collect()) else {
+        return Vec::new();
+    };
+    let asked = run
+        .prompt_excerpts
+        .iter()
+        .find(|(g, _)| *g == generation)
+        .map(|(_, text)| text.as_str())
+        .unwrap_or_default();
+    let mut blocks = vec![StoryBlock {
+        heading: if complete {
+            "What it was asked"
+        } else {
+            "What it was first asked"
+        },
+        text: quoted(asked),
+    }];
+    // The answer of that exact turn: never the text of another one.
+    let answered = run
+        .reply_excerpts
+        .iter()
+        .find(|(g, _)| *g == generation)
+        .map(|(_, text)| text.clone())
+        .or_else(|| {
+            (complete && reply_is_latest(run) && run.reply_generation == Some(generation))
+                .then_some(run.reply_text.as_deref())
+                .flatten()
+                .and_then(|text| text.lines().map(str::trim).find(|line| !line.is_empty()))
+                .map(str::to_owned)
+        });
+    if let Some(answer) = answered {
+        blocks.push(StoryBlock {
+            heading: "What it answered",
+            text: quoted(&answer),
+        });
+    }
+    blocks
+}
+
+fn quoted(text: &str) -> String {
+    let text = super::right::story::cut_at_word(text, 400);
+    format!("\u{201c}{text}\u{201d}")
+}
+
+fn buttons(run: &RunEvidence) -> Vec<NowButton> {
+    let mut buttons = Vec::new();
+    if run.worktrees_known && run.worktrees > 0 {
+        buttons.push(NowButton {
+            kind: NowButtonKind::Review,
+            label: match run.files_touched {
+                Some(1) => "Review 1 File".into(),
+                Some(count) if count > 1 => format!("Review {count} Files"),
+                _ => "Review Changes".into(),
+            },
+            primary: true,
+            enabled: true,
+        });
+    }
+    let live = run.disposition == "live" && !run.agent.is_empty();
+    buttons.push(NowButton {
+        kind: NowButtonKind::Ask,
+        label: "Ask for a Change\u{2026}".into(),
+        primary: buttons.is_empty() && live,
+        enabled: live,
+    });
+    buttons
+}
+
 pub(in crate::app) fn now_summary(run: &RunEvidence, now_ms: u64) -> NowSummary {
-    let mut rows = fact_rows(run);
+    let story = story_blocks(run);
+    let answered_shown = story
+        .iter()
+        .any(|block| block.heading == "What it answered");
+    let mut rows = fact_rows(run, answered_shown);
     let nothing_note = rows.is_empty().then(|| nothing_note(run)).flatten();
+    let story_note = (story.is_empty() && run.turns.is_some_and(|turns| turns > 0)).then(|| {
+        "The words of its requests and answers were not saved. Saving run text is off by default."
+            .to_owned()
+    });
     rows.push(NowRow {
         kind: NowRowKind::Toggle,
         label: "Details".into(),
-        value: String::new(),
+        value: DETAILS_HINT.into(),
         link: None,
     });
     if run.details_open {
@@ -604,12 +839,52 @@ pub(in crate::app) fn now_summary(run: &RunEvidence, now_ms: u64) -> NowSummary 
             value: line,
             link: None,
         }));
+        let action = |action, label: &str, value: &str| NowRow {
+            kind: NowRowKind::Action(action),
+            label: label.into(),
+            value: value.into(),
+            link: None,
+        };
+        rows.push(action(
+            RunAction::Export,
+            "Export",
+            "Copy this run as Markdown (E)",
+        ));
+        rows.push(action(
+            RunAction::Pin,
+            if run.pinned_known && run.pinned {
+                "Unpin"
+            } else {
+                "Pin"
+            },
+            "Keep it when old runs are pruned (Space)",
+        ));
+        rows.push(action(
+            RunAction::Prune,
+            "Prune",
+            "Remove its saved record, after a preview (Delete)",
+        ));
+        // Every recorded event as Core kept it: the timeline tells them in sentences.
+        if !run.raw_events.is_empty() {
+            rows.push(NowRow {
+                kind: NowRowKind::Detail,
+                label: String::new(),
+                value: format!("Recorded events \u{b7} {}", run.raw_events.len()),
+                link: None,
+            });
+            rows.extend(run.raw_events.iter().map(|line| NowRow {
+                kind: NowRowKind::Detail,
+                label: String::new(),
+                value: line.clone(),
+                link: None,
+            }));
+        }
     }
     NowSummary {
-        name: if run.agent.is_empty() {
-            "Run".into()
-        } else {
-            plain(&run.agent, 24)
+        name: match (&run.title, run.agent.is_empty()) {
+            (Some(title), _) => plain(title, 48),
+            (None, true) => "Run".into(),
+            (None, false) => plain(&run.agent, 24),
         },
         pill: state_pill(run, now_ms),
         context: context_line(run, now_ms),
@@ -617,7 +892,9 @@ pub(in crate::app) fn now_summary(run: &RunEvidence, now_ms: u64) -> NowSummary 
         nothing_note,
         rows,
         details_open: run.details_open,
-        footer: FOOTER,
+        story,
+        story_note,
+        buttons: buttons(run),
     }
 }
 

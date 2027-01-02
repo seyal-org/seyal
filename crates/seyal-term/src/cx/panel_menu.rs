@@ -519,10 +519,10 @@ pub(super) fn run(app: &mut App, at: usize) {
         return;
     };
     match chosen.act {
-        Act::GoToPane => connect(app, &host.id, How::Return),
+        Act::GoToPane => view::go_to_host_pane(app, &host.id),
         Act::Connect(how) => connect(app, &host.id, how),
         Act::Tab(tab) => show_tab(app, &host.id, tab),
-        Act::Details => show_tab(app, &host.id, 0),
+        Act::Details => show_tab(app, &host.id, super::SETTINGS),
         Act::Upload => upload(app, &host),
         Act::Download => super::download(app, &host),
         Act::Favorite => view::toggle_favorite(app, &host.id),
@@ -545,7 +545,7 @@ pub(super) fn run(app: &mut App, at: usize) {
             if let Some(record) = view::record(app, &host.id).cloned() {
                 typed(app, &record, Field::Through, hop);
                 commit(app, &host.id, Field::Through);
-                app.cx.panel.caret = 0;
+                app.cx.panel.reset_editor("", 0);
             }
         }
         Act::Key(path) => set(app, &host.id, Field::Key, json!({"identity_file": path})),
@@ -601,7 +601,7 @@ pub(super) fn key(app: &mut App, key: &WinitKey) -> bool {
                 && let Some(host) = app.cx.panel.menu.as_ref().map(|m| m.host.clone())
             {
                 app.cx.panel.drafts.drop(&host, Field::Through);
-                app.cx.panel.caret = 0;
+                app.cx.panel.reset_editor("", 0);
             }
             close(app);
         }

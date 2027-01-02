@@ -34,6 +34,7 @@ pub(in crate::app) struct SendSheet {
     pub here: Vec<bool>,
     /// Never chosen for the person unless it is unmistakable.
     pub picked: Option<usize>,
+    pub automatic_context: Option<String>,
     /// The agents are listed; the row the keys are on.
     pub listing: Option<usize>,
     pub message: TextEdit,
@@ -74,6 +75,7 @@ impl SendSheet {
             choices,
             here,
             picked,
+            automatic_context: None,
             listing: None,
             message: TextEdit::new("", true, super::review::MAX_COMMENT_BYTES),
             focus: if picked.is_some() {
@@ -109,18 +111,26 @@ impl SendSheet {
             .map_or_else(|| CHOOSE.to_owned(), |c| c.label.clone())
     }
 
+    pub(in crate::app) fn shown(&self, preedit: &str) -> (String, usize) {
+        crate::app::field_editor::composed_text(
+            self.message.text(),
+            self.message.caret(),
+            self.message.selection(),
+            if self.focus == Focus::Message {
+                preedit
+            } else {
+                ""
+            },
+        )
+    }
+
     pub(in crate::app) fn layout(
         &self,
         width: f32,
         lines: usize,
         preedit: &str,
     ) -> (EditLayout, usize) {
-        let mut text = self.message.text().to_owned();
-        let mut caret = self.message.caret();
-        if self.focus == Focus::Message && !preedit.is_empty() {
-            text.insert_str(caret, preedit);
-            caret += preedit.len();
-        }
+        let (text, caret) = self.shown(preedit);
         let mut layout = EditLayout::new(
             &text,
             Some(width),
@@ -341,7 +351,7 @@ pub(in crate::app) fn draw(
         ..UiShape::default()
     });
     say(scene, parts.title, &sheet.title(), 13.0, colors.text, true);
-    say(scene, parts.to_label, "To", 11.5, secondary, false);
+    say(scene, parts.to_label, "To", 12.0, secondary, false);
     boxed(scene, parts.to, sheet.focus == Focus::To, colors);
     say(
         scene,
@@ -372,7 +382,7 @@ pub(in crate::app) fn draw(
             18.0,
         ],
         "\u{25be}",
-        11.0,
+        12.0,
         secondary,
         false,
     );
@@ -407,7 +417,7 @@ pub(in crate::app) fn draw(
             scene,
             [r[0] + 16.0 + used, r[1] + 6.0, r[2] - used - 24.0, 16.0],
             choice.detail.as_deref().unwrap_or(""),
-            11.0,
+            12.0,
             tokens::text_tertiary(colors.dark),
             false,
         );
@@ -416,7 +426,7 @@ pub(in crate::app) fn draw(
         scene,
         parts.message_label,
         "Message (optional)",
-        11.5,
+        12.0,
         secondary,
         false,
     );
@@ -424,7 +434,7 @@ pub(in crate::app) fn draw(
     boxed(scene, parts.area, in_text, colors);
     let (layout, first) = sheet.layout(parts.text[2], parts.lines, preedit);
     let composing = in_text && !preedit.is_empty();
-    let caret = sheet.message.caret() + if composing { preedit.len() } else { 0 };
+    let caret = sheet.shown(preedit).1;
     layout.draw(
         scene,
         &Draw {
@@ -437,10 +447,11 @@ pub(in crate::app) fn draw(
             caret: in_text.then(|| (caret, sheet.message.upstream())),
             color: colors.text,
             wash: tokens::line_select(colors.accent, colors.dark),
+            compact_selection: false,
         },
     );
     if let Some(error) = &sheet.error {
-        say(scene, parts.error, error, 11.5, colors.danger, false);
+        say(scene, parts.error, error, 12.0, colors.danger, false);
     }
     for (r, label, kind, focus) in [
         (

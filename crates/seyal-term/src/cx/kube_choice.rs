@@ -63,6 +63,12 @@ pub(super) fn selected(app: &App) -> Option<Context> {
     if !crate::app::form::trim_spaces(app.cx_view_query()).is_empty() {
         return usable.next().cloned();
     }
+    // A context name that was refused (control characters) is no reason to pick another one.
+    if app.cx.request.as_ref().is_some_and(|request| {
+        request.page.as_deref() == Some("kubernetes") && request.refused.is_some()
+    }) {
+        return None;
+    }
     if let Some(name) = app
         .cx
         .request

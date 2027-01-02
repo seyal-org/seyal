@@ -2,6 +2,7 @@
 //! `host.connect` waits must stop its ssh, answer `cancelled`, leave the host not connected and
 //! open none of its auto-start forwards. The fake `ssh` holds each step until told.
 
+use super::free_port;
 use std::{
     path::Path,
     sync::Arc,
@@ -29,11 +30,6 @@ fn with_host(name: &str) -> (Arc<Runtime>, String, String) {
             "target_port": 80, "auto_start": true}),
     );
     (r, id, host)
-}
-
-fn free_port() -> u16 {
-    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    l.local_addr().unwrap().port()
 }
 
 fn connect(r: &Arc<Runtime>, id: &str) -> JoinHandle<Result<Value, String>> {

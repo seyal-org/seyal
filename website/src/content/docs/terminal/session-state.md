@@ -10,7 +10,7 @@ description: "Understand when shells stay live and when Seyal opens fresh ones."
 | Close a window connected to the background service | With the default `quit.behavior = "ask"`, Seyal prompts when the running list has items, including background commands hidden from Activity by `activity.ignore`, and keeps the service running without a prompt when only idle shells remain. Use `"keep"`, or choose **Keep running in background and close** if prompted. |
 | Press **Cmd+Q** on macOS | With the default `quit.behavior = "ask"`, Seyal keeps idle shells running and asks when programs, agents, or jobs are active, including background commands hidden from Activity by `activity.ignore`. Choose **Keep running in background and quit** to preserve them. If running state cannot be read, Seyal asks for explicit stop confirmation. |
 | Choose **Quit** from the macOS app menu | The menu item quits the app without a Seyal quit dialog and leaves the background service and its shells running. |
-| Close a pane | Press **Cmd+Shift+T** or **Cmd+P** to reopen a retained pane with its shell if its tab is still open and unchanged. Closing a tab’s last pane also removes that tab without a second prompt if another tab remains in the workspace. **Not in release 1.0.0.** The same shortcut brings that tab back with its pane. Closing a whole tab with **Close Tab** works the same way: the shortcut reopens the most recent close, pane or tab, while its shells are retained. Closing the last pane of a workspace’s only tab closes the workspace if another workspace remains. That also prevents undo. |
+| Close a pane | Press **Cmd+Shift+T** to reopen a retained pane with its shell if its tab is still open and unchanged. **Cmd+P** is also available in 1.0.0. **Not in release 1.0.0**. Linux uses **Ctrl+Alt+Shift+T**. Closing a tab’s last pane also removes that tab without a second prompt if another tab remains in the workspace. **Not in release 1.0.0.** The same shortcut brings that tab back with its pane. Closing a whole tab with **Close Tab** works the same way: the shortcut reopens the most recent close, pane or tab, while its shells are retained. Closing the last pane of a workspace’s only tab closes the workspace if another workspace remains. That also prevents undo. |
 | Stop the service from the palette | Search for and choose **Quit Seyal and End All Shells** (`core.stop`), and confirm in the card even if the running list is empty. Stopping ends the shells and keeps the saved layout. |
 | Restart the service or Mac | Seyal restores the saved layout and working folders. [Programs selected for automatic recovery](#choose-what-reopens-in-a-pane) can start again. Other panes open fresh shells. |
 
@@ -22,9 +22,27 @@ A pane with running work asks with **Cancel** selected when `confirm.pane` is on
 
 A tab or workspace closes without a card if its `confirm.tab` or `confirm.workspace` setting is off and the card finds no agent or foreground program. Background work may still be running. Closing other tabs or other panes and terminating a pane always ask. If no panes remain in the layout after a close, the window exits without a separate prompt.
 
-Seyal retains up to 16 closed panes for `mux.undo_close_secs` seconds (10 by default). Set it to `0` to end a pane’s shell immediately on close. **Not in release 1.0.0.** A closed tab counts one per pane and is retained and reopened as one group.
+Seyal retains up to 16 closed panes for `mux.undo_close_secs` seconds (10 by default) so a recent close can return with its process still running. Set it to `0` to end a pane’s shell immediately on close. **Not in release 1.0.0.** A closed tab counts one per pane and is retained and reopened as one group.
 
 A window that hosts its own runtime with `--local` ends its shells when it closes.
+
+## Bring back a recently closed pane or tab
+
+**Not in release 1.0.0.** Open **Recently Closed** from the History menu or command palette. Search by name or folder, use **Up** and **Down** to select a result, and press **Return** to bring it back. **Shift+Cmd+T** brings back the most recent item directly. If the item would reconnect to a saved host, Seyal asks you first. With an older service, the shortcut uses that service’s live-pane reopen and the list is unavailable.
+
+**Not in release 1.0.0.** While the original process is still running, reopening can bring it back as it was. The list shows how much time is left. If you close both panes of a split and both processes are still held, the shortcut brings back the split. If a move or tab close removes a retained pane’s old tab, reopening the pane gives the running process its own tab. After a process ends, its pane comes back in its old tab if that tab still exists. Otherwise it gets its own tab. A whole tab restores as much of its split layout as it can. A pane can resume its saved conversation, open a fresh shell in its saved folder, or reconnect to its saved host after confirmation. If the host or agent is unavailable, Seyal opens a local shell and says why. Ended commands such as `npm run dev` stay ended.
+
+**Not in release 1.0.0.** The list keeps up to 128 closes for seven days across service restarts, even when `mux.undo_close_secs` is `0`. It includes tabs and panes removed by **Close Other Tabs**, **Close Other Panes**, and workspace closes. It keeps names, saved folders, split layouts, saved-host references and conversation IDs. Terminal text, command arguments and environment values are excluded. If the history file is damaged, Seyal sets it aside and reports the problem. If the file cannot be written, closing still works and new entries remain available for the current service session.
+
+**Not in release 1.0.0.** Scripts can use `closed.list`, `closed.reopen` with the item’s string `id`, or `closed.reopen_last`. A scoped restore that would make a pane smaller than the configured minimum leaves the item available to retry. Only a person’s confirmation can reconnect a saved host. Agents can see closed items only for targets their grants cover. Ask the person to reopen an ended item.
+
+## Undo a workspace edit
+
+**Not in release 1.0.0.** The Edit menu names the next undo and redo, for example **Undo Delete Layout**. Deleting a saved layout offers **Undo** in a notice. The service remembers your recent pane and tab moves and closes, workspace, tab and pane renames, saved layout deletions, settings changes and resets, and saved host additions, edits and deletions. A new edit clears redo. If an edit can no longer be reversed, Seyal says why and removes it from history so you can reach earlier edits. A move that created a tab removes that tab on undo and restores it on redo. Moves made by agents stay out of your history. Seyal clears edit history when the service restarts.
+
+**Not in release 1.0.0.** Use `edit.history` to check the next available edit and `edit.undo` or `edit.redo` to apply it. The original protection and approval rules still apply when reversing a host or setting change. Undo and redo never raise access or consent that asks first when you do it yourself: they refuse to turn agent forwarding on, to turn a consent setting (for example saved run history or the MCP grant) on or to a value that asks, or to remove a host's protected label, and the message says where to make that change. Redo of **Close Pane** or **Close Tab** asks as an ordinary close does when a program or an agent has started there since the undo, and closes at once when only an idle shell is there.
+
+**Not in release 1.0.0.** Undoing or redoing a move keeps focus and zoom changes in unrelated tabs. Use the usual broadcast controls to select panes again after a move clears the selection. Restoring a move through its `layout.move` receipt also makes that move available for redo in personal edit history.
 
 ## Separate projects into named runtimes
 
@@ -50,6 +68,8 @@ After a service restart, Seyal can restore the layout and working directories wi
 An ordinary layout restore opens fresh local shells quietly. Pane strips give specific recovery information when an SSH connection ended or a program needs attention. A strip goes away when you type in its pane or choose **Dismiss**.
 
 A pane that was an SSH location says "the SSH connection ended · this is a local shell · connecting again starts a new session". A pane whose program can be resumed says "the agent is not running · resuming is your choice".
+
+**Not in release 1.0.0.** An agent that ran without a pane comes back in a tab of its own, with its kept lines and the offer to resume.
 
 When the service crashes, Seyal shows an interruption banner in the open window or when you reopen it during the same system boot. The banner clears after your next key or click. Choosing to stop the service restores the layout quietly on the next launch. [Restore failures](#when-something-could-not-be-restored) have their own notice.
 

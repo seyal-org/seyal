@@ -81,12 +81,14 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
     const H: &[(&str, Kind)] = &[("host_id", Host)];
     const HH: &[(&str, Kind)] = &[("host", Host)];
     const K: &[(&str, Kind)] = &[("context", Kube)];
+    const PK: &[(&str, Kind)] = &[("pane", Pane), ("context", Kube)];
     Some(match method {
         "session.close"
         | "session.rename"
         | "review.fixed"
         | "session.send_text"
         | "session.type_text"
+        | "workflow.run"
         | "session.paste"
         | "session.paste_image"
         | "session.send_key"
@@ -108,6 +110,8 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         | "session.theme"
         | "screen.image"
         | "session.read"
+        | "session.command_results"
+        | "session.copy_command"
         | "session.screen"
         | "session.wait"
         | "session.run"
@@ -210,8 +214,9 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         | "remote.fetch_open"
         | "remote.open_url"
         | "forward.close" => H,
-        "kube.open_pane" | "kube.pods" | "kube.exec_pane" | "kube.logs_pane"
-        | "kube.port_forward" => K,
+        "kube.open_pane" | "kube.namespaces" | "kube.pods" | "kube.exec_pane"
+        | "kube.logs_pane" | "kube.port_forward" | "kube.label_context" => K,
+        "kube.pane_set" => PK,
         "remote.exec" | "remote.read_file" | "remote.write_file" | "remote.session"
         | "compose.attach" => HH,
         _ => return None,
@@ -808,6 +813,18 @@ impl Runtime {
                 "denied",
                 "key bindings run with your own authority when you press the key, so they can only be changed by you, not by a token or an agent: change them in the Seyal window, or run seyalctl from a terminal outside Seyal",
             ));
+        }
+        // The caller names a history item, not pane/session IDs it can substitute.
+        // These handlers resolve every closed target and filter or refuse it before any effect.
+        if matches!(
+            method,
+            "closed.list" | "closed.reopen" | "closed.reopen_last"
+        ) {
+            return if caller.has(&scope) {
+                Ok(())
+            } else {
+                Err(err("denied", format!("{method} needs scope {scope}")))
+            };
         }
         if let Some(denied) = self.route_input_gate(caller, method, params) {
             return Err(denied);

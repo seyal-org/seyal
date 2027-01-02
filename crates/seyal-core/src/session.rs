@@ -31,9 +31,11 @@ use crate::{
 
 pub(crate) use composer_watch::ScreenMatch;
 use handoff::ReaderControl;
+pub(crate) use handoff::ReportingHandoff;
 use input::PersonDraft;
 use interest::Interest;
 pub(crate) use interest::internal;
+use message::Msg;
 pub use reap::REAP_CHECKS;
 use reap::reap_after_eof;
 #[cfg(test)]
@@ -71,109 +73,6 @@ const TEARDOWN_JOIN: std::time::Duration = std::time::Duration::from_millis(500)
 pub(crate) struct Shown {
     pub text: String,
     pub owned: Option<Vec<Vec<crate::engine::vt::history::Span>>>,
-}
-
-enum Msg {
-    Output(Vec<u8>, std::time::Instant, bool),
-    /// Login-shell ownership was established after the PTY engine started.
-    LoginShell,
-    /// The output side of the PTY ended (the child may still be running).
-    Eof,
-    /// The child was reaped with this exit code (sent after `Eof`; see `reap_after_eof`).
-    ChildExited(u32, Option<String>),
-    Key(KeyPress, bool, Option<u64>),
-    ApprovalKeys(Vec<KeyPress>, i32),
-    Paste(String),
-    /// Paste text and submit (send Enter key) as one atomic operation.
-    PasteAndSubmit(String, std::time::Duration),
-    Raw(Vec<u8>),
-    RawAdmitted(
-        Vec<u8>,
-        mpsc::Sender<std::io::Result<()>>,
-        Arc<std::sync::atomic::AtomicBool>,
-    ),
-    Mouse(MouseEvent),
-    Wheel(WheelEvent),
-    Scroll(Scroll),
-    Select(Select),
-    Resize(u16, u16, Option<(u32, u32)>),
-    CellSize(u32, u32),
-    Image(u32, mpsc::Sender<Option<crate::engine::api::Image>>),
-    Theme {
-        palette: Option<Theme>,
-        cursor_style: Option<CursorStyle>,
-        cursor_blink: Option<bool>,
-    },
-    /// The cursor shape and blink a program has not overridden with DECSCUSR.
-    Cursor(CursorStyle, bool),
-    /// The same as `Cursor` before the terminal has shown anything: not a screen change.
-    StartCursor(CursorStyle, bool),
-    /// The palette a session starts with: not a change anyone needs to see (no repaint, never counts as activity).
-    StartTheme(Theme),
-    Focus(bool),
-    Copy(mpsc::Sender<Option<String>>),
-    Search(
-        String,
-        bool,
-        usize,
-        mpsc::Sender<Vec<crate::engine::api::Match>>,
-    ),
-    JumpPrompt(i32, mpsc::Sender<bool>),
-    /// A held-back update is due.
-    Tick,
-    Hyperlink(u16, u16, mpsc::Sender<Option<String>>),
-    /// The claim flag: whoever sets it first (the engine to act, the caller to give up) owns the effect.
-    ClickMove(
-        u16,
-        u16,
-        mpsc::Sender<i32>,
-        Arc<std::sync::atomic::AtomicBool>,
-    ),
-    History(u64, usize, bool, bool, mpsc::Sender<Option<(String, u64)>>),
-    /// Writer queue barrier used to transfer PTY ownership without a late old write.
-    HandoffBarrier(mpsc::Sender<Result<(), String>>),
-    /// The whole text and which screen it is, of one moment.
-    Shown(mpsc::Sender<Option<Shown>>),
-    /// The input modes and colours the program set, as VT (see `VtEngine::carried_state`).
-    CarriedState(mpsc::Sender<String>),
-    HistoryReplay(mpsc::Sender<Result<crate::engine::vt::history::Replay, EngineTimeout>>),
-    Stop,
-}
-
-impl Msg {
-    fn writes_pty(&self) -> bool {
-        matches!(
-            self,
-            Self::Key(..)
-                | Self::ApprovalKeys(..)
-                | Self::Paste(_)
-                | Self::PasteAndSubmit(..)
-                | Self::Raw(_)
-                | Self::RawAdmitted(..)
-                | Self::Mouse(_)
-                | Self::Wheel(_)
-                | Self::Focus(_)
-                | Self::ClickMove(..)
-        )
-    }
-
-    fn may_move_viewport(&self) -> bool {
-        matches!(
-            self,
-            Self::Key(..)
-                | Self::ApprovalKeys(..)
-                | Self::PasteAndSubmit(..)
-                | Self::Wheel(_)
-                | Self::Scroll(_)
-                | Self::Resize(..)
-                | Self::CellSize(..)
-                | Self::JumpPrompt(..)
-        )
-    }
-
-    fn needs_screen_update(&self) -> bool {
-        matches!(self, Self::Output(..)) || self.may_move_viewport()
-    }
 }
 
 /// What a terminal holds before it reads the program's first byte.
@@ -307,6 +206,7 @@ pub struct Session {
     /// Stops the sole reader before a handoff snapshot; an adopted successor stays inactive until
     /// the predecessor has exited.
     reader_control: Arc<ReaderControl>,
+    command_page: Mutex<Option<command_results::Page>>,
     /// Orders and acknowledges writes already accepted by the PTY writer.
     input_control: crate::pty_input::InputControl,
     /// Serializes PTY input admission with the handoff barrier.
@@ -480,7 +380,7 @@ impl Session {
         pid: i32,
         (cols, rows): (u16, u16),
         replay: &[u8],
-        generation: u64,
+        handoff: (u64, Option<ReportingHandoff>),
         start: Start,
         wake: impl Fn() + Send + 'static,
     ) -> Result<Session> {
@@ -491,7 +391,7 @@ impl Session {
             replay,
             start,
             wake,
-            Some(generation),
+            Some(handoff),
         )
     }
 
@@ -515,7 +415,7 @@ impl Session {
     }
 
     fn from_spawned(
-        spawned: pty::Spawned,
+        mut spawned: pty::Spawned,
         login_shell: bool,
         (cols, rows): (u16, u16),
         replay: &[u8],
@@ -526,9 +426,20 @@ impl Session {
             hold,
         }: Start,
         wake: impl Fn() + Send + 'static,
-        handoff_generation: Option<u64>,
+        handoff: Option<(u64, Option<ReportingHandoff>)>,
     ) -> Result<Session> {
-        let defer_io = handoff_generation.is_some();
+        let defer_io = handoff.is_some();
+        let (generation, carried_reporting) = handoff.unwrap_or_default();
+        let (reporting, carried_results) = match carried_reporting {
+            Some(carried) => {
+                let (decoder, engine) = carried.into_decoder()?;
+                (Some(decoder), Some(engine))
+            }
+            None => (spawned.pty.take_command_auth().map(handoff::enroll), None),
+        };
+        let report_key = reporting
+            .as_ref()
+            .map(|reporting| reporting.key().to_owned());
         let shell_pid = spawned.child.process_id();
         let login_shell = Arc::new(std::sync::atomic::AtomicBool::new(login_shell));
         let engine_login_shell = login_shell.clone();
@@ -543,7 +454,7 @@ impl Session {
         // Replay advances the predecessor's generation just like any new publication.
         let shared = Arc::new((
             Mutex::new(Shared {
-                generation: handoff_generation.unwrap_or(0),
+                generation,
                 composer_watch: None,
                 ..Shared::default()
             }),
@@ -556,6 +467,9 @@ impl Session {
         if !replay.is_empty() {
             let received_at = shared.0.locked().register_output();
             let _ = tx.send(Msg::Output(replay.to_vec(), received_at, has_history));
+        }
+        if let Some(results) = carried_results {
+            let _ = tx.send(Msg::RestoreCommandResults(results));
         }
         // Dropping the sender (released, or the session discarded) lets the reader start.
         let (held, go) = mpsc::channel::<()>();
@@ -581,6 +495,7 @@ impl Session {
             crate::pty_input::spawn_input_writer(spawned.writer, defer_io)?;
         let engine_input_control = input_control.clone();
         let reader_control = Arc::new(ReaderControl {
+            reporting: reporting.map(Mutex::new),
             poll_fd: Arc::downgrade(&poll_fd),
             active: std::sync::atomic::AtomicBool::new(!defer_io),
             stopped: std::sync::atomic::AtomicBool::new(false),
@@ -640,7 +555,13 @@ impl Session {
                                             &engine_input_control,
                                             &engine_person_draft,
                                         ),
-                                        (cols.max(1), rows.max(1), engine_login_shell, shell_pid),
+                                        (
+                                            cols.max(1),
+                                            rows.max(1),
+                                            engine_login_shell,
+                                            shell_pid,
+                                            report_key,
+                                        ),
                                     );
                                 }));
                             if let Err(payload) = ran {
@@ -701,6 +622,7 @@ impl Session {
             interest,
             pty,
             reader_control,
+            command_page: Mutex::new(None),
             input_control,
             input_gate: Mutex::new(!defer_io),
             human: Mutex::new(None),
@@ -1484,11 +1406,13 @@ pub(crate) fn screen_fingerprint(text: &str) -> u64 {
 }
 
 mod colors;
+mod command_results;
 mod composer_watch;
 mod engine_loop;
 mod handoff;
 mod input;
 mod interest;
+mod message;
 mod reap;
 mod rejected;
 mod report_poll;

@@ -37,14 +37,12 @@ impl App {
     /// `base` is the key as if no modifier were held, so a layout whose Q is on another label
     /// (or a dead-key layout) still reaches it.
     pub(super) fn is_quit_chord(&self, base: Option<super::keys::Key>) -> bool {
-        cfg!(target_os = "macos")
-            && self.modifiers.super_key()
-            && !self.modifiers.shift_key()
-            && base == Some(super::keys::Key::Char('q'))
+        keys::window::quit(kit::MAC, commands::mods_of(self.modifiers), base)
     }
 
     /// The window's close button (or the menu's Quit while it is mapped to closing).
     pub(super) fn window_close_requested(&mut self, el: &ActiveEventLoop) {
+        self.revert_open_preview();
         // A window that hosts its own runtime (`--local`) takes its shells with it: nothing to ask.
         if !self.rt.is_remote() && !self.snapshot_mode {
             el.exit();
@@ -57,6 +55,7 @@ impl App {
         if self.quit.is_some() {
             return;
         }
+        self.revert_open_preview();
         let behavior = self.call("settings.get", json!({"key":"quit.behavior"}))["value"]
             .as_str()
             .unwrap_or("ask")

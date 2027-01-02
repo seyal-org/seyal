@@ -26,7 +26,18 @@ case " $* " in
   *" config view "*)
     cat "$D/view.json";;
   *" get pods "*)
+    if [ -f "$D/pods.error" ]; then
+      cat "$D/pods.error" >&2
+      exit 1
+    fi
     cat "$D/pods.json";;
+  *" get namespaces "*)
+    if [ -f "$D/namespaces.error" ]; then
+      cat "$D/namespaces.error" >&2
+      exit 1
+    fi
+    printf 'KUBERC=%s\n' "$KUBERC" >> "$D/namespaces.env"
+    cat "$D/namespaces.json";;
   *" exec "*|*" logs "*|*" port-forward "*)
     for a in "$@"; do case "$a" in exec|logs|port-forward) verb=$a;; esac; done
     echo $$ >> "$D/pid.$verb"
@@ -139,6 +150,140 @@ fn activity(e: &Env) -> Vec<Value> {
         .as_array()
         .cloned()
         .unwrap_or_default()
+}
+
+#[test]
+fn namespaces_keep_only_bounded_names_on_the_requested_context() {
+    let e = env("namespace-list");
+    let mut items = vec![
+        json!({"metadata": {"name": "team-b", "annotations": {"private": CANARY}}}),
+        json!({"metadata": {"name": "--invalid"}}),
+    ];
+    items.extend((0..301).map(|n| json!({"metadata": {"name": format!("team-{n}")}})));
+    std::fs::write(
+        e.dir.join("namespaces.json"),
+        json!({"items": items}).to_string(),
+    )
+    .unwrap();
+    let listed = ok(&e.rt, "kube.namespaces", json!({"context": "dev"}));
+    assert_eq!(listed["context"], "dev");
+    assert_eq!(listed["namespaces"][0], "team-b");
+    assert_eq!(listed["namespaces"].as_array().unwrap().len(), 300);
+    assert_eq!(listed["omitted"], 3);
+    assert!(!listed.to_string().contains(CANARY));
+    let command = "--context dev get namespaces -o json --request-timeout=15s";
+    assert_eq!(runs(&e), [command]);
+    assert!(log(&e).contains(&format!(
+        "{command} | KUBECONFIG={}",
+        e.dir.join("kubeconfig").display()
+    )));
+    assert_eq!(
+        std::fs::read_to_string(e.dir.join("namespaces.env")).unwrap(),
+        "KUBERC=off\n"
+    );
+    let recorded = activity(&e);
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0]["action"], "kube.namespaces");
+    assert!(!recorded[0].to_string().contains(CANARY));
+    let _ = common::remove_own(&e.dir);
+}
+
+#[test]
+fn namespaces_denial_has_a_clear_message_and_no_stderr() {
+    let e = env("namespace-denial");
+    std::fs::write(
+        e.dir.join("namespaces.error"),
+        format!("Error from server (Forbidden): namespaces is forbidden: User \"{CANARY}\" cannot list resource \"namespaces\" in API group \"\" at the cluster scope"),
+    )
+    .unwrap();
+    let denied =
+        e.rt.call("kube.namespaces", json!({"context": "dev"}))
+            .unwrap_err();
+    assert_eq!(denied.code, "namespaces_forbidden");
+    assert_eq!(denied.message, "Not allowed to list namespaces.");
+    assert!(!activity(&e)[0].to_string().contains(CANARY));
+    let _ = common::remove_own(&e.dir);
+}
+
+#[test]
+fn namespace_helper_failure_has_a_fixed_message_and_no_stderr() {
+    let e = env("namespace-helper-failure");
+    std::fs::write(
+        e.dir.join("namespaces.error"),
+        format!("credential helper: {CANARY}"),
+    )
+    .unwrap();
+    let failed =
+        e.rt.call("kube.namespaces", json!({"context": "dev"}))
+            .unwrap_err();
+    assert_eq!(failed.code, "remote_failed");
+    assert_eq!(failed.message, "Could not list namespaces.");
+    assert!(!activity(&e)[0].to_string().contains(CANARY));
+    let _ = common::remove_own(&e.dir);
+}
+
+#[test]
+fn a_failed_pod_list_has_a_fixed_message_and_no_stderr() {
+    let e = env("pods-failure");
+    std::fs::write(
+        e.dir.join("pods.error"),
+        format!("credential helper: {CANARY}"),
+    )
+    .unwrap();
+    let failed =
+        e.rt.call("kube.pods", json!({"context": "dev"}))
+            .unwrap_err();
+    assert_eq!(failed.code, "remote_failed");
+    assert_eq!(failed.message, "Could not list pods.");
+    assert!(!failed.message.contains(CANARY));
+    assert!(!activity(&e).iter().any(|a| a.to_string().contains(CANARY)));
+    let _ = common::remove_own(&e.dir);
+}
+
+#[test]
+fn namespaces_cannot_bypass_context_family_or_protection_limits() {
+    use seyal_core::access::{Caller, with_caller};
+
+    let e = env("namespace-rules");
+    let config = e.dir.join("state").join("config.toml");
+    std::fs::write(
+        &config,
+        "version = 1\n[environments.prod]\ncontexts = [\"prod\"]\n",
+    )
+    .unwrap();
+    ok(&e.rt, "config.reload", json!({"path": config}));
+    let base = Caller {
+        remote_grant: Some("test-grant".into()),
+        families: Some(vec!["kube.read".into()]),
+        ..Caller::full()
+    };
+    let denied = |caller, action, context| {
+        with_caller(Some(caller), || {
+            e.rt.call(action, json!({"context": context}))
+        })
+        .unwrap_err()
+        .code
+    };
+    assert_eq!(
+        denied(base.clone(), "kube.namespaces", "prod"),
+        "protected_target"
+    );
+    let wrong_context = Caller {
+        kube_contexts: Some(vec!["somewhere-else".into()]),
+        ..base.clone()
+    };
+    let wrong_family = Caller {
+        families: Some(vec!["kube.exec".into()]),
+        ..base
+    };
+    for caller in [wrong_context, wrong_family] {
+        assert_eq!(
+            denied(caller.clone(), "kube.namespaces", "dev"),
+            denied(caller, "kube.pods", "dev"),
+        );
+    }
+    assert!(runs(&e).is_empty(), "{:?}", runs(&e));
+    let _ = common::remove_own(&e.dir);
 }
 
 #[test]
@@ -799,6 +944,81 @@ fn a_person_approved_kube_call_opens_its_pane() {
         .unwrap();
     assert!(ran.to_string().contains("\"pane\""), "{ran}");
     wait_for("the program", || pids(&e, "exec").len() == 1);
+    let _ = common::remove_own(&e.dir);
+}
+
+#[test]
+fn a_kube_size_refusal_preserves_the_exact_approval() {
+    let e = env("approved-sizing");
+    let first = ok(
+        &e.rt,
+        "pane.new",
+        json!({"argv":["/bin/sh", "-c", "sleep 30"]}),
+    );
+    let sock = start_daemon(&e);
+    let mut admin = Client::connect(&sock).unwrap();
+    let (mut agent, _) = connect(
+        &sock,
+        &mut admin,
+        json!({"label":"sizing","kind":"agent","subject":"sizing",
+            "scopes":["read","control"],"ttl_secs":600}),
+    );
+    let resize = |admin: &mut Client, cols| {
+        admin
+            .call(
+                "session.resize",
+                json!({"session":first["session"],"cols":cols,"rows":24}),
+            )
+            .unwrap();
+    };
+    resize(&mut admin, 80);
+    for (action, params) in [
+        ("kube.open_pane", json!({"context":"prod"})),
+        ("kube.exec_pane", json!({"context":"prod","pod":"web-0"})),
+    ] {
+        let approval = agent
+            .call("approval.request", json!({"action":action,"params":params}))
+            .unwrap();
+        admin
+            .call(
+                "request.answer",
+                json!({"id":approval["request"],"approve":true}),
+            )
+            .unwrap();
+        let run = json!({"approval":approval["approval"],"nonce":approval["nonce"],"action":action,"params":params});
+        let refused = agent.call("approval.run", run.clone()).unwrap();
+        assert_eq!(refused["spent"], false, "{refused}");
+        assert_eq!(
+            refused["result"]["placement"],
+            json!({"reason":"minimum_size","needed":{"columns":50,"lines":10},
+                "available":{"columns":40,"lines":24},"placed":{"kind":"unplaced"}})
+        );
+        assert_eq!(sessions(&e), 1);
+        assert_eq!(started(&e), 0);
+        assert!(std::fs::read_dir(e.dir.join("state/kube")).is_ok_and(|d| d.count() == 0));
+
+        resize(&mut admin, 160);
+        let ran = agent.call("approval.run", run.clone()).unwrap();
+        assert_eq!(ran["spent"], true, "{ran}");
+        assert!(ran["result"]["pane"].is_string(), "{ran}");
+        if action == "kube.exec_pane" {
+            wait_for("the program", || pids(&e, "exec").len() == 1);
+        }
+        assert!(
+            agent
+                .call("approval.run", run)
+                .unwrap_err()
+                .to_string()
+                .starts_with("replay")
+        );
+        admin
+            .call(
+                "pane.terminate",
+                json!({"pane":ran["result"]["pane"],"confirm":true}),
+            )
+            .unwrap();
+        resize(&mut admin, 80);
+    }
     let _ = common::remove_own(&e.dir);
 }
 

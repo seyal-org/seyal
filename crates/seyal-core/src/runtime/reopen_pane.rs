@@ -650,15 +650,10 @@ mod tests {
 
         /// What a screen holds once `word` is on it.
         fn screen_with(r: &Arc<Runtime>, session: &str, word: &str) -> String {
-            screen_until(r, session, word, |text| text.contains(word))
+            screen_until(r, session, |text| text.contains(word))
         }
 
-        fn screen_until(
-            r: &Arc<Runtime>,
-            session: &str,
-            expected: &str,
-            ready: impl Fn(&str) -> bool,
-        ) -> String {
+        fn screen_until(r: &Arc<Runtime>, session: &str, ready: impl Fn(&str) -> bool) -> String {
             let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
             loop {
                 let read = ok(r, "session.read", json!({"session": session}));
@@ -668,7 +663,7 @@ mod tests {
                 }
                 assert!(
                     std::time::Instant::now() < end,
-                    "expected fixture text never appeared: {expected}"
+                    "expected fixture text never appeared"
                 );
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
@@ -748,8 +743,7 @@ mod tests {
                 let copies = |text: &str| text.lines().filter(|l| l.trim_end() == line).count();
                 let before = copies(&screen_with(&self.r, session, ""));
                 self.type_line(session, line);
-                let expected = format!("both copies of {line}");
-                screen_until(&self.r, session, &expected, |text| {
+                screen_until(&self.r, session, |text| {
                     // The newline is a write of its own: the row is done once the cursor left it.
                     copies(text) >= before + 2
                         && ok(&self.r, "session.screen", json!({"session": session}))["cursor"]["x"]

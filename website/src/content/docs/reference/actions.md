@@ -3,7 +3,7 @@ title: Action reference
 description: Every runtime action in Seyal 1.0.0, grouped by what it works on.
 ---
 
-Everything Seyal can do is an action with a name. The palette, the [CLI](/reference/cli/), the [socket API](/reference/socket-api/) and [MCP](/reference/mcp/) all call the same ones. This page lists the 621 actions of the app’s background service in 1.0.0, so you can see what is there and find the name to look up.
+Everything Seyal can do is an action with a name. The palette, the [CLI](/reference/cli/), the [socket API](/reference/socket-api/) and [MCP](/reference/mcp/) all call the same ones. This page lists the 655 actions of the app in this release (1.0.0 had 621), so you can see what is there and find the name to look up.
 
 ## Look up one action
 
@@ -29,6 +29,8 @@ The separate `seyald` service has the same actions except `app.*`, `window.*` an
 | What it is for | Actions |
 | --- | --- |
 | Start, read, type into, search and close terminal sessions | `session.clear`, `session.click_cursor`, `session.close`, `session.create`, `session.find`, `session.foreground`, `session.hints`, `session.hyperlink_at`, `session.insert_path`, `session.link_at`, `session.list`, `session.mouse`, `session.paste`, `session.paste_image`, `session.prompt_jump`, `session.prompts`, `session.read`, `session.rename`, `session.reset`, `session.resize`, `session.resize_owner`, `session.resume`, `session.run`, `session.running`, `session.screen`, `session.scroll`, `session.search`, `session.select`, `session.select_drag`, `session.select_end`, `session.selection`, `session.send_key`, `session.send_text`, `session.theme`, `session.type_text`, `session.wait`, `session.wheel` |
+| Recently closed panes and tabs | `closed.list`, `closed.reopen`, `closed.reopen_last` (**Not in release 1.0.0.**) |
+| Undo or redo a workspace edit | `edit.history`, `edit.undo`, `edit.redo` (**Not in release 1.0.0.**) |
 | Split, move, resize, focus and capture panes | `pane.attach`, `pane.balance`, `pane.break_out`, `pane.broadcast_text`, `pane.capture`, `pane.close`, `pane.close_others`, `pane.cycle`, `pane.detach`, `pane.dock`, `pane.float`, `pane.float_rect`, `pane.float_toggle`, `pane.focus`, `pane.focus_directional`, `pane.focus_previous`, `pane.icon`, `pane.move`, `pane.multi_copy`, `pane.multi_search`, `pane.multifocus`, `pane.neighbors`, `pane.new`, `pane.nudge`, `pane.objective.clear`, `pane.objective.get`, `pane.objective.set`, `pane.reopen`, `pane.reorder`, `pane.report`, `pane.resize`, `pane.resize_cells`, `pane.resize_edge`, `pane.resize_percent`, `pane.restore`, `pane.retile`, `pane.reveal`, `pane.rotate_split`, `pane.snapshot_at`, `pane.split`, `pane.split_auto`, `pane.split_preselect`, `pane.split_preview`, `pane.subagent`, `pane.swap`, `pane.terminate`, `pane.timeline`, `pane.timeline_clear`, `pane.title`, `pane.titles`, `pane.zoom`, `pane.zoom_toggle` |
 | Create, rename, reorder and close tabs | `tab.activate`, `tab.autobalance`, `tab.broadcast`, `tab.close`, `tab.close_others`, `tab.create`, `tab.get`, `tab.history`, `tab.list`, `tab.move`, `tab.navigate`, `tab.rename`, `tab.reorder`, `tab.select`, `tab.set_gap` |
 | Group tabs, with a starting folder, environment and color | `workspace.activate`, `workspace.activate_slot`, `workspace.close`, `workspace.collapse`, `workspace.create`, `workspace.defaults`, `workspace.get`, `workspace.list`, `workspace.rename`, `workspace.slot` |
@@ -45,11 +47,21 @@ The separate `seyald` service has the same actions except `app.*`, `window.*` an
 | List and detach the windows connected to the service, and take a picture of one | `window.detach`, `window.list`, `window.report`, `ui.screenshot` |
 | Write a report for a bug, or quit and end all shells | `app.diagnostics`, `app.quit_all` |
 
+**Not in release 1.0.0.** Use `layout.choose` to open a layout preview for a tab, preview choices, and then apply or cancel the preview using its lease.
+
+**Not in release 1.0.0.** Use `agent.show` with an agent's name (and its `run`, to name that exact run) to show it in the pane beside the lead of its request. The agent that was there keeps running without a pane, with its text and size. A tool may use it only with a grant for layout control. It changes nothing for an agent whose pane you closed or moved, or in a tab you arranged yourself, and it answers with the reason. `all: true` gives every agent of the request a pane, for you only. The window uses `layout.report_grid` to tell Core how many columns and rows a tab really has; a tool cannot call it.
+
+**Not in release 1.0.0.** Pass `create_if_absent: true` to `layout.template.save` to save only when the name is unused. An existing name returns a `conflict` error. By default, this action replaces an existing layout of the same name.
+
+**Not in release 1.0.0.** `layout.move` moves a pane or a tab to a new tab, beside another pane, into another tab or to a new workspace. It needs the `control` scope and returns where the item was, with a receipt that puts it back.
+
+**Not in release 1.0.0.** `session.command_results` lists the finished commands of a shell that reports them, newest first, with line count, duration and exit status. `session.copy_command` reads the kept output of one, its command, or both. Both need only the `read` scope.
+
 ## Agents and coordination
 
 | What it is for | Actions |
 | --- | --- |
-| Start, prompt, wait for, hand over to and close agents | `agent.answer`, `agent.approvals`, `agent.attach`, `agent.auto_detect`, `agent.await`, `agent.blocked`, `agent.cancel`, `agent.children`, `agent.close`, `agent.close_impact`, `agent.delegate`, `agent.delegation`, `agent.delegation_result`, `agent.describe`, `agent.discover`, `agent.explain`, `agent.focus`, `agent.get`, `agent.grant`, `agent.guide`, `agent.handover`, `agent.handover.preview`, `agent.handovers`, `agent.inbox`, `agent.interrupt`, `agent.keys`, `agent.label`, `agent.list`, `agent.mail_ack`, `agent.mail_grant`, `agent.mail_policy`, `agent.mail_read`, `agent.mail_send`, `agent.manifest`, `agent.manifest_load`, `agent.manifest_rollback`, `agent.mark_unread`, `agent.meta`, `agent.presets`, `agent.prompt`, `agent.queue_list`, `agent.queue_reply`, `agent.read`, `agent.release`, `agent.rename`, `agent.reply`, `agent.report`, `agent.result`, `agent.rollup`, `agent.screen_reply_challenge`, `agent.settle`, `agent.snooze`, `agent.start`, `agent.start_preset`, `agent.task`, `agent.task_cancel`, `agent.view_delete`, `agent.view_list`, `agent.view_save`, `agent.wait` |
+| Start, prompt, wait for, hand over to and close agents | `agent.answer`, `agent.approvals`, `agent.attach`, `agent.auto_detect`, `agent.await`, `agent.blocked`, `agent.cancel`, `agent.children`, `agent.close`, `agent.close_impact`, `agent.delegate`, `agent.delegation`, `agent.delegation_result`, `agent.describe`, `agent.discover`, `agent.explain`, `agent.focus`, `agent.get`, `agent.grant`, `agent.guide`, `agent.handover`, `agent.handover.preview`, `agent.handovers`, `agent.inbox`, `agent.interrupt`, `agent.keys`, `agent.label`, `agent.list`, `agent.mail_ack`, `agent.mail_grant`, `agent.mail_policy`, `agent.mail_read`, `agent.mail_send`, `agent.manifest`, `agent.manifest_load`, `agent.manifest_rollback`, `agent.mark_unread`, `agent.meta`, `agent.presets`, `agent.prompt`, `agent.queue_edit`, `agent.queue_list`, `agent.queue_messages`, `agent.queue_remove`, `agent.queue_reply`, `agent.queue_send_now`, `agent.read`, `agent.release`, `agent.rename`, `agent.reply`, `agent.report`, `agent.result`, `agent.rollup`, `agent.screen_reply_challenge`, `agent.settle`, `agent.snooze`, `agent.start`, `agent.start_preset`, `agent.task`, `agent.task_cancel`, `agent.task_retry`, `agent.task_start_now`, `agent.view_delete`, `agent.view_list`, `agent.view_save`, `agent.wait` |
 | Saved runs, their replies, changes and export | `run.changes`, `run.export`, `run.get`, `run.list`, `run.pin`, `run.prune`, `run.reply`, `run.resume`, `run.scan`, `run.takeover`, `run.timeline` |
 | An agent’s conversation entries and transcript | `thread.append`, `thread.get`, `thread.recap`, `thread.transcript` |
 | Structured agent connections | `adapter.get`, `adapter.negotiate` |
@@ -69,6 +81,8 @@ The separate `seyald` service has the same actions except `app.*`, `window.*` an
 | Settle task claims reported by several hosts | `federation.arbitrate` |
 | Run one prompt as separate attempts in separate worktrees, and compare them | `fan.compare`, `fan.select`, `fan.start`, `fan.status`, `fan.verify` |
 
+**Not in release 1.0.0.** `agent.queue_messages` lists the messages waiting for an agent, with their text and why they wait. `agent.queue_edit` changes one, `agent.queue_remove` removes one (or takes the removal back with `undo`), and `agent.queue_send_now` types one now. `agent.queue_messages` needs `read`; the others need `input`. Send Now is refused while the agent asks a question, waits for an approval or has ended. `agent.task_retry` gives a failed task again, with the same text, to the same agent as a new task; after a restart the text is gone and it answers `task_text_gone`. `agent.task_start_now` delivers a task that waits for others without waiting for them. Both need `control`.
+
 ## Tasks, review and Git
 
 | What it is for | Actions |
@@ -77,6 +91,7 @@ The separate `seyald` service has the same actions except `app.*`, `window.*` an
 | Group tasks, agents, checkouts and files | `work.archive`, `work.close`, `work.create`, `work.decide`, `work.get`, `work.link`, `work.list`, `work.search` |
 | The command that verifies a task | `verify.configure`, `verify.get` |
 | Review links, summaries and decisions | `review.comment`, `review.decide`, `review.link`, `review.list`, `review.send`, `review.summary` |
+| Edit, resolve and delete review comments, mark them as fixed, and undo one change in a file | `changes.revert_hunk`, `review.delete`, `review.edit`, `review.fixed`, `review.resolve` (**Not in release 1.0.0.**) |
 | Checks a worktree must pass | `gate.record`, `gate.require`, `gate.run`, `gate.status` |
 | Records of what an operation did | `receipt.finish`, `receipt.get`, `receipt.list`, `receipt.resolve`, `receipt.start` |
 | Registered files and whether they changed | `artifact.get`, `artifact.list`, `artifact.prune`, `artifact.register`, `artifact.remove`, `artifact.retain`, `artifact.verify` |
@@ -89,6 +104,8 @@ The separate `seyald` service has the same actions except `app.*`, `window.*` an
 | Turn a remote address into a repository name | `repo.identity` |
 | Commit, push, open a pull request and merge, each with approval | `ship.commit`, `ship.merge`, `ship.merge_check`, `ship.pr`, `ship.preview`, `ship.push` |
 | Commit and push a confirmed revision | `publish.commit`, `publish.confirm`, `publish.push`, `publish.status` |
+
+**Not in release 1.0.0.** Saved workflows have their own actions, for the CLI, MCP and socket API: `workflow.list`, `workflow.get`, `workflow.check`, `workflow.import` and `workflow.runs` need `read`; `workflow.save`, `workflow.delete`, `workflow.run`, `workflow.stop` and `workflow.resume` need `control`. See [Workflows](/terminal/workflows/). The window has no workflow screen yet.
 
 ## Requests and permissions
 
@@ -133,6 +150,8 @@ The separate `seyald` service has the same actions except `app.*`, `window.*` an
 | Port forwards | `forward.close`, `forward.list`, `forward.open`, `forward.rule_add`, `forward.rule_edit`, `forward.rule_list`, `forward.rule_remove`, `forward.socket` |
 | SSH keys | `sshkey.add_to_agent`, `sshkey.generate`, `sshkey.list`, `sshkey.public_key` |
 | Kubernetes contexts, pods and logs | `kube.contexts`, `kube.exec_pane`, `kube.logs_pane`, `kube.open_pane`, `kube.pane_context`, `kube.pods`, `kube.port_forward` |
+| List up to 300 namespaces in the named Kubernetes `context` (**Not in release 1.0.0**) | `kube.namespaces` |
+| Give a Kubernetes context a label such as `prod`, or change one pane’s context or namespace (**Not in release 1.0.0**) | `kube.label_context`, `kube.pane_set` |
 | Find listening ports on this machine | `port.discover` |
 | Print a config snippet for an SSH server you run yourself | `service.ssh_config` |
 | Processor and memory use of sessions and this machine | `resource.host`, `resource.sessions` |

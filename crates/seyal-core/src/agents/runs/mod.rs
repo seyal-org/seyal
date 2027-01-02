@@ -3,6 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 
+mod task_projection;
+pub(crate) use task_projection::InterruptedTask;
+
 impl crate::runtime::Runtime {
     pub(crate) fn run_identity_has_driver(
         &self,
@@ -158,6 +161,8 @@ mod acp;
 mod actions;
 mod capture;
 mod changes;
+mod edit_store;
+pub(crate) mod edits;
 mod git;
 mod git_journal;
 mod git_scan;
@@ -167,6 +172,7 @@ mod record;
 mod reply;
 mod retention;
 mod store;
+mod title_store;
 
 pub(crate) use git::Prepared;
 pub(crate) use record::Book;

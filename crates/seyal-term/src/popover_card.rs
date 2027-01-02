@@ -36,7 +36,12 @@ pub(super) fn color(tone: Tone, colors: &Colors) -> UiColor {
 }
 
 /// Paints a layout. Text is ASCII Seyal laid out to fit, so the renderer must not cut it.
-fn paint(scene: &mut UiScene, laid: &Laid, colors: &Colors) {
+fn paint(
+    scene: &mut UiScene,
+    laid: &Laid,
+    colors: &Colors,
+    answer: Option<crate::app::field_editor::Line<'_>>,
+) {
     super::dialog_surface(scene, laid.panel, colors);
     for item in &laid.items {
         match item {
@@ -83,6 +88,10 @@ fn paint(scene: &mut UiScene, laid: &Laid, colors: &Colors) {
                 tone,
                 caret,
             } => {
+                if *caret && let Some(answer) = answer {
+                    answer.draw(scene, *rect, *size, "", colors.chrome);
+                    continue;
+                }
                 if nonempty(*rect) {
                     paint_text(
                         scene,
@@ -101,6 +110,10 @@ fn paint(scene: &mut UiScene, laid: &Laid, colors: &Colors) {
             }
         }
     }
+}
+
+pub(super) fn draw_layout_picker(app: &App, scene: &mut UiScene) {
+    app.draw_layout_picker(scene);
 }
 
 /// The request in front: records that this frame showed it whole (so Allow may answer it).
@@ -138,7 +151,7 @@ pub(super) fn draw_request(
             *drawn = None;
         }
     }
-    paint(scene, &laid, colors);
+    paint(scene, &laid, colors, Some(app.answer_line()));
 }
 
 pub(super) fn draw_paste(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: &Colors) {
@@ -146,5 +159,5 @@ pub(super) fn draw_paste(app: &App, scene: &mut UiScene, width: f32, height: f32
         return;
     };
     let laid = crate::app::paste_card::lay_out(summary, app.paste_focus, (width, height));
-    paint(scene, &laid, colors);
+    paint(scene, &laid, colors, None);
 }

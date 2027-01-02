@@ -11,7 +11,7 @@ use winit::{event::MouseScrollDelta, keyboard::Key as WinitKey, keyboard::NamedK
 
 use super::{App, Overlay, keyboard::KeyInput, keys, panels};
 use crate::app::gpu::{UiRect, UiScene};
-use crate::app::scene::{Geometry, TITLE_HEIGHT, contains};
+use crate::app::scene::{Geometry, contains};
 
 #[path = "a11y_ids.rs"]
 mod a11y_ids;
@@ -99,6 +99,7 @@ pub(super) const RUN_MAX: usize = 4096;
 pub(super) const HOLD_MAX: usize = 16 * RUN_MAX;
 pub(super) const TOO_LONG: &str = "Too long: shorten it to 4096 bytes or less to run or save it.";
 /// An insert a field with a limit of its own refused.
+const HOLD_LENGTH: &str = "This field takes at most 65,536 bytes. Nothing was added.";
 pub(super) const NOT_ADDED: &str = "Too long for this field. Nothing was added.";
 
 /// Whether `text` is too long to be run.
@@ -221,7 +222,7 @@ pub(super) struct Show {
 fn exact_line(text: &str) -> Result<String, &'static str> {
     let line = super::form::connection_line(text)?;
     if line.len() > HOLD_MAX {
-        return Err(NOT_ADDED);
+        return Err(HOLD_LENGTH);
     }
     Ok(line)
 }
@@ -312,11 +313,12 @@ pub(super) fn quick_rect(width: f32, height: f32) -> UiRect {
     [(width - w) * 0.5, top, w, (height - top - 12.0).max(0.0)]
 }
 
-/// Everything right of the sidebar, left of the right panel and under the title bar.
+/// Everything right of the sidebar, left of the right panel and as high as the panes reach:
+/// under the title bar, or the whole height when the sidebar holds the window controls.
 pub(super) fn pane_area(geometry: &Geometry, width: f32, height: f32) -> UiRect {
     let left = geometry.left_panel.map_or(0.0, |r| r[0] + r[2]);
     let right = geometry.right_panel.map_or(width, |r| r[0]);
-    let top = TITLE_HEIGHT.min(height);
+    let top = geometry.workspace[1].min(height);
     [left, top, (right - left).max(0.0), height - top]
 }
 
@@ -324,11 +326,13 @@ pub(super) fn pane_area(geometry: &Geometry, width: f32, height: f32) -> UiRect 
 pub(super) fn view_rect(app: &App, width: f32, height: f32) -> UiRect {
     const GAP: f32 = 8.0;
     let [x, y, w, h] = pane_area(&app.geometry(), width, height);
+    // Without a title bar the panes' own gap is above them: the view starts level with them.
+    let top = if y < GAP { GAP } else { y + GAP };
     [
         x + GAP,
-        y + GAP,
+        top,
         (w - 2.0 * GAP).max(0.0),
-        (h - 2.0 * GAP).max(0.0),
+        (y + h - top - GAP).max(0.0),
     ]
 }
 
@@ -574,6 +578,15 @@ impl App {
                 View::Manage => cards::refuse(self, why),
             }
             self.announce(why.to_owned());
+            if self
+                .cx
+                .request
+                .as_ref()
+                .is_some_and(|r| r.page.as_deref() == Some("kubernetes"))
+            {
+                // No context is chosen in its place: say why it is empty.
+                self.confirm(format!("No context chosen: {why}"));
+            }
         }
         self.force_dirty = true;
     }
@@ -1009,6 +1022,7 @@ impl App {
         self.accessibility_ids.navigation_target(node).is_some()
             || self.accessibility_ids.tab_of_node(node).is_some()
             || node == super::accessibility::A11Y_NEW_TAB
+            || super::chrome::is_window_control(node)
     }
 
     /// The panes' rows were read again: what a list holds may move with them.

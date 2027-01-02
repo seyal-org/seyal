@@ -34,6 +34,7 @@ pub mod attrib;
 pub mod discover;
 pub mod dispatch;
 mod drivers;
+mod extension_actions;
 mod handover;
 mod handover_preview;
 pub mod identify;
@@ -46,15 +47,18 @@ pub mod mcp_registration;
 mod meta;
 mod ops;
 mod orch;
+mod panel_tasks;
 pub(crate) mod places;
 pub mod profile;
 mod profile_store;
+mod queue_manage;
 pub(crate) mod review;
 mod review_anchor;
 mod review_send;
 pub(crate) mod runs;
 pub(crate) mod ship;
 pub(crate) mod spawn;
+mod start;
 pub(crate) mod task;
 mod task_await;
 mod task_borrowed;
@@ -63,18 +67,22 @@ mod task_cancel;
 mod task_close;
 mod task_launch;
 mod task_limits;
+mod task_live_text;
 mod task_model;
 mod task_ready;
 mod task_receipt;
 mod task_reply;
+mod task_retry;
 mod task_scope;
 mod task_shape;
+mod task_start_now;
 mod task_store;
 mod task_table;
 mod task_verify;
 mod task_view;
 mod task_watch;
 pub(crate) mod team;
+pub(crate) mod titles;
 pub(crate) mod transcript;
 mod view;
 pub(crate) mod workflow;
@@ -114,6 +122,8 @@ pub(crate) const NAMES: &[&str] = &[
     "agent.task",
     "agent.await",
     "agent.task_cancel",
+    "agent.task_start_now",
+    "agent.task_retry",
     // new
     "agent.label",
     "agent.rename",
@@ -148,6 +158,10 @@ pub(crate) const NAMES: &[&str] = &[
     "agent.snooze",
     "agent.queue_reply",
     "agent.queue_list",
+    "agent.queue_messages",
+    "agent.queue_edit",
+    "agent.queue_remove",
+    "agent.queue_send_now",
     "agent.mail_send",
     "agent.mail_read",
     "agent.mail_ack",
@@ -719,372 +733,6 @@ impl Runtime {
         Ok(())
     }
 
-    pub(crate) fn ext_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
-        if m == "run.resume" {
-            self.require_run_owner()?;
-            return self.resume_acp(&json!({"run_id":p["run_id"],"agent":p["agent"]}));
-        }
-        if m == "run.takeover" {
-            self.require_run_owner()?;
-            return self.takeover_acp(&p);
-        }
-        if m.starts_with("run.") {
-            return self.run_call(m, &p);
-        }
-        // Read-only enumeration on a saved host goes through the host bridge (the same scopes,
-        // argv quoting and blocked-host rules as `host.api`); the answer is the remote's own.
-        if matches!(m, "agent.list" | "agent.get")
-            && let Some(h) = p["host_id"].as_str()
-        {
-            let mut inner = p.clone();
-            if let Some(o) = inner.as_object_mut() {
-                o.remove("host_id");
-                o.remove("forward_id");
-            }
-            let bridge =
-                json!({"host_id": h, "method": m, "params": inner, "forward_id": p["forward_id"]});
-            // The caller needs the scope of the bridge, not just of a read.
-            self.gate(&crate::access::current(), "host.api", &bridge)?;
-            let mut r = self.call("host.api", bridge)?;
-            if let Some(a) = r.as_array_mut() {
-                for v in a {
-                    v["host_id"] = json!(h);
-                }
-            } else if r.is_object() {
-                r["host_id"] = json!(h);
-                // A page: the agents are in `items`; each says which host it is from.
-                if let Some(items) = r["items"].as_array_mut() {
-                    for v in items {
-                        v["host_id"] = json!(h);
-                    }
-                }
-            }
-            return Ok(r);
-        }
-        match m {
-            "agent.screen_reply_challenge" => return self.x_screen_reply_challenge(p),
-            "agent.start" => return self.ext_start(p),
-            "agent.get" => {
-                let name = p["agent"].as_str().unwrap_or("");
-                let sid = self.x_session(name)?;
-                if let Err(error) = self.poll_report(name, Some(&sid))
-                    && !crate::agents::transient_state_error(&error)
-                {
-                    return Err(error);
-                }
-                let mut v = self.x_view(name)?;
-                if v["session"].as_str() != Some(sid.as_str()) {
-                    return Err(err("stale", "agent occupant changed while reading"));
-                }
-                if let Some(session) = v["session"].as_str() {
-                    let places = self.scoped_agent_places(name, session);
-                    v["home"] = places["home"].clone();
-                    v["repos"] = places["repos"].clone();
-                    v["repos_more"] = places["repos_more"].clone();
-                }
-                self.guard_screen_text(name, &mut v);
-                return Ok(v);
-            }
-            "agent.list" => {
-                self.poll_reports();
-                let mut names: Vec<String> = self.agents.locked().keys().cloned().collect();
-                names.sort();
-                let mut places_cache = places::PlacesRequestCache::new();
-                let mut result = json!(
-                    names
-                        .iter()
-                        .filter_map(|n| self.x_view_for_list_with_current_dir(n).ok())
-                        .map(|(mut v, current_dir)| {
-                            let places = self.scoped_agent_places_cached_at(
-                                v["agent"].as_str().unwrap_or_default(),
-                                v["session"].as_str().unwrap_or_default(),
-                                &mut places_cache,
-                                current_dir.as_deref(),
-                            );
-                            Self::set_scoped_agent_list_places(&mut v, places);
-                            if let Some(o) = v.as_object_mut() {
-                                o.remove("text");
-                                if o.get("driver").and_then(Value::as_str) == Some("acp") {
-                                    o.remove("events");
-                                    o.remove("reply");
-                                }
-                            }
-                            v
-                        })
-                        .collect::<Vec<_>>()
-                );
-                let current_sessions: std::collections::HashMap<String, String> = self
-                    .agents
-                    .locked()
-                    .iter()
-                    .map(|(name, agent)| (name.clone(), agent.session.clone()))
-                    .collect();
-                if !places_cache.validate_and_commit(self)
-                    && let Some(rows) = result.as_array_mut()
-                {
-                    for row in rows {
-                        if let Some(object) = row.as_object_mut() {
-                            object.insert("home".into(), Value::Null);
-                            object.insert("repos".into(), json!([]));
-                            object.insert("repos_more".into(), json!(0));
-                        }
-                    }
-                }
-                if let Some(rows) = result.as_array_mut() {
-                    rows.retain(|view| {
-                        view["agent"]
-                            .as_str()
-                            .zip(view["session"].as_str())
-                            .is_some_and(|(name, session)| {
-                                current_sessions
-                                    .get(name)
-                                    .is_some_and(|current| current == session)
-                            })
-                    });
-                }
-                return Ok(result);
-            }
-            "agent.wait" => return self.agent_call(m, p),
-            // It may wait for the screen to settle first: the caller's grant is checked again when
-            // the text is handed over.
-            "agent.prompt" => {
-                return self.ext_prompt(p, None, false, Self::grant_token().as_deref());
-            }
-            "agent.interrupt" => {
-                let holder = p["holder"].as_str().map(String::from);
-                if let Some(name) = p["agent"].as_str().filter(|a| self.is_acp(a)) {
-                    return self.structured_cancel(name, &p, None, None, None);
-                }
-                self.x_guard(p["agent"].as_str().unwrap_or(""), holder.as_deref())?;
-                return self.agent_call(m, p);
-            }
-            _ => {}
-        }
-        if let Some(r) = self.agent_lifecycle_call(m, &p) {
-            return r;
-        }
-        if let Some(r) = self.handover_call(m, &p) {
-            return r;
-        }
-        if let Some(r) = self.meta_call(m, &p) {
-            return r;
-        }
-        if let Some(r) = self.route_call(m, &p) {
-            return r;
-        }
-        if let Some(r) = self.ops_call(m, &p) {
-            return r;
-        }
-        if let Some(r) = self.discover_call(m, &p) {
-            return r;
-        }
-        if let Some(r) = self.task_call(m, &p) {
-            return r;
-        }
-        if let Some(r) = self.orch_call(m, &p) {
-            return r;
-        }
-        if let Some(r) = self.workflow_call(m, &p) {
-            return r;
-        }
-        if let Some(r) = self.ship_call(m, &p) {
-            return r;
-        }
-        Err(err("unknown_method", format!("no action {m}")))
-    }
-
-    fn ext_start(self: &Arc<Self>, mut p: Value) -> CallResult {
-        let (driver, decision) = self.choose_driver(&p, &p["driver"], None)?;
-        self.start_defaults(&mut p)?;
-        launch::bind_name(self, p["name"].as_str().unwrap_or_default())?;
-        if driver == drivers::Driver::Acp {
-            return self.launch_structured(p);
-        }
-        let made = p["worktree_created"].clone();
-        let mut started = self.ext_start_made(p);
-        if let (Ok(reply), Some(note)) = (&mut started, decision) {
-            reply["driver_note"] = json!(note);
-        }
-        // A worktree made for a start that then failed goes again (it is new and clean; its
-        // branch stays), so the same request can be retried as it is.
-        if started.is_err()
-            && let (Some(repo), Some(name)) = (made["repo"].as_str(), made["name"].as_str())
-        {
-            let _ = self.call("worktree.remove", json!({"repo": repo, "name": name}));
-        }
-        started
-    }
-
-    pub(super) fn ext_start_pane_acp_task(
-        self: &Arc<Self>,
-        mut p: Value,
-        permit: acp::managed::PaneTaskGrant,
-    ) -> CallResult {
-        let (driver, _) = self.choose_driver(&p, &p["driver"], Some(&permit))?;
-        if driver != drivers::Driver::Acp {
-            return Err(err("unsupported_driver", "pane task grant requires ACP"));
-        }
-        self.start_defaults(&mut p)?;
-        launch::bind_name(self, p["name"].as_str().unwrap_or_default())?;
-        self.launch_structured_task(p, Some(permit))
-    }
-
-    fn ext_start_made(self: &Arc<Self>, p: Value) -> CallResult {
-        self.ext_start_made_with_run(p, None, None)
-    }
-
-    pub(crate) fn ext_start_made_with_run(
-        self: &Arc<Self>,
-        p: Value,
-        stable_identity: Option<&runs::Identity>,
-        takeover_session: Option<&str>,
-    ) -> CallResult {
-        let prompt = p["prompt"].as_str().map(String::from);
-        let name = p["agent_name"]
-            .as_str()
-            .or_else(|| p["name"].as_str())
-            .unwrap_or("")
-            .to_string();
-        let prior_session = self.agents.locked().get(&name).map(|a| a.session.clone());
-        // Validate the program before anything starts: it must exist and be runnable, and the
-        // arguments must be sane. A kind's own command is checked the same way.
-        let explicit = launch::explicit_argv(&p["argv"])?;
-        // Resolved once, here, and handed on as the argv to run: what is checked is what starts.
-        // A kind that cannot be resolved (no command, no argv) is left to `agent.start`, which
-        // reports it; a resume request that cannot be resolved fails here, before anything runs.
-        let kind_name = p["kind"].as_str().unwrap_or("").to_string();
-        let active_profile = self.x_inner(|i| i.manifest.active.clone());
-        let resume = p["resume"].as_str().map(String::from);
-        if !p["resume"].is_null() && resume.is_none() {
-            return Err(err("invalid_params", "resume must be a string"));
-        }
-        let launch_override = launch::take_resolved(
-            self,
-            &name,
-            &kind_name,
-            explicit.as_deref(),
-            &active_profile.sha256,
-        )?;
-        let screen_reply_profile = if explicit.is_none() {
-            active_profile
-                .kind(&kind_name)
-                .and_then(crate::agents::screen_reply::profile_fingerprint)
-        } else {
-            None
-        };
-        let launch = match launch_override.map(Ok).unwrap_or_else(|| {
-            active_profile.resolve_launch(&kind_name, explicit.as_deref(), resume.as_deref())
-        }) {
-            Ok(mut launch) => {
-                launch.argv[0] = self.resolve_program(&launch.argv[0], launch.origin)?;
-                self.add_private_server_flag(active_profile.kind(&kind_name), &mut launch);
-                Some(launch)
-            }
-            Err(e) if resume.is_none() && e.code == "invalid_params" && explicit.is_none() => None,
-            Err(e) => return Err(e),
-        };
-        let ready_wait = p["wait_ready"].as_bool().unwrap_or(false);
-        let ready_ms = p["ready_timeout_ms"]
-            .as_u64()
-            .unwrap_or(READY_TIMEOUT_MS)
-            .min(60_000);
-        let token = random_token().map_err(|e| {
-            err(
-                "internal",
-                format!("no randomness for the agent token: {e}"),
-            )
-        })?;
-        let dir = report_dir(self.st.dir.as_deref())?;
-        let path = dir.join(format!("{name}-{}.rep", &token[..8]));
-        let kind = p["kind"].as_str().unwrap_or("").to_string();
-        let control = dir.join(format!("{name}-{}.ctl", &token[..8]));
-        let run_id = if let Some(identity) = stable_identity {
-            if !identity.valid() {
-                return Err(err("invalid_params", "run id is invalid"));
-            }
-            identity.id.clone()
-        } else {
-            runs::fresh_id()?
-        };
-        let mut env = vec![
-            ("SEYAL_RUN".to_string(), run_id.clone()),
-            ("SEYAL_AGENT_NAME".to_string(), name.clone()),
-            ("SEYAL_AGENT_KIND".to_string(), kind),
-            ("SEYAL_AGENT_TOKEN".to_string(), token.clone()),
-            ("SEYAL_AGENT_REPORT".to_string(), path.display().to_string()),
-            (
-                "SEYAL_AGENT_CONTROL".to_string(),
-                control.display().to_string(),
-            ),
-            ("SEYAL_AGENT_PROTOCOL".to_string(), "1".to_string()),
-        ];
-        if let Some(identity) = stable_identity {
-            env.push(("SEYAL_ROOT_RUN".into(), identity.root.clone()));
-            env.push((
-                "SEYAL_PARENT_RUN".into(),
-                identity.parent.clone().unwrap_or_default(),
-            ));
-        }
-        // The agent's own PATH is the user's, not the app's short one.
-        if let Some(path) = crate::agent_path::child_path_for(
-            &self.setting_str("agents.command_path"),
-            launch
-                .as_ref()
-                .is_some_and(|launch| launch.origin != launch::Origin::Explicit),
-        ) {
-            env.push(("PATH".to_string(), path));
-        }
-        let initial = stable_identity
-            .is_none()
-            .then(|| self.prepare_run_git(&p))
-            .flatten();
-        let r = {
-            let _g = EnvGuard::set(self, run_id.clone(), env);
-            self.start_agent_pty(p.clone(), launch, takeover_session)
-        };
-        let mut r = r?;
-        let sid = r["session"].as_str().unwrap_or("").to_string();
-        if let Some(prior) = prior_session.filter(|prior| prior != &sid) {
-            self.discard_screen_reply(&prior, None);
-        }
-        let (child, _) = self.get(&sid).map(|s| s.pids()).unwrap_or((None, None));
-        let screen_reply_peer = child.and_then(|pid| {
-            crate::platform::process::start_identity(pid)
-                .map(|start| team::ScreenReplyPeer { pid, start })
-        });
-        let rp = path.clone();
-        let teamwork_active = self.pack_state("teamwork") != crate::packs::PackState::Off;
-        self.x_per(&name, &sid, |per| {
-            per.token = token;
-            per.report_path = Some(rp);
-            per.control_path = Some(control);
-            per.child_pid = child;
-            if teamwork_active {
-                per.team().screen_reply_profile = screen_reply_profile;
-                per.team().screen_reply_peer = screen_reply_peer;
-            }
-        });
-        self.note_agent_home(&name, &sid, &p);
-        if let Some(initial) = initial {
-            self.install_run_git(&run_id, Some(initial));
-        }
-        if ready_wait {
-            r["ready"] = self.wait_ready(&name, &sid, ready_ms);
-        }
-        if let Some(w) = p["worktree_created"].as_object() {
-            r["worktree"] = json!(w);
-        }
-        // A first prompt is written when the agent is idle, never into a half-booted screen.
-        if let Some(text) = prompt {
-            self.deliver_initial_prompt_when_ready(&name, &sid, &run_id, &text, 120);
-            r["prompt"] = json!("queued");
-            r["initial_prompt"] = json!({"status":"waiting", "reason":"awaiting_readiness"});
-        }
-        r["report_channel"] = json!({"protocol": 1, "env": ["SEYAL_RUN", "SEYAL_AGENT_NAME", "SEYAL_AGENT_TOKEN", "SEYAL_AGENT_REPORT", "SEYAL_AGENT_CONTROL"],
-            "format": "append one JSON object per line: {token, seq, state, message?, turn?, ack?, submission?, reply?}", "source": "reported"});
-        Ok(r)
-    }
-
     /// Resolve a manifest program to the exact path checked, independently of the PTY's cwd and
     /// PATH. Explicit argv keeps its existing lookup behavior.
     pub(crate) fn resolve_program(
@@ -1210,7 +858,7 @@ impl Runtime {
         require_ready: bool,
         grant: Option<&str>,
     ) -> CallResult {
-        self.ext_prompt_inner(p, expected, require_ready, grant, None)
+        self.ext_prompt_inner(p, expected, require_ready, grant, None, None)
     }
 
     pub(crate) fn ext_task_prompt(
@@ -1221,7 +869,17 @@ impl Runtime {
         grant: Option<&str>,
         task_id: &str,
     ) -> CallResult {
-        self.ext_prompt_inner(p, expected, require_ready, grant, Some(task_id))
+        self.ext_prompt_inner(p, expected, require_ready, grant, Some(task_id), None)
+    }
+
+    fn ext_review_prompt(
+        self: &Arc<Self>,
+        p: Value,
+        session: &str,
+        grant: Option<&str>,
+        recipient: Option<&runs::edits::ReviewRecipient>,
+    ) -> CallResult {
+        self.ext_prompt_inner(p, Some(session), false, grant, None, recipient)
     }
 
     fn ext_prompt_inner(
@@ -1231,13 +889,14 @@ impl Runtime {
         require_ready: bool,
         grant: Option<&str>,
         managed_task_id: Option<&str>,
+        recipient: Option<&runs::edits::ReviewRecipient>,
     ) -> CallResult {
         let name = p["agent"].as_str().unwrap_or("").to_string();
         self.poll_reports();
         let sid = self.x_session(&name)?;
         self.check_agent_session(&name, &sid, expected)?;
         if self.is_acp(&name) {
-            return self.structured_prompt(p, &sid, grant, managed_task_id);
+            return self.structured_prompt(p, &sid, grant, managed_task_id, recipient);
         }
         let turn_before = self.x_inner(|inner| {
             inner
@@ -1246,7 +905,14 @@ impl Runtime {
                 .filter(|per| per.session == sid)
                 .and_then(|per| per.turn.clone())
         });
-        let mut r = self.prompt_session(p, Some(&sid), require_ready, grant, managed_task_id)?;
+        let mut r = self.prompt_session(
+            p,
+            Some(&sid),
+            require_ready,
+            grant,
+            managed_task_id,
+            recipient,
+        )?;
         if let Ok(v) = self.x_view_in_session(&name, Some(&sid))
             && let Some(turn) = v["turn"]["id"].as_str()
             && Some(turn) != turn_before.as_deref()

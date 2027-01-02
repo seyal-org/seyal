@@ -112,9 +112,9 @@ fn a_squeeze_shrinks_then_rails_then_the_last_asked_panel_wins() {
         "{p:?}"
     );
     assert!(card_width(900.0, p) >= MIN_TERMINAL - 0.01);
-    // Rail: the full sidebar falls back to the rail beside the right panel, when the rail, the
-    // panel's minimum and the terminal all fit.
-    let p = plan(720.0, ask(true, true, false));
+    // Rail: a right panel asked for last keeps its room while the full sidebar falls back to
+    // the rail beside it, when the rail, the panel's minimum and the terminal all fit.
+    let p = plan(720.0, ask(true, true, true));
     assert!(p.rail && p.left == RAIL_WIDTH && p.right >= 240.0, "{p:?}");
     assert!(card_width(720.0, p) >= MIN_TERMINAL - 0.01, "{p:?}");
     // Still short: the panel asked for last wins and the other yields.
@@ -639,15 +639,28 @@ fn changes_show_file_tiles_and_a_diff_without_git_headers() {
 
 fn mover() -> AgentNode {
     AgentNode {
+        session: None,
+        run_id: None,
+        owned_tasks: None,
         name: "fix-login".into(),
         title: "Fix the login test".into(),
         named: true,
         kind: None,
         depth: 0,
+        state_secs: None,
+        state_since_ms: None,
         message: None,
         dot: Dot::Working,
+        has_projection: false,
+        projection: None,
         parent: None,
         place: None,
+        home: None,
+        home_repo: None,
+        home_branch: None,
+        current_dir: None,
+        repos: vec![],
+        exited: false,
         subagents: vec![],
         unseen: false,
     }
@@ -670,6 +683,122 @@ fn agent_state() -> PanelsState {
     state.mode = RightMode::Changes;
     state.agent_changes = Some(view);
     state
+}
+
+#[test]
+fn agent_row_keeps_its_recorded_home_after_moving_and_after_exit() {
+    let mut state = PanelsState::new();
+    state.activity = activity::parse_activity(&json!({"activity":{"agents":[{
+        "agent":"worker","kind":"agent","state":"working","pane":"pane-1",
+        "home":{"path":"/Users/me/api/worktrees/fix-login","repo":"/Users/me/api/worktrees/fix-login",
+                "worktree":{"name":"fix-login","branch":"fix-login"}},
+        "repos":["/Users/me/api/worktrees/fix-login","/Users/me/web"],
+        "current_dir":"/Users/me/web",
+        "process":{"exited":false}
+    }]}}));
+    let spoken = state.item_description(agents::Item(0)).unwrap();
+    assert!(
+        spoken.contains("/Users/me/api/worktrees/fix-login"),
+        "{spoken}"
+    );
+    assert!(spoken.contains("fix-login"), "{spoken}");
+    assert!(
+        spoken.contains(&format!(
+            "Working in {}",
+            crate::app::tabstrip::tilde_path("/Users/me/web")
+        )),
+        "{spoken}"
+    );
+    state.activity.agents[0].current_dir = state.activity.agents[0].home.clone();
+    let back = state.item_description(agents::Item(0)).unwrap();
+    assert!(!back.contains("Working in"), "{back}");
+    state.activity.agents[0].dot = Dot::Idle;
+    state.activity.agents[0].exited = true;
+    state.activity.agents[0].current_dir = None;
+    let spoken = state.item_description(agents::Item(0)).unwrap();
+    assert!(
+        spoken.contains("/Users/me/api/worktrees/fix-login"),
+        "{spoken}"
+    );
+    assert!(spoken.contains("also worked in"), "{spoken}");
+}
+
+#[test]
+fn agent_changes_keep_home_first_and_admit_their_unattributed_limit() {
+    let state = agent_state();
+    let view = state.agent_changes.as_ref().unwrap();
+    assert!(view.sections[0].home);
+    assert_eq!(view.sections[1].repo, "/Users/me/work/api");
+    assert!(right::agent_changes::LIMIT_NOTE.contains("may include work that is not this agent's"));
+}
+
+#[test]
+fn ended_agent_names_the_parent_repo_as_other_work_after_a_worktree_home() {
+    let mut state = PanelsState::new();
+    state.activity = activity::parse_activity(&json!({"activity":{"agents":[{
+        "agent":"worker", "state":"done", "pane":"pane-1", "exited":true,
+        "home":{"path":"/project/worktrees/fix","repo":"/project/worktrees/fix"},
+        "repos":["/project/worktrees/fix","/project"]
+    }]}}));
+    let spoken = state.item_description(agents::Item(0)).unwrap();
+    assert!(spoken.contains("also worked in /project"), "{spoken}");
+}
+
+#[test]
+fn an_away_row_is_taller_and_the_rows_after_it_follow_its_real_height() {
+    let mut state = PanelsState::new();
+    state.activity = activity::parse_activity(&json!({"activity":{"agents":[
+        {"agent":"a","state":"working","pane":"p1","home":{"path":"/p/a"},
+         "current_dir":"/p/elsewhere","repos":[],"exited":false},
+        {"agent":"b","state":"working","pane":"p2","home":{"path":"/p/b"},
+         "current_dir":"/p/b","repos":[],"exited":false}
+    ]}}));
+    let layout = state.agents_layout([0.0, 0.0, 250.0, 300.0]);
+    let heights: Vec<f32> = layout.rows.iter().map(|(r, _)| r[3]).collect();
+    assert_eq!(heights.len(), 2);
+    assert!(heights.contains(&60.0) && heights.contains(&44.0));
+    let (first, second) = (layout.rows[0].0, layout.rows[1].0);
+    assert_eq!(first[1] + first[3], second[1]);
+}
+
+#[test]
+fn away_agent_row_is_legible_in_light_and_dark_at_sidebar_width() {
+    let mut state = PanelsState::new();
+    state.activity = activity::parse_activity(&json!({"activity":{"agents":[{
+        "agent":"worker", "state":"working", "pane":"pane-1",
+        "home":{"path":"/Users/me/really-long-project/worktrees/fix-login",
+                "worktree":{"branch":"fix-login"}},
+        "current_dir":"/Users/me/web", "repos":[], "exited":false
+    }]}}));
+    for dark in [false, true] {
+        let layout = state.agents_layout([0.0, 0.0, 250.0, 220.0]);
+        let mut scene = UiScene::default();
+        agents::draw_agents(
+            &mut scene,
+            &layout,
+            &state,
+            [-1.0, -1.0],
+            colors(dark),
+            &crate::app::appearance::Appearance::default(),
+        );
+        let texts = texts_of(&scene);
+        assert!(
+            has(
+                &texts,
+                &format!(
+                    "Working in {}",
+                    crate::app::tabstrip::tilde_path("/Users/me/web")
+                )
+            ),
+            "{dark}: {texts:?}"
+        );
+        // The row keeps its two lines and adds the away line; the home folder and branch
+        // are in the hover card and the spoken row.
+        let spoken = state.item_description(agents::Item(0)).unwrap();
+        assert!(spoken.contains("fix-login"), "{spoken}");
+        assert!(spoken.contains("really-long-project"), "{spoken}");
+        assert_eq!(layout.rows[0].0[3], 60.0);
+    }
 }
 
 #[test]
@@ -773,7 +902,7 @@ fn activity_lists_background_work_but_not_agents() {
         let mut scene = UiScene::default();
         draw_right(&mut scene, rect, &state, [0.0, 0.0], colors(dark));
         let texts = texts_of(&scene);
-        for want in ["Processes & jobs", "cargo test", "Running", "dev · 9m ago"] {
+        for want in ["Running without an agent", "cargo test", "dev, 9 min"] {
             assert!(has(&texts, want), "{want} missing from {texts:?}");
         }
         for absent in ["Agents", "release", "Approval"] {
@@ -787,7 +916,7 @@ fn activity_lists_background_work_but_not_agents() {
     assert_eq!(
         state.act_items(),
         [
-            right::ActItem::Caption("Processes & jobs"),
+            right::ActItem::Caption(right::ActGroup::Background, 1),
             right::ActItem::Row(0)
         ]
     );
@@ -801,7 +930,7 @@ fn a_process_row_names_its_owner_before_where_it_runs() {
         {"label":"npm run dev","agent":"dev","secs":120,"pane":"p1","workspace":"w1","tab":"t1"}]}}));
     let sub = &state.act_rows()[0].sub;
     assert!(sub.starts_with("dev"), "owner leads the subtitle: {sub}");
-    assert!(sub.ends_with("2m ago"), "age closes it: {sub}");
+    assert!(sub.ends_with("2 min"), "age closes it: {sub}");
 }
 
 #[test]
@@ -809,7 +938,7 @@ fn the_activity_list_scrolls_in_whole_items_and_keeps_the_selection_in_view() {
     let items = act_items_for(20, 5);
     assert!(matches!(
         items[0],
-        right::ActItem::Caption("Processes & jobs")
+        right::ActItem::Caption(right::ActGroup::Background, 20)
     ));
     let height = 200.0;
     let window = right::act_window(&items, 0, height);
@@ -819,7 +948,7 @@ fn the_activity_list_scrolls_in_whole_items_and_keeps_the_selection_in_view() {
         y + if matches!(last, right::ActItem::Row(_)) {
             ACT_ROW
         } else {
-            24.0
+            crate::app::kit::GROUP_HEIGHT
         } <= height
     );
     let first = act_keep_visible(&items, 0, 12, height);
@@ -836,11 +965,14 @@ fn the_activity_list_scrolls_in_whole_items_and_keeps_the_selection_in_view() {
 }
 
 fn act_items_for(background: usize, runs: usize) -> Vec<right::ActItem> {
-    right::act_items(background, runs)
+    right::act_items(&[
+        (right::ActGroup::Background, background),
+        (right::ActGroup::Today, runs),
+    ])
 }
 
 #[test]
-fn agent_runs_use_plain_words_and_hide_raw_ids_and_unknown_state() {
+fn agent_runs_use_plain_words_and_hide_raw_ids_and_state_tokens() {
     let mut state = PanelsState::new();
     state.mode = RightMode::Activity;
     state.activity.runs = super::activity::parse_runs(&serde_json::json!({"items":[
@@ -852,29 +984,28 @@ fn agent_runs_use_plain_words_and_hide_raw_ids_and_unknown_state() {
     ]}));
     let rows = state.act_rows();
     let names: Vec<_> = rows.iter().map(|r| r.name.as_str()).collect();
-    assert_eq!(
-        names,
-        [
-            "alpha \u{b7} Live",
-            "beta \u{b7} Finished",
-            "gamma \u{b7} Ended at restart",
-            "delta \u{b7} Live"
-        ]
-    );
+    assert_eq!(names, ["alpha", "delta", "beta", "gamma"]);
     let chips: Vec<_> = rows
         .iter()
         .map(|r| r.chip.as_ref().map(|(label, _)| label.as_str()))
         .collect();
-    assert_eq!(chips, [Some("Running"), None, Some("Failed"), None]);
+    assert_eq!(
+        chips,
+        [Some("Running"), Some("Unknown"), None, Some("Failed")]
+    );
     for row in &rows {
-        assert!(!row.sub.contains("root"), "raw root id shown: {}", row.sub);
-        for raw in ["closed", "orphaned", "unknown"] {
+        for raw in ["run-", "root-", "closed", "orphaned", "mystery"] {
             assert!(!row.name.contains(raw) && !row.sub.contains(raw));
+            assert!(
+                row.chip
+                    .as_ref()
+                    .is_none_or(|(label, _)| !label.contains(raw))
+            );
         }
     }
     assert_eq!(
         state.act_items()[0],
-        right::ActItem::Caption("Agent runs \u{b7} E exports")
+        right::ActItem::Caption(right::ActGroup::Live, 2)
     );
 }
 
@@ -887,13 +1018,22 @@ fn closed_runs_say_failed_for_a_failed_outcome_and_ended_for_any_other() {
         {"run_id":"run-o","agent":"beta","state":"mystery","disposition":"closed","started_ms":2},
         {"run_id":"run-i","agent":"gamma","state":"idle","disposition":"closed","started_ms":1}
     ]}));
-    let names: Vec<_> = state.act_rows().into_iter().map(|r| r.name).collect();
+    let rows = state.act_rows();
+    let words: Vec<_> = rows
+        .iter()
+        .map(|r| {
+            (
+                r.name.as_str(),
+                r.chip.as_ref().map(|(word, _)| word.as_str()),
+            )
+        })
+        .collect();
     assert_eq!(
-        names,
+        words,
         [
-            "alpha \u{b7} Failed",
-            "beta \u{b7} Ended",
-            "gamma \u{b7} Ended"
+            ("alpha", Some("Failed")),
+            ("beta", Some("Ended")),
+            ("gamma", Some("Ended"))
         ]
     );
 }
@@ -961,6 +1101,7 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
             title: "t".into(),
             titled: true,
             agent_title: None,
+            agent_title_task: false,
             folder: "f".into(),
             cwd: None,
             repo: None,
@@ -1166,4 +1307,47 @@ fn a_typed_ssh_row_is_named_and_a_protected_destination_shows_as_protected() {
     // The pane's own label wins, unless only the typed destination is protected.
     assert!(rows[2].environment.as_ref().unwrap().protected);
     assert_eq!(rows[3].environment.as_ref().unwrap().name, "prod");
+}
+
+/// B4.4: in a small window the right panel gives way first, then the sidebar, never the terminal;
+/// the plan is made from what was asked for each time, so a wider window brings them back.
+#[test]
+fn the_right_panel_gives_way_before_the_sidebar_and_both_come_back() {
+    let mut last = plan(1400.0, ask(true, true, false));
+    assert_eq!((last.left, last.right), (255.0, 310.0));
+    let mut right_gone_at = None;
+    let mut sidebar_shrunk_at = None;
+    let mut rail_at = None;
+    for width in (400..=1400).rev().step_by(10) {
+        let width = width as f32;
+        let p = plan(width, ask(true, true, false));
+        assert!(
+            card_width(width, p) >= MIN_TERMINAL - 0.01 || p.left + p.right == 0.0 || p.rail,
+            "{width}: the terminal keeps its room {p:?}"
+        );
+        if p.right == 0.0 && right_gone_at.is_none() {
+            right_gone_at = Some(width);
+        }
+        if p.left < 255.0 && sidebar_shrunk_at.is_none() {
+            sidebar_shrunk_at = Some(width);
+        }
+        if p.rail && rail_at.is_none() {
+            rail_at = Some(width);
+        }
+        last = p;
+    }
+    let (gone, shrunk, rail) = (
+        right_gone_at.expect("the right panel goes"),
+        sidebar_shrunk_at.expect("the sidebar shrinks"),
+        rail_at.expect("the sidebar becomes the rail"),
+    );
+    assert!(
+        gone > shrunk,
+        "the right panel is gone before the sidebar shrinks"
+    );
+    assert!(shrunk > rail, "the sidebar shrinks before it is the rail");
+    assert!(last.left > 0.0, "the sidebar is never dropped");
+    // Back in a wide window both are as asked.
+    let p = plan(1400.0, ask(true, true, false));
+    assert_eq!((p.left, p.right, p.rail), (255.0, 310.0, false));
 }

@@ -4,12 +4,6 @@ use super::*;
 
 const A11Y_RIGHT: u64 = 0x7000_8000;
 
-/// The one rule for "needs you": agents waiting, requests nobody answered, errors not cleared.
-/// The bell's badge and the centre's header both use it.
-pub(in crate::app) fn needs_you_count(agents: usize, requests: usize, errors: usize) -> usize {
-    agents + requests + errors
-}
-
 /// A panel as a screen reader sees it: a named list of rows, one of them selected.
 pub(in crate::app) struct AccessiblePanel {
     pub id: u64,
@@ -57,6 +51,10 @@ pub(in crate::app) enum RunControl {
     Needs,
     View(RunView),
     Details,
+    /// Export, Pin or Prune under Details.
+    Action(run_now::RunAction),
+    /// Review or Ask for a Change under the Summary.
+    Button(run_now::NowButtonKind),
 }
 
 #[derive(Clone, Copy)]
@@ -169,6 +167,9 @@ pub(in crate::app) fn accessible_panels(
                                 }
                             ),
                             run_now::NowRowKind::Detail => row.value.clone(),
+                            run_now::NowRowKind::Action(_) => {
+                                format!("{}: {}. Press Enter.", row.label, row.value)
+                            }
                             run_now::NowRowKind::Fact => format!(
                                 "{}: {}.{}",
                                 row.label,
@@ -184,6 +185,7 @@ pub(in crate::app) fn accessible_panels(
                         };
                         let action = match row.kind {
                             run_now::NowRowKind::Toggle => Some(RunControl::Details),
+                            run_now::NowRowKind::Action(act) => Some(RunControl::Action(act)),
                             _ => row.link.map(RunControl::View),
                         };
                         let id = action.map_or(A11Y_RIGHT + 16 + i as u64, |action| {
@@ -197,11 +199,30 @@ pub(in crate::app) fn accessible_panels(
                         });
                         (id, text, i == state.selected)
                     }));
-                    rows.push((
-                        A11Y_RIGHT + 15,
-                        format!("Run keys: {}", summary.footer),
-                        false,
-                    ));
+                    let story = summary
+                        .story
+                        .iter()
+                        .map(|block| format!("{}: {}", block.heading, block.text))
+                        .chain(summary.story_note.clone())
+                        .collect::<Vec<_>>();
+                    if !story.is_empty() {
+                        rows.insert(0, (A11Y_RIGHT + 14, story.join(" "), false));
+                    }
+                    for button in &summary.buttons {
+                        let action = RunControl::Button(button.kind);
+                        let id = ids.run_control_id(RunControlState {
+                            action,
+                            disabled: !button.enabled,
+                            selected: None,
+                            expanded: None,
+                        });
+                        let label = if button.enabled {
+                            button.label.clone()
+                        } else {
+                            format!("{}, not possible now", button.label)
+                        };
+                        rows.push((id, label, false));
+                    }
                     (
                         format!(
                             "Run summary for {}. Left and Right, or N, T, C, V and K, change the view.",
@@ -226,7 +247,7 @@ pub(in crate::app) fn accessible_panels(
                         .map(|(i, event)| {
                             (
                                 A11Y_RIGHT + 1 + i as u64,
-                                event.clone(),
+                                event.spoken(),
                                 i == state.selected,
                             )
                         })

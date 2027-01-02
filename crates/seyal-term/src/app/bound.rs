@@ -26,6 +26,26 @@ impl App {
     /// before they destroy run their own confirmation, unless the binding stores `confirm:true`.
     /// Rename actions open their inline field, as they do from the palette.
     pub(super) fn run_user_binding(&mut self, action: &str, params: &Value) {
+        if action == pick::recently_closed::REOPEN_LAST {
+            self.reopen_last_closed();
+            return;
+        }
+        if action == "session.find"
+            && (params.is_null() || params.as_object().is_some_and(|params| params.is_empty()))
+        {
+            self.open_find();
+            return;
+        }
+        if action == layout_picker::ACTION
+            && (params.is_null() || params.as_object().is_some_and(|params| params.is_empty()))
+        {
+            self.open_layout_picker();
+            return;
+        }
+        if matches!(action, "edit.undo" | "edit.redo" | "keys.mode") {
+            self.launch_action(action.into(), self.fill_binding_scope(action, params));
+            return;
+        }
         if self.rename_focused(action, params) {
             return;
         }
@@ -38,11 +58,17 @@ impl App {
             "workspace.close" | "tab.create" => Some(("workspace", self.workspace.clone())),
             _ => None,
         };
-        let params = match &own {
+        let mut params = match &own {
             Some((key, value)) => self.binding_params(action, params, key, value),
             None => self.fill_binding_scope(action, params),
         };
+        if action == "tab.broadcast"
+            && let Some(params) = params.as_object_mut()
+        {
+            params.remove("confirm");
+        }
         match action {
+            "tab.broadcast" => self.launch_action(action.into(), params),
             "tab.create" => self.create_tab(params),
             "pane.close" | "pane.terminate" | "pane.close_others" | "tab.close"
             | "tab.close_others" | "workspace.close" | "app.quit_all"

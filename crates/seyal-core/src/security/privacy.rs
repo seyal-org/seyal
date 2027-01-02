@@ -407,6 +407,18 @@ impl Runtime {
                             }
                         },
                     }
+                    if w == "layout" {
+                        // Recently Closed keeps names, folders, host labels and conversation ids of
+                        // closed items: they are layout data too (no lock is held here).
+                        if let Err(e) = self.closed_store.erase() {
+                            problems.push(format!(
+                                "layout: Recently Closed could not be removed ({:?})",
+                                e.kind()
+                            ));
+                        }
+                        self.forget_layout_edits();
+                        self.emit("closed.cleared", json!({}));
+                    }
                     // Deleted data is gone from disk before the reply (these two stores saved
                     // under their locks above; the writer is called here, with none held).
                     self.flush_stores();

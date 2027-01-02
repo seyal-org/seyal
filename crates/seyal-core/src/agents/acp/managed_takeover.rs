@@ -85,6 +85,7 @@ pub(super) fn start_takeover_pty(
         json!({"name":name,"kind":kind,"cwd":cwd,"argv":argv,"placement":"tab"}),
         Some(identity),
         Some(provider_session),
+        false,
     );
     let started = match started {
         Ok(started) => started,
@@ -164,6 +165,7 @@ mod retirement_tests {
             kind: "fixture".into(),
             pane: None,
             session: session.into(),
+            unplaced_start: false,
             discovered_pgid: None,
             parent: None,
             role: None,
@@ -184,6 +186,7 @@ mod retirement_tests {
             transcript: None,
             created: now,
             state_since: now,
+            state_since_ms: crate::agents::now_ms(),
             observed_work_ended: None,
             last_state: crate::agent::State::Idle,
             last_display_state: crate::agent::State::Idle,

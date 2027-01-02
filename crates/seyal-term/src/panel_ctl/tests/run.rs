@@ -19,7 +19,7 @@ fn run_detail_scroll_uses_activity_geometry_and_keeps_wheel_and_end_offsets() {
     app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
         run_id: "run-scroll".into(),
         view: crate::app::panels::RunView::Timeline,
-        timeline: (0..40).map(|seq| format!("event {seq}")).collect(),
+        timeline: (0..40).map(|seq| format!("event {seq}").into()).collect(),
         ..Default::default()
     });
     let rect = app.geometry().right_panel.unwrap();
@@ -644,6 +644,7 @@ fn run_updates_refresh_an_open_activity_detail_and_respect_visibility_and_run_id
         root_run_id: Some("run-opened".into()),
         parent_run_id: None,
         depth: 0,
+        ..Default::default()
     });
     app.panels.run_io_tickets.extend([1, 2, 3, 4]);
     app.open_run_changes("run-opened");
@@ -672,11 +673,13 @@ fn run_updates_refresh_an_open_activity_detail_and_respect_visibility_and_run_id
         "kind": "run.updated",
         "data": {"run_id":"run-opened"}
     }]));
-    assert!(
-        app.panels.run_update_pending.is_none(),
-        "closed detail does not refresh"
+    assert_eq!(
+        app.panels.run_update_pending.as_deref(),
+        Some("run-opened"),
+        "a closed detail is read again: a task can fail after it closed, a prune erases it"
     );
 
+    app.panels.run_update_pending = None;
     app.panels.run_evidence.as_mut().unwrap().disposition = "live".into();
     app.set_panel("activity", false, true);
     app.apply_events(json!([{
@@ -706,6 +709,7 @@ fn opening_a_live_activity_run_receives_its_run_updated_refresh() {
         root_run_id: Some("run-open-flow".into()),
         parent_run_id: None,
         depth: 0,
+        ..Default::default()
     });
     app.panels.run_io_tickets.extend([1, 2, 3, 4]);
     app.open_run_changes("run-open-flow");
@@ -1129,6 +1133,7 @@ fn activity_run_pages_keep_selection_and_resolve_lineage_across_pages() {
                 None
             },
             depth: 0,
+            ..Default::default()
         })
         .collect();
     let cursor = json!({"started_ms":1,"run_id":"run-19"});
@@ -1198,297 +1203,8 @@ fn activity_run_pages_keep_selection_and_resolve_lineage_across_pages() {
     assert!(!app.panels.activity.runs_more);
 }
 
-#[test]
-fn run_tasks_expand_cached_receipts_without_work_board_lookup() {
-    let mut app = sidebar_app();
-    app.set_panel("changes", true, true);
-    app.panels.run_view_generation = 12;
-    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
-        run_id: "run-task-parent".into(),
-        view: crate::app::panels::RunView::Tasks,
-        selected_target: Some(crate::app::panels::RunTargetKey::Task("task-42".into())),
-        tasks: vec![crate::app::panels::RunTask {
-            id: "task-42".into(),
-            kind: "delegate".into(),
-            status: "running".into(),
-            delivery: "sent".into(),
-            source: "hook".into(),
-            inferred_source: Some("screen".into()),
-            run_id: Some("run-task-child".into()),
-            verified: None,
-            submission_generation: Some(7),
-            thread: Some("thread-3".into()),
-        }],
-        ..Default::default()
-    });
-    app.inspect_selected_run_target();
-    let run = app.panels.run_evidence.as_ref().unwrap();
-    assert_eq!(run.expanded_task_id.as_deref(), Some("task-42"));
-    let label = run.tasks[0].display_label(&run.run_id, true);
-    for expected in [
-        "delegate",
-        "running",
-        "sent",
-        "hook",
-        "verified unknown",
-        "inferred source screen",
-        "submission generation 7",
-        "thread thread-3",
-        "worker run run-task-child",
-    ] {
-        assert!(label.contains(expected), "missing {expected}: {label}");
-    }
-    assert!(!label.contains("prompt"));
-    let spoken =
-        super::super::panels::accessible_panels(&app.panels, true, &mut app.accessibility_ids);
-    assert!(
-        spoken
-            .iter()
-            .flat_map(|node| node.rows.iter())
-            .any(|(_, text, _)| text == &label),
-        "{:?}",
-        spoken.iter().map(|node| &node.label).collect::<Vec<_>>()
-    );
-}
+#[path = "run_task_receipts.rs"]
+mod task_receipts;
 
-#[test]
-fn run_export_reports_core_error_before_missing_run_identity() {
-    let mut app = sidebar_app();
-    app.set_panel("changes", true, true);
-    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
-        run_id: "run-export-error".into(),
-        view: crate::app::panels::RunView::Now,
-        ..Default::default()
-    });
-    let ticket = super::RunIoTicket {
-        id: 30,
-        connection_epoch: app.rt.restarts(),
-        run_id: "run-export-error".into(),
-        checkout: String::new(),
-        tab: app.tab.clone(),
-        pane: app.focused.clone(),
-        activity_view: false,
-        view_generation: app.panels.run_view_generation,
-        cursor: None,
-        operation: super::RunIoOperation::Export,
-    };
-    app.panels.run_io_tickets.insert(ticket.id);
-    app.run_io_finished(super::RunIoReply {
-        ticket,
-        result: json!({"error":{"code":"not_found","message":"Core no longer retains this run"}}),
-    });
-    let notice = app.notices.recent().next().expect("Core error notice");
-    assert!(notice.text.contains("Core no longer retains this run"));
-}
-
-#[test]
-fn run_approval_opens_only_the_matching_pending_pane_request() {
-    let mut app = sidebar_app();
-    app.set_panel("changes", true, true);
-    app.panels.run_view_generation = 13;
-    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
-        run_id: "run-approval".into(),
-        session: "session-approval".into(),
-        agent: "worker".into(),
-        disposition: "live".into(),
-        pane: Some("pane-1".into()),
-        view: crate::app::panels::RunView::Tasks,
-        approvals: vec![crate::app::panels::RunApproval {
-            id: "request-1".into(),
-            title: "Allow file write".into(),
-            kind: "permission".into(),
-        }],
-        ..Default::default()
-    });
-    let ticket = super::RunIoTicket {
-        id: 6,
-        connection_epoch: app.rt.restarts(),
-        run_id: "run-approval".into(),
-        checkout: String::new(),
-        tab: app.tab.clone(),
-        pane: app.focused.clone(),
-        activity_view: false,
-        view_generation: 13,
-        cursor: None,
-        operation: super::RunIoOperation::Approval {
-            request_id: "request-1".into(),
-        },
-    };
-    app.panels.run_io_tickets.insert(ticket.id);
-    app.run_io_finished(super::RunIoReply {
-        ticket,
-        result: json!({"items":[
-            {"id":"request-elsewhere","status":"pending","agent":"worker","session":"old-session","return_pane":"pane-1"},
-            {"id":"request-1","status":"pending","agent":"worker","session":"session-approval","return_pane":"pane-1","title":"Allow file write"}
-        ]}),
-    });
-    assert_eq!(app.pending_requests[0]["id"], "request-1");
-    assert_eq!(app.pending_requests[0]["return_pane"], "pane-1");
-
-    app.pending_requests.clear();
-    app.pending_total = 0;
-    app.panels.run_evidence.as_mut().unwrap().disposition = "closed".into();
-    let stale_ticket = super::RunIoTicket {
-        id: 8,
-        connection_epoch: app.rt.restarts(),
-        run_id: "run-approval".into(),
-        checkout: String::new(),
-        tab: app.tab.clone(),
-        pane: app.focused.clone(),
-        activity_view: false,
-        view_generation: 13,
-        cursor: None,
-        operation: super::RunIoOperation::Approval {
-            request_id: "request-1".into(),
-        },
-    };
-    app.panels.run_io_tickets.insert(stale_ticket.id);
-    app.run_io_finished(super::RunIoReply {
-        ticket: stale_ticket.clone(),
-        result: json!({"items":[
-            {"id":"request-1","status":"pending","return_pane":"pane-1"}
-        ]}),
-    });
-    assert!(
-        app.pending_requests.is_empty(),
-        "closed-run pane reuse is inert"
-    );
-}
-
-#[test]
-fn run_tasks_show_newest_numeric_ids_and_metadata() {
-    let mut app = sidebar_app();
-    app.set_panel("changes", true, true);
-    app.panels.run_view_generation = 14;
-    app.panels.selected = 1;
-    app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
-        run_id: "run-task-order".into(),
-        view: crate::app::panels::RunView::Tasks,
-        tasks: vec![crate::app::panels::RunTask {
-            id: "t7".into(),
-            status: "running".into(),
-            ..Default::default()
-        }],
-        ..Default::default()
-    });
-    let tasks = (1..=12)
-        .map(|number| {
-            (
-                format!("t{number}"),
-                json!({"status":if number == 8 || number == 2 { "running" } else { "done" },"delivery":"sent","source":"hook"}),
-            )
-        })
-        .collect::<serde_json::Map<_, _>>();
-    let ticket = super::RunIoTicket {
-        id: 7,
-        connection_epoch: app.rt.restarts(),
-        run_id: "run-task-order".into(),
-        checkout: String::new(),
-        tab: app.tab.clone(),
-        pane: app.focused.clone(),
-        activity_view: false,
-        view_generation: 14,
-        cursor: None,
-        operation: super::RunIoOperation::Open { live: false },
-    };
-    app.panels.run_io_tickets.insert(ticket.id);
-    app.run_io_finished(super::RunIoReply {
-        ticket,
-        result: json!({
-            "run":{"run_id":"run-task-order","agent":"worker","pane":"old-pane","driver":"fixture-driver","state":"idle","state_since_ms":123,"stalled":true,"disposition":"closed","source":"observed","tasks":tasks,"worktrees":[{"path":"/fixture/worktree","link_kind":"managed","files":[{"path":"src/ledger.rs"}]}],"repos":["/fixture/repo"],"home":{"path":"/fixture/home"}},
-            "timeline":{"items":[],"next":0,"more":false},
-            "requests":{"items":[{"id":"stale-request","status":"pending","return_pane":"old-pane"}]}
-        }),
-    });
-    let run = app.panels.run_evidence.as_ref().unwrap();
-    assert_eq!(
-        run.tasks
-            .iter()
-            .map(|task| task.id.as_str())
-            .collect::<Vec<_>>(),
-        ["t12", "t11", "t10", "t9", "t8", "t7", "t6", "t5", "t2"]
-    );
-    assert!(run.tasks_truncated);
-    assert_eq!(run.unresolved_tasks_included, 1);
-    assert_eq!(run.unresolved_tasks_omitted, 0);
-    assert_eq!(run.task_count, Some(12));
-    assert_eq!(run.driver.as_deref(), Some("fixture-driver"));
-    assert_eq!(run.state_since_ms, Some(123));
-    assert_eq!(run.stalled, Some(true));
-    assert_eq!(run.known_files, ["src/ledger.rs"]);
-    assert_eq!(run.repo_count, Some(1));
-    assert_eq!(run.home_path.as_deref(), Some("/fixture/home"));
-    assert!(
-        run.approvals.is_empty(),
-        "a reused pane cannot attach a closed-run request"
-    );
-    assert_eq!(
-        run.tasks
-            .iter()
-            .find(|task| task.id == "t8")
-            .unwrap()
-            .status,
-        "running"
-    );
-}
-
-#[test]
-fn escape_and_the_back_row_return_from_run_detail_to_the_activity_list() {
-    use crate::app::accessibility::A11Y_RUN_BACK;
-    use crate::app::panels::{RightMode, RunEvidence, RunView};
-
-    let mut app = sidebar_app();
-    app.set_panel("activity", true, true);
-    for (view, git_loaded) in [
-        (RunView::Now, false),
-        (RunView::Tasks, false),
-        (RunView::Timeline, false),
-        (RunView::Reply, false),
-        (RunView::Changes, false),
-        (RunView::Changes, true),
-    ] {
-        for action in ["key", "pointer", "accessibility"] {
-            app.panels.run_evidence = Some(RunEvidence {
-                run_id: "run-back".into(),
-                view,
-                git_loaded,
-                ..Default::default()
-            });
-            app.panels.focus = Some(PanelFocus::Right);
-            let generation = app.panels.run_view_generation;
-            let geometry = app.geometry();
-            let tree = app.accessible_tree(&mut Default::default(), &[], &geometry);
-            let (_, back) = tree
-                .nodes
-                .iter()
-                .find(|(id, _)| *id == A11Y_RUN_BACK)
-                .expect("each run view exposes its Back button");
-            assert_eq!(back.role(), accesskit::Role::Button);
-            assert_eq!(back.label(), Some("Back to Activity"));
-            assert!(back.supports_action(accesskit::Action::Click));
-            match action {
-                "key" => assert!(app.panel_key(&WinitKey::Named(NamedKey::Escape))),
-                "pointer" => {
-                    let rect = geometry.right_panel.unwrap();
-                    let layout = crate::app::panels::panel_layout(rect, &app.panels);
-                    app.pointer = (
-                        f64::from(layout.back[0] + 6.0),
-                        f64::from(layout.back[1] + 6.0),
-                    );
-                    assert!(app.panel_click_at_pointer());
-                }
-                _ => assert!(app.activate_accessible_activity(A11Y_RUN_BACK)),
-            }
-            assert!(app.panels.run_evidence.is_none(), "{view:?} via {action}");
-            assert_eq!(app.panels.run_view_generation, generation.wrapping_add(1));
-            assert_eq!(app.panels.mode, RightMode::Activity);
-            assert_eq!(app.panels.focus, Some(PanelFocus::Right));
-            assert!(!app.activate_accessible_activity(A11Y_RUN_BACK));
-            let list = app.accessible_tree(&mut Default::default(), &[], &app.geometry());
-            assert!(!list.nodes.iter().any(|(id, _)| *id == A11Y_RUN_BACK));
-        }
-    }
-    // A second Esc, now on the list, hands the keyboard back.
-    assert!(app.panel_key(&WinitKey::Named(NamedKey::Escape)));
-    assert_eq!(app.panels.focus, None);
-}
+#[path = "run/details.rs"]
+mod details;

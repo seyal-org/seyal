@@ -11,7 +11,8 @@ impl App {
         let workspaces = self.last_layout["model"]["workspaces"]
             .as_array()
             .map_or(0, Vec::len);
-        MenuState {
+        let mut state = MenuState {
+            edits: macos_menu::edit_labels(self.rt.restarts()),
             has_pane: !self.focused.is_empty(),
             tabs: active_workspace_tabs(&self.last_layout).len(),
             workspaces,
@@ -19,7 +20,43 @@ impl App {
             notices: self.notices.len(),
             unseen_notices: self.notices.unseen(),
             keep_awake: self.keep_awake,
-        }
+            ..MenuState::default()
+        };
+        state.shortcuts = menu_model::model(&state)
+            .into_iter()
+            .flat_map(|menu| menu.entries)
+            .filter_map(|entry| {
+                let menu_model::Entry::Item(item) = entry else {
+                    return None;
+                };
+                let action = item.action;
+                let chord = match action.key_command() {
+                    Some(command) => self.command_chord(command),
+                    None => {
+                        let id = match action {
+                            MenuAction::CloseTab => Some("tab.close"),
+                            MenuAction::CloseOtherTabs => Some("tab.close_others"),
+                            MenuAction::CloseWorkspace => Some("workspace.close"),
+                            MenuAction::RecentlyClosed => Some("closed.list"),
+                            _ => None,
+                        };
+                        let fixed_key = keys::window::native_menu_key(&action)
+                            .map(|(mods, key)| palette_rows::chord_string(mods, key));
+                        fixed_key
+                            .or_else(|| {
+                                self.effective_window_key(kit::MAC, None, |binding| {
+                                    id.is_some_and(|id| {
+                                        self.binding_matches_control(binding, id, None)
+                                    })
+                                })
+                            })
+                            .map(|chord| kit::format_chord(&chord, kit::MAC))
+                    }
+                };
+                chord.map(|text| (action, text))
+            })
+            .collect();
+        state
     }
 
     /// Agents waiting for a person: what `attention.jump` can reach.
@@ -72,6 +109,8 @@ impl App {
 
     /// Keeps the menu bar's enabled states in line with the window.
     pub(super) fn refresh_menu(&self) {
+        // The Dock number is the bell's number.
+        super::dock::show(self.attention_count());
         if !macos_menu::ready() {
             return;
         }
@@ -90,7 +129,10 @@ impl App {
             MenuAction::CloseWindow => self.window_close_requested(el),
             MenuAction::HideApp => el.hide_application(),
             MenuAction::HideOthers => el.hide_other_applications(),
-            MenuAction::Quit => el.exit(),
+            MenuAction::Quit => {
+                self.revert_open_preview();
+                el.exit();
+            }
             other => self.apply_menu_action(other),
         }
         self.force_dirty = true;
@@ -107,7 +149,15 @@ impl App {
             MenuAction::Command(command) => self.run_command(command),
             MenuAction::Palette => self.open_palette_list(""),
             MenuAction::GoToWorkspace => self.open_palette_list("workspace."),
+            MenuAction::UndoEdit => self.launch_action("edit.undo".into(), json!({})),
+            MenuAction::RedoEdit => self.launch_action("edit.redo".into(), json!({})),
+            MenuAction::RecentlyClosed => self.open_palette_for(pick::recently_closed::LIST),
             MenuAction::Copy => self.copy_selection(&mut crate::clipboard::RealClipboard),
+            MenuAction::CopyOutput => self.copy_chosen_command(command_results::Part::Output),
+            MenuAction::CopyCommandAndOutput => {
+                self.copy_chosen_command(command_results::Part::Both)
+            }
+            MenuAction::GiveToAgent => self.give_to_agent(),
             MenuAction::Paste => self.handle_paste(),
             MenuAction::CloseTab => {
                 let tab = self.tab.clone();

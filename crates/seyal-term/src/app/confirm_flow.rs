@@ -19,16 +19,37 @@ impl App {
 
     /// Runs an action on this thread (no event loop): a refusal is read, not dropped.
     pub(super) fn call_in_place(&mut self, name: &str, params: Value, asked: &Value) {
-        let mut reply = self
-            .rt
-            .call(name, params)
-            .unwrap_or_else(|e| json!({"error":{"code":e.code,"message":e.message}}));
+        let result = if name == pick::recently_closed::REOPEN_LAST {
+            pick::recently_closed::reopen_last(|method, params| self.rt.call(method, params))
+        } else {
+            self.rt.call(name, params)
+        };
+        let mut reply =
+            result.unwrap_or_else(|e| json!({"error":{"code":e.code,"message":e.message}}));
         cx::requests::attach(&mut reply, asked);
         if self.cx_answered(name, &reply) || self.worktree_form_complete(name, &reply) {
             return;
         }
         if name == "worktree.remove" {
             self.worktree_removed(&reply);
+        }
+        if matches!(name, "tab.broadcast" | "pane.multifocus") {
+            if !self.ask_protected_broadcast(name, &reply) {
+                self.note_action_result(name, &reply);
+            }
+            self.refresh_layout();
+        }
+        if matches!(
+            name,
+            "edit.history"
+                | "edit.undo"
+                | "edit.redo"
+                | pick::recently_closed::REOPEN
+                | pick::recently_closed::REOPEN_LAST
+                | "layout.template.delete"
+        ) || (name == "theme.apply" && reply.get("error").is_some())
+        {
+            self.note_action_result(name, &reply);
         }
         self.settings_action_done(name, &reply);
         self.task_answered(name, &reply);
@@ -107,7 +128,7 @@ impl App {
             .unwrap_or(0);
         self.param_fields = fields;
         self.pending_action = Some(name.to_owned());
-        self.query.clear();
+        self.clear_overlay_query();
         self.force_dirty = true;
     }
 
@@ -115,13 +136,16 @@ impl App {
     /// or `pane.multifocus` adding a pane. The card names each protected pane and its label;
     /// accepting repeats the call Core returned with `confirm: true`. Returns whether it asked.
     pub(super) fn ask_protected_broadcast(&mut self, action: &str, reply: &Value) -> bool {
-        let Some(panes) = reply["protected_panes"]
+        let ordinary = action == "tab.broadcast"
+            && (reply["first_use"] == true || reply["selection_changed"] == true);
+        let panes = reply["protected_panes"]
             .as_array()
-            .filter(|p| !p.is_empty())
-        else {
-            return false;
-        };
-        if reply["needs_confirm"] != true || !reply["params"].is_object() {
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        if reply["needs_confirm"] != true
+            || !reply["params"].is_object()
+            || (!ordinary && panes.is_empty())
+        {
             return false;
         }
         let rows: Vec<(String, String)> = panes
@@ -143,7 +167,14 @@ impl App {
             })
             .collect();
         let n = rows.len();
-        let lead = if n == 1 {
+        let title = if n == 0 {
+            "Type in all panes?"
+        } else {
+            "Send typing to protected panes?"
+        };
+        let lead = if n == 0 {
+            "Everything you type will go to every pane in this tab.".to_owned()
+        } else if n == 1 {
             "Everything you type will also go to this protected pane.".to_owned()
         } else {
             format!("Everything you type will also go to these {n} protected panes.")
@@ -151,9 +182,39 @@ impl App {
         self.pending_action = None;
         self.param_fields.clear();
         self.param_values.clear();
+        let subject = if action == "tab.broadcast" {
+            self.last_layout["model"]["workspaces"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|workspace| {
+                    workspace["tabs"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .enumerate()
+                })
+                .find(|(_, tab)| tab["id"] == reply["params"]["tab"])
+                .map_or_else(
+                    || {
+                        reply["params"]["tab"]
+                            .as_str()
+                            .map_or_else(String::new, text_safe::clean)
+                    },
+                    |(index, tab)| super::tab_jump::title_of(self, tab, index),
+                )
+        } else {
+            String::new()
+        };
+        let lead = if subject.is_empty() {
+            lead
+        } else {
+            format!("{lead} Tab: {subject}")
+        };
+        let announcement = format!("{title} {lead}");
         self.confirm = Some(confirm::Confirm {
-            title: "Send typing to protected panes?".to_owned(),
-            subject: String::new(),
+            title: title.to_owned(),
+            subject,
             detail: lead.clone(),
             agents: None,
             action: action.to_owned(),
@@ -171,10 +232,7 @@ impl App {
                 review: None,
             }),
         });
-        self.announce(format!(
-            "Send typing to protected panes? {n} protected pane{}",
-            if n == 1 { "" } else { "s" }
-        ));
+        self.announce(announcement);
         self.set_overlay(Overlay::Confirm);
         self.force_dirty = true;
         true
@@ -318,19 +376,5 @@ impl App {
         }
         self.set_overlay(Overlay::Quit);
         self.force_dirty = true;
-    }
-
-    /// Cmd+V in the typed field: a line of text from the clipboard.
-    pub(super) fn confirm_paste_text(&mut self) {
-        use crate::clipboard::Clipboard;
-        if let Ok(text) = crate::clipboard::RealClipboard.get_text()
-            && let Some(card) = self.confirm.as_mut()
-        {
-            // One bounded line, taken as it is or not at all.
-            if let Err(why) = card.type_text(&text) {
-                self.failed("Not pasted", why);
-            }
-            self.force_dirty = true;
-        }
     }
 }

@@ -29,6 +29,7 @@ screen_client.rs platform
 lru.rs platform
 # execution: child processes, PTYs, bounded work
 pty.rs execution
+pty/command_auth.rs execution
 pool.rs execution
 jobs.rs execution
 job_spool.rs execution
@@ -39,16 +40,23 @@ runtime/shutdown.rs execution
 # terminal: VT engine, session threads, screens
 terminal terminal
 engine terminal
+engine/vt/command_results.rs terminal
 session.rs terminal
 session terminal
+session/command_results.rs terminal
+session/message.rs terminal
+session/report_capture.rs terminal
+session/zsh_prompt_end.rs terminal
 shell_integ.rs terminal
 termnav.rs terminal
+termnav/command_results.rs terminal
 system_theme.rs terminal
 system_theme terminal
 screen_sync.rs terminal
 pty_input.rs terminal
 # workspace: layout, panes, sessions table, settings, themes, keys
 workspace workspace
+workspace/keys/move_binding.rs workspace
 settings workspace
 layout workspace
 layout_api.rs workspace
@@ -60,22 +68,64 @@ pane_new.rs workspace
 pane_spawn.rs workspace
 # kube: Kubernetes contexts and the panes opened on one (it places panes, so it sits with them)
 kube workspace
+kube/namespaces.rs workspace
+agents/panel_tasks.rs agents
 panel_api.rs workspace
+panel_api/workflow_target.rs workspace
 panel_api workspace
 keyactions.rs workspace
+keyactions/broadcast.rs workspace
+# Term file owners (Core's architecture checks apply to the entries without comments).
+# crates/seyal-term/src/app/window_report.rs desktop event loop
+# crates/seyal-term/src/app/whats_new.rs desktop notices
+# crates/seyal-term/src/app/first_steps.rs desktop notices
+# crates/seyal-term/src/app/agent_reports.rs desktop agents
+# crates/seyal-term/src/app/settings_sheet/page_items.rs desktop settings
+# crates/seyal-term/src/app/settings_sheet/key_lookup.rs desktop settings
+# crates/seyal-term/src/app/settings_sheet/rebind.rs desktop settings
 running.rs workspace
 settings.rs workspace
 settings_meta.rs workspace
 workspace_names.rs workspace
 themes.rs workspace
+themes/save_new.rs workspace
+# Outside Core src: tests/palette_compat.rs owns the headless palette contracts.
+# Outside Core src: crates/seyal-term/src/app/palette_input/action_form.rs owns Term form dispatch.
+# Outside Core src: crates/seyal-term/src/app/palette_input/back_tests.rs owns palette back-navigation coverage.
+# Outside Core src: crates/seyal-term/src/app/palette_input/here_tests.rs owns the coverage of what search lists first for each place.
+# Outside Core src: crates/seyal-term/src/palette_here.rs owns the commands that fit each place.
+# Outside Core src: crates/seyal-term/src/app/palette_input/forms_audit_tests.rs owns the audit of every form.
+# Outside Core src: crates/seyal-term/src/app/palette_input/menus_tests.rs owns the Cmd-K and right-click contract.
+# Outside Core src: crates/seyal-term/src/app/palette_input/saved_rows.rs owns saved Term command lookup.
+# Outside Core src: crates/seyal-term/src/app/palette_input/search_order_tests.rs owns palette search order coverage.
 userconfig.rs workspace
 userconfig_edit.rs workspace
 runtime/layout_call workspace
+runtime/layout_call/legacy_move.rs workspace
+runtime/layout_call/reopen_pane.rs workspace
+runtime/layout_call/show_agent.rs workspace
+runtime/layout_call/grid_report.rs workspace
+runtime/layout_call/chooser workspace
+runtime/layout_call/chooser/mod.rs workspace
+runtime/layout_call/chooser/arrange.rs workspace
+runtime/layout_call/chooser/lease.rs workspace
+runtime/layout_call/chooser/new_tab.rs workspace
+runtime/closed_items.rs workspace
+runtime/closed_restore.rs workspace
+runtime/closed_store.rs workspace
 runtime/closed_tabs.rs workspace
+runtime/edit_history workspace
+runtime/edit_history/chooser.rs workspace
+runtime/edit_history/layout/chooser.rs workspace
+runtime/edit_history/movement.rs workspace
+runtime/edit_history/tests/joined_move_tests.rs workspace
 runtime/closed_tabs_tests.rs workspace
+runtime/closed_tabs_tests/joined_reopen_tests.rs workspace
+runtime/state/legacy_move_tests.rs kernel
 runtime/sessions.rs workspace
+runtime/sessions/placement.rs workspace
 runtime/reopen_pane.rs workspace
-runtime/sessions_tests.rs workspace
+runtime/sessions/tests.rs workspace
 runtime/hints.rs workspace
 # agents: agent lifecycle, activity, orchestration, dispatch
 agent_wait.rs kernel
@@ -84,6 +134,37 @@ agent agents
 agents_api.rs agents
 agents_api agents
 agents agents
+agents/runs/edits/recipients.rs agents
+agents/runs/edits/tests.rs agents
+agents/acp/edit_reports.rs agents
+agents/acp/managed_prompt.rs agents
+agents/manifest/hook_profile.rs agents
+agents/extension_actions.rs agents
+agents/runs/edit_store.rs agents
+agents/runs/edits.rs agents
+# Term has its own source tree outside this manifest's Core architecture check.
+# ../seyal-term/src/panels/review_attribution.rs adapters
+# ../seyal-term/src/panels/review_file_list.rs adapters
+# ../seyal-term/src/panel_ctl/tests/run/details.rs adapters
+workflows/actions.rs agents
+workflows/child.rs agents
+workflows/execute.rs agents
+workflows/library.rs agents
+workflows/records.rs agents
+workflows/save_approval.rs agents
+workflows/target.rs agents
+workflows/tests_actions.rs agents
+workflows/p27_tests.rs agents
+workflows agents
+agents/manifest/hook_profile.rs agents
+agents/task_live_text.rs agents
+agents/task_start_now.rs agents
+agents/task_store/retained_text.rs agents
+agents/start.rs agents
+agents/queue_manage.rs agents
+agents/task/completion.rs agents
+agents/titles.rs agents
+agents/task_state/wait_titles.rs agents
 usage agents
 activity.rs agents
 agent_path.rs agents
@@ -94,6 +175,7 @@ timeline.rs workspace
 timeline/tests.rs workspace
 hooks.rs agents
 hooks agents
+hooks/report/submit.rs agents
 # work: work items, repositories
 work work
 work_api.rs work
@@ -122,6 +204,8 @@ requests.rs security
 roots.rs security
 # persistence: state files, recovery, history
 persistence persistence
+persistence/live_wire.rs persistence
+persistence/live/endpoint_tests.rs persistence
 # plugins: manifests, hooks, marketplace
 plugins.rs plugins
 plugins plugins
@@ -130,6 +214,7 @@ events events
 access_notice.rs events
 # remote: hosts, ssh, forwards, remote sessions, the agent browser actions (it reaches web hosts)
 remote remote
+remote/sshkeys/public_key.rs remote
 browser.rs remote
 # kernel: action registry, dispatch, contract
 runtime/mod.rs kernel
@@ -213,3 +298,54 @@ debt session/tests.rs persistence
 frozen-dirs
 
 # Kernel files that import an adapter (the kernel routes to domains, never to adapters): none.
+
+# Desktop Connections sources owned by Term, outside the Core architecture scan.
+# crates/seyal-term/src/cx/kube_namespaces.rs
+# crates/seyal-term/src/cx/pages_forward.rs
+# crates/seyal-term/src/cx/pages_keys.rs
+# Term window chrome and sidebar modules (recorded here for review; the Core checker only scans Core).
+# seyal-term/src/app/mouse/wheel.rs terminal
+# seyal-term/src/chrome/footer.rs terminal
+# seyal-term/src/chrome/frame.rs terminal
+# seyal-term/src/chrome/status.rs terminal
+# seyal-term/src/panel_ctl/agent_keys.rs terminal
+# seyal-term/src/panel_ctl/sidebar_size.rs terminal
+# seyal-term/src/panels/pane_rows.rs terminal
+# seyal-term/src/panels/right/activity_draw.rs terminal
+# seyal-term/src/panels/right/activity_groups.rs terminal
+# seyal-term/src/panels/right/activity_groups_tests.rs terminal
+# seyal-term/src/panels/right/local_time.rs terminal
+# seyal-term/src/panels/right/story.rs terminal
+# seyal-term/src/panels/right/story_tests.rs terminal
+# seyal-term/src/panel_ctl/tests/run_story.rs terminal
+# seyal-term/src/panels/tests/sidebar_inbox_tests.rs terminal
+# seyal-term/src/app/ui_tests/window_chrome.rs terminal
+# seyal-term/src/app/mouse_tests/window_chrome.rs terminal
+# seyal-term/src/app/panel_tests/bell_legacy.rs terminal
+# seyal-term/src/panels/owned_tasks.rs terminal
+# seyal-term/src/panel_ctl/inbox_attention.rs terminal
+# seyal-term/src/app/accessibility/panes.rs terminal
+# seyal-term/src/app/compose/accessibility.rs terminal
+# seyal-term/src/app/layout_picker_modal.rs terminal
+# seyal-term/src/layout_picker.rs terminal
+# seyal-term/src/move_pick.rs terminal
+# seyal-term/src/app/move_flow.rs terminal
+# seyal-term/src/app/move_drop.rs terminal
+# seyal-term/src/app/mouse_tests/moves.rs terminal
+# seyal-term/src/layout_picker/card.rs terminal
+# seyal-term/src/layout_picker/input.rs terminal
+# seyal-term/src/layout_picker/tests.rs terminal
+# seyal-term/src/layout_picker/words.rs terminal
+# tests/layout_chooser.rs workspace
+# seyal-term/src/app/command_place.rs terminal
+# seyal-term/src/app/command_results.rs terminal
+# seyal-term/src/app/command_results_draw.rs terminal
+# seyal-term/src/app/command_results_sync.rs terminal
+# seyal-term/src/app/command_results_tests.rs terminal
+# seyal-term/src/app/command_results_a11y.rs terminal
+# seyal-term/src/app/give_agent.rs terminal
+# seyal-term/src/app/give_agent_tests.rs terminal
+# seyal-term/src/app/waiting.rs terminal
+# seyal-term/src/app/waiting_draw.rs terminal
+# seyal-term/src/app/waiting_a11y.rs terminal
+# seyal-term/src/app/waiting_tests.rs terminal

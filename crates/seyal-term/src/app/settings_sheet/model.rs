@@ -2,7 +2,7 @@
 //! rows (value, default, portable flag and the `presentation` object); the window holds no list of
 //! settings, sections, labels or ranges of its own. Pages are cards of rows in the order Core gives.
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 /// The most choices shown as chips; more are a pick list.
 const CHIPS_MAX: usize = 5;
@@ -341,6 +341,8 @@ pub(in crate::app) enum ConfigAction {
     ExportData,
     /// `history.clear`, through the same confirmation the palette asks.
     ClearHistory,
+    /// `dispatch.policy`: choose who starts queued agent tasks.
+    DispatchPolicy,
     /// `privacy.delete`: the palette's form of the kinds of data, then its typed confirmation.
     DeleteData,
 }
@@ -433,6 +435,7 @@ pub(super) enum Item {
     /// Names of the agent programs found on this machine, and whether the list is still loading.
     Detected(Vec<String>, bool),
     /// The filter field above the bindings.
+    KeyLookup,
     BindingFilter,
     Binding(Binding),
     /// A live drawing of the terminal text and cursor settings.
@@ -473,6 +476,68 @@ pub(super) struct Section {
 }
 
 impl Model {
+    /// The fixed, single-setting values that can be picked outside the full Settings window.
+    /// Settings with consent, discovery or a compound placement keep their dedicated controls.
+    pub(super) fn palette_choices(
+        &self,
+    ) -> Vec<(super::super::form::Choice, super::super::form::Form)> {
+        use crate::app::form::{Choice, Control, Field, Form};
+        self.settings
+            .iter()
+            .enumerate()
+            .filter(|(index, setting)| {
+                self.applies(*index)
+                    && !setting.file_only
+                    && !setting.consent
+                    && !setting.discovered
+                    && setting.placement.is_empty()
+            })
+            .filter_map(|(_, setting)| {
+                let options = match setting.ctl {
+                    Ctl::Toggle => vec![
+                        (setting.switch_value(true), "On".to_owned()),
+                        (setting.switch_value(false), "Off".to_owned()),
+                    ],
+                    Ctl::Segmented | Ctl::Tiles | Ctl::Select => setting.options.clone(),
+                    _ => return None,
+                };
+                let mut current = None;
+                let options: Vec<_> = options
+                    .into_iter()
+                    .enumerate()
+                    .map(|(at, (value, label))| {
+                        let mut option = Choice::new(label.as_str(), label.as_str());
+                        if value == setting.value {
+                            current = Some(at);
+                            option.badge = Some("In use".into());
+                        }
+                        if value == setting.default {
+                            option.detail = Some("Default".into());
+                        }
+                        option.parameter = Some(value);
+                        option
+                    })
+                    .collect();
+                if options.is_empty() {
+                    return None;
+                }
+                let mut row = Choice::new(&setting.key, &setting.label);
+                row.detail = Some(format!(
+                    "{} · Default is {}",
+                    setting.section_label,
+                    setting.display(&setting.default)
+                ));
+                let mut value = Field::new("value", "Value", Control::Pick(options));
+                value.unset = current.is_none();
+                value.index = current.unwrap_or(0);
+                let mut form =
+                    Form::new("settings.set", &setting.label, "Keep Setting", vec![value]);
+                form.preset = Map::from_iter([("key".into(), Value::String(setting.key.clone()))]);
+                Some((row, form))
+            })
+            .collect()
+    }
+
     pub(super) fn parse(rows: &Value) -> Self {
         let mut settings: Vec<Setting> = rows
             .as_array()
@@ -618,6 +683,8 @@ impl Model {
         }
         let mut items: Vec<Item> = Vec::new();
         if section == "shortcuts" {
+            items.push(Item::Card(String::new()));
+            items.push(Item::KeyLookup);
             self.shortcut_style_items(data, &mut items);
         }
         for (title, rows) in cards {
@@ -842,6 +909,13 @@ impl Model {
                     data.homes.map(|h| h.hooks.clone()).unwrap_or_default(),
                     data.loading,
                 ));
+                items.push(Item::Card("Queued tasks".to_owned()));
+                items.push(Item::Action {
+                    action: ConfigAction::DispatchPolicy,
+                    title: "Dispatch policy".to_owned(),
+                    help: "Choose who starts queued agent tasks.".to_owned(),
+                    button: "Choose Policy…".to_owned(),
+                });
             }
             _ => {}
         }
@@ -1020,4 +1094,12 @@ fn parse_setting(row: &Value) -> Option<Setting> {
     };
     setting.normalize();
     Some(setting)
+}
+
+#[cfg(test)]
+#[test]
+fn p08b_shortcuts_has_a_key_lookup_control() {
+    let items =
+        Model::parse(&serde_json::json!([])).section_items("shortcuts", &PageData::default());
+    assert!(items.contains(&Item::KeyLookup));
 }

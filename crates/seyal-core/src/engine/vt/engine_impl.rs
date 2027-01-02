@@ -42,6 +42,30 @@ impl VtEngine {
         Ok((text, total))
     }
 
+    /// A prompt mark is still live on a continuation line. Check the prompt record because
+    /// the public shell phase preserves the previous exit status across the next prompt.
+    /// The caller also verifies that the local login shell owns the foreground PTY.
+    pub(crate) fn modified_return_at_prompt(&self, press: &KeyPress) -> bool {
+        let Mods {
+            shift,
+            ctrl,
+            alt,
+            logo,
+        } = press.mods;
+        press.key == Key::Enter
+            && (shift || ctrl)
+            // zsh and other prompt editors can bind Option-Return themselves.
+            && !alt
+            && !logo
+            && !self.kitty_keys()
+            && self.other_keys.level() == 0
+            && matches!(self.terminal.active_screen(), Ok(ActiveScreen::Primary))
+            && self
+                .prompts
+                .last()
+                .is_some_and(|p| !p.ran && p.exit.is_none())
+    }
+
     /// Whether the other (full screen) screen is up.
     #[cfg(test)]
     pub(crate) fn alt_screen(&self) -> bool {
@@ -99,6 +123,29 @@ impl VtEngine {
     }
 }
 
+impl VtEngine {
+    fn write_vt(&mut self, mut bytes: &[u8]) {
+        // After an alternate-screen resize, the primary buffer may expose more of its
+        // history to writes. Check it immediately when a mode change or reset restores
+        // it, before later bytes in this same read can overwrite the revealed rows.
+        while self.command_results.reflow_after_alternate {
+            let Some(end) = bytes
+                .iter()
+                .position(|b| matches!(b, b'h' | b'l' | b'r' | b'c'))
+            else {
+                break;
+            };
+            self.terminal.vt_write(&bytes[..=end]);
+            bytes = &bytes[end + 1..];
+            if matches!(self.terminal.active_screen(), Ok(ActiveScreen::Primary)) {
+                self.validate_command_ranges();
+                self.refresh_command_ranges();
+            }
+        }
+        self.terminal.vt_write(bytes);
+    }
+}
+
 impl Engine for VtEngine {
     fn feed(&mut self, bytes: &[u8]) {
         // What reaches the engine is what the guard lets through (see `guard`).
@@ -115,12 +162,12 @@ impl Engine for VtEngine {
         let mut from = 0;
         for (i, byte) in bytes.iter().enumerate() {
             if let Some(event) = self.scanner.push(*byte) {
-                self.terminal.vt_write(&bytes[from..=i]);
+                self.write_vt(&bytes[from..=i]);
                 from = i + 1;
                 self.mark(event);
             }
         }
-        self.terminal.vt_write(&bytes[from..]);
+        self.write_vt(&bytes[from..]);
         self.guard = guard;
     }
 
@@ -165,9 +212,20 @@ impl Engine for VtEngine {
     // The only writer of `size_report`, which answers CSI 14/16/18 t: any change to the grid or
     // the cell size must come through here, or those replies go stale.
     fn resize(&mut self, cols: u16, rows: u16) -> Result<()> {
+        let old_grid = self.grid;
         self.grid = (cols.max(1), rows.max(1));
+        let reflow_results = self.grid != old_grid
+            && matches!(self.terminal.active_screen(), Ok(ActiveScreen::Primary));
+        if reflow_results {
+            self.validate_command_ranges();
+        }
         self.terminal
             .resize(self.grid.0, self.grid.1, self.cell_px.0, self.cell_px.1)?;
+        if reflow_results {
+            self.refresh_command_ranges();
+        } else if self.grid != old_grid && self.command_results.is_enrolled() {
+            self.command_results.reflow_after_alternate = true;
+        }
         self.size_report
             .set(
                 (self.cell_px.0 > 0 && self.cell_px.1 > 0).then_some(SizeReportSize {
@@ -866,7 +924,7 @@ impl Engine for VtEngine {
 }
 
 /// The text of `selection`, without trailing blanks. `unwrap` joins lines the terminal wrapped.
-fn format_text(
+pub(super) fn format_text(
     terminal: &Terminal<'static>,
     selection: Selection<'_>,
     format: Format,

@@ -100,6 +100,14 @@ impl App {
             .is_none()
     }
 
+    pub(super) fn params_unknown(&self, method: &str) -> bool {
+        !self
+            .param_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(method)
+    }
+
     /// Takes in an `actions.search` reply about `method`.
     pub(super) fn remember_params(&self, method: &str, found: &Value) {
         self.remember_rows(method, &found["results"]);
@@ -140,6 +148,33 @@ impl App {
                     .iter()
                     .any(|p| p.name == id && p.required && p.kind == "string")
             })
+    }
+
+    /// Whether choosing `row` would still ask for a value once the row's own values are in: a
+    /// required parameter (or one the catalogue asks for) that nothing has filled. Unknown
+    /// parameters read as nothing to ask, so an unknown row is never chosen for the person.
+    pub(super) fn row_asks(&self, row: &Value) -> bool {
+        let method = row["name"].as_str().unwrap_or("");
+        let cache = self.param_cache.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(params) = cache.get(method) else {
+            return false;
+        };
+        let listed = |key: &str, name: &str| {
+            row[key]
+                .as_array()
+                .is_some_and(|names| names.iter().any(|n| n == name))
+        };
+        params.iter().any(|p| {
+            (p.required || listed("require", &p.name) || listed("fields", &p.name))
+                && !super::form_build::HIDDEN.contains(&p.name.as_str())
+                && !matches!(
+                    p.name.as_str(),
+                    "pane" | "tab" | "workspace" | "session" | "agent"
+                )
+                && row["preset"]
+                    .get(p.name.as_str())
+                    .is_none_or(Value::is_null)
+        })
     }
 
     /// Whether a setting is saved to the config file (a client setting).

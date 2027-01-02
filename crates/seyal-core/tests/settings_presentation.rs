@@ -12,10 +12,10 @@ fn ok(r: &std::sync::Arc<Runtime>, m: &str, p: Value) -> Value {
 #[test]
 fn settings_rows_carry_presentation_for_any_client() {
     let r = Runtime::new();
-    // The whole presented list fits one reply (about 75 KB, under the 512 KiB listing class).
+    // The whole presented list fits one reply (about 202 KB, 194.7 KB and 190 rows at v1.0.0; it grew by 7 rows of help text, far under the 512 KiB listing class).
     let all = ok(&r, "settings.list", json!({"presentation": true}));
     let all = all.as_array().unwrap().clone();
-    assert!(all.len() > 100 && Value::from(all.clone()).to_string().len() < 200_000);
+    assert!(all.len() > 100 && Value::from(all.clone()).to_string().len() < 230_000);
     // offset and limit are an option; there is no total, and a short page is the last.
     let page = ok(&r, "settings.list", json!({"offset": 3, "limit": 5}));
     assert_eq!(page.as_array().unwrap().len(), 5);

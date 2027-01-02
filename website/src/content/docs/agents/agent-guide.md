@@ -30,4 +30,8 @@ Paste this into the agent you already use:
 
 An eligible live lead can call `agent.guide {}` for the generic orchestration instructions. With Teamwork enabled and managed task/spawn capability, `agent.guide {"workers":true}` returns a bounded list of enabled worker kinds and static PTY/ACP availability. It does not launch agents or qualify a runtime. Kind-specific placement and MCP previews remain owner-only.
 
+**Not in release 1.0.0.** When giving work via `agent.task`, include a `title` with a verb and a thing, such as “Review changes”. The title is optional and can contain up to 40 characters.
+
+**Not in release 1.0.0.** Not every agent of a request has a pane: one is shown beside its lead and the others keep working without one, so find agents with `agent.list` and not by looking at the panes. If you send a message to an agent that is busy, it waits and arrives when the agent is free; the person can see, change and send it early under the agent's pane. Do not send it again.
+
 See [CLI reference](/reference/cli/), [MCP setup](/reference/mcp/), and [agent automation](/agents/automation/) for command examples and permission details.

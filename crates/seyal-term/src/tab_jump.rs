@@ -117,7 +117,10 @@ fn naming_dir_of(app: &App, tab: &serde_json::Value) -> Option<String> {
 /// The title a tab shows everywhere: its name, or for a tab nobody renamed its project (else
 /// its focused pane's folder).
 pub(super) fn title_of(app: &App, tab: &serde_json::Value, index: usize) -> String {
-    tabstrip::tab_title_in(tab, index, naming_dir_of(app, tab).as_deref())
+    let mut leaves = Vec::new();
+    tabstrip::collect(&tab["root"], &mut leaves);
+    let lead = lead_pane(tab, &leaves).and_then(|pane| app.panels.pane_metadata(pane));
+    tabstrip::title_with_pane(tab, index, naming_dir_of(app, tab).as_deref(), lead)
 }
 
 /// The tabs of the active workspace, or of every workspace with `all`, in layout order.

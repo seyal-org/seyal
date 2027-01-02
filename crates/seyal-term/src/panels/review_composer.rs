@@ -160,13 +160,12 @@ impl Composer {
 
     /// The text with an input method's unfinished text at the caret, and the caret's byte.
     pub(in crate::app) fn shown(&self, preedit: &str) -> (String, usize) {
-        let mut text = self.editor.text().to_owned();
-        let mut caret = self.editor.caret();
-        if self.focused && !preedit.is_empty() {
-            text.insert_str(caret, preedit);
-            caret += preedit.len();
-        }
-        (text, caret)
+        crate::app::field_editor::composed_text(
+            self.editor.text(),
+            self.editor.caret(),
+            self.editor.selection(),
+            if self.focused { preedit } else { "" },
+        )
     }
 
     /// The wrapped lines for a box `parts` wide, scrolled so the caret shows, unless the wheel

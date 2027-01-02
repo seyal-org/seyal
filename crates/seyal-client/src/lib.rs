@@ -21,6 +21,7 @@ pub mod lru;
 pub mod screen_client;
 pub mod socket;
 pub mod sync;
+pub mod zone;
 
 pub use client::{Client, REPLY_DEADLINE, reply_deadline};
 pub use error::ClientError;

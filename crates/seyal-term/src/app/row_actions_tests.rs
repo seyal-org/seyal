@@ -97,34 +97,32 @@ fn the_key_on_a_saved_layout_lists_its_actions_and_escape_returns_to_the_row() {
 }
 
 #[test]
-fn delete_layout_removes_the_chosen_layout_after_a_card_and_without_typing_its_name() {
+fn delete_layout_does_not_ask_and_the_notice_undoes_it() {
     let mut app = on_layouts(&["dev", "review"]);
     app.selected = 1;
     press_actions_key(&mut app);
     app.selected = 1;
     named(&mut app, NamedKey::Enter);
-    assert_eq!(app.overlay, Overlay::Confirm, "it asks before it deletes");
-    let card = app.confirm.clone().expect("the card");
+    assert_ne!(app.overlay, Overlay::Confirm, "it does not ask");
+    assert!(app.confirm.is_none());
+    for _ in 0..200 {
+        if saved_layouts(&app) == ["dev"] {
+            break;
+        }
+        app.poll_palette();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(saved_layouts(&app), ["dev"], "the row is the target");
     assert_eq!(
-        card.title, "Delete Layout?",
-        "the card uses the menu's words"
+        app.undo_toast
+            .as_ref()
+            .expect("Undo in the notice")
+            .toast
+            .title,
+        "Deleted “review”"
     );
-    assert_eq!(card.label, "Delete Layout");
-    assert!(card.detail.contains("saved layouts"), "{}", card.detail);
-    assert_eq!(card.action, "layout.template.delete");
-    assert_eq!(
-        card.params,
-        json!({"name": "review"}),
-        "the row is the target"
-    );
-    assert_eq!(saved_layouts(&app), ["dev", "review"], "nothing yet");
-    let params = card.accepted_params();
-    assert!(
-        params.get("confirm").is_none(),
-        "the action takes no confirm: {params}"
-    );
-    app.launch_action(card.action, params);
-    assert_eq!(saved_layouts(&app), ["dev"]);
+    app.undo_toast_action();
+    assert_eq!(saved_layouts(&app), ["dev", "review"]);
 }
 
 #[test]
@@ -167,7 +165,15 @@ fn a_tab_in_the_palette_list_has_a_menu_and_a_command_row_does_not() {
         .and_then(|p| p.menu.as_ref())
         .expect("menu");
     assert_eq!(menu.subject.kind, "tab");
-    assert_eq!(titles(&app), ["Rename Tab", "Close Tab"]);
+    assert_eq!(
+        titles(&app),
+        [
+            "Rename Tab\u{2026}",
+            "Move into Another Tab\u{2026}",
+            "Close Other Tabs",
+            "Close Tab"
+        ]
+    );
     named(&mut app, NamedKey::Escape);
     assert!(app.pick.is_none(), "back in the list it came from");
     assert_eq!(app.selected, tab_row);
@@ -418,4 +424,116 @@ fn recovery_form_saves_the_choice_for_the_pane_it_targets() {
     }
     assert_eq!(choice(&app, &pane)["mode"], "program");
     rt.shutdown(Duration::from_secs(5));
+}
+
+/// The tab menu of the second tab in the palette's list, with the item titled `title` chosen.
+fn choose_tab_item(app: &mut App, title: &str) -> String {
+    app.set_overlay(Overlay::Palette);
+    app.query.clear();
+    app.refilter_now();
+    let row = app
+        .filtered
+        .iter()
+        .rposition(|r| r["tab"].is_object())
+        .expect("a tab is listed");
+    let tab = app.filtered[row]["tab"]["id"].as_str().unwrap().to_owned();
+    app.selected = row;
+    press_actions_key(app);
+    app.selected = app
+        .filtered
+        .iter()
+        .position(|r| r["title"] == title)
+        .unwrap_or_else(|| panic!("{title} is in the menu: {:?}", titles(app)));
+    named(app, NamedKey::Enter);
+    tab
+}
+
+#[test]
+fn move_into_another_tab_from_a_tab_menu_asks_where_and_moves_nothing_yet() {
+    let (mut app, _) = app_with_real_tabs(2);
+    app.snapshot_mode = true;
+    app.animations = false;
+    app.refresh_layout();
+    let before = app.call("layout.get", json!({}))["model"].clone();
+    let tab = choose_tab_item(&mut app, "Move into Another Tab\u{2026}");
+    let mover = app
+        .pick
+        .as_ref()
+        .and_then(|p| p.mover.clone())
+        .expect("the move picker is open");
+    assert_eq!(mover.source, move_pick::Source::Tab(tab));
+    assert!(app.form.is_none() && app.confirm.is_none());
+    assert_eq!(
+        app.call("layout.get", json!({}))["model"],
+        before,
+        "nothing moved"
+    );
+}
+
+#[test]
+fn move_pane_from_a_pane_menu_asks_where_and_moves_nothing_yet() {
+    let (mut app, _) = app_with_real_tabs(2);
+    app.snapshot_mode = true;
+    app.animations = false;
+    app.action("pane.split", json!({"dir": "right"}));
+    app.refresh_layout();
+    let before = app.call("layout.get", json!({}))["model"].clone();
+    let pane = app.focused.clone();
+    let asked = json!({"row":"pane","context":app.palette_scope(),"limit":20});
+    let reply = app.call("actions.search", asked);
+    let menu = row_actions::Menu::from_reply(
+        row_actions::Subject {
+            kind: "pane".into(),
+            id: pane.clone(),
+            label: "Shell".into(),
+        },
+        &reply,
+    );
+    let index = menu
+        .items
+        .iter()
+        .position(|item| item.action == "pane.move")
+        .expect("Move Pane is in the pane menu");
+    assert_eq!(menu.items[index].unavailable, None);
+    app.set_overlay(Overlay::Palette);
+    app.run_row_item(&menu, index);
+    let mover = app
+        .pick
+        .as_ref()
+        .and_then(|p| p.mover.clone())
+        .expect("the move picker is open");
+    assert_eq!(mover.source, move_pick::Source::Pane(pane));
+    assert!(app.form.is_none() && app.confirm.is_none());
+    assert_eq!(
+        app.call("layout.get", json!({}))["model"],
+        before,
+        "nothing moved"
+    );
+}
+
+#[test]
+fn the_moves_come_from_this_window_and_core_lists_none() {
+    let rt = Runtime::new();
+    for (kind, action) in [("tab", "tab.move"), ("pane", "pane.move")] {
+        let reply = rt
+            .call("actions.search", json!({"row": kind, "limit": 20}))
+            .unwrap();
+        assert!(
+            reply["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|r| r["name"] != action),
+            "{action} is not in Core's {kind} menu"
+        );
+    }
+}
+
+#[test]
+fn only_a_service_with_edit_history_lets_delete_layout_skip_the_question() {
+    let known = json!({"results": [{"id": "edit.undo"}, {"id": "edit.history"}]});
+    use super::row_actions_flow::undo_is_known;
+    assert!(undo_is_known(&known));
+    assert!(!undo_is_known(&json!({"results": [{"id": "pane.split"}]})));
+    assert!(!undo_is_known(&Value::Null));
 }

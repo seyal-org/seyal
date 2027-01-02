@@ -2,7 +2,38 @@
 
 use super::*;
 
+#[derive(Clone, PartialEq)]
+pub(crate) struct SavedTemplate {
+    pub(crate) root: Option<Node>,
+    pub(crate) column_width: Option<f32>,
+}
+
 impl Model {
+    pub(crate) fn saved_template(&self, name: &str) -> Option<SavedTemplate> {
+        Some(SavedTemplate {
+            root: self.templates.get(name)?.clone(),
+            column_width: self.scrolling_templates.get(name).copied(),
+        })
+    }
+
+    pub(crate) fn template_version(&self, name: &str) -> Option<u64> {
+        self.templates
+            .contains_key(name)
+            .then(|| self.template_versions.get(name).copied().unwrap_or(0))
+    }
+
+    pub(crate) fn put_template(&mut self, name: String, template: SavedTemplate) {
+        self.next_template_version += 1;
+        self.template_versions
+            .insert(name.clone(), self.next_template_version);
+        if let Some(width) = template.column_width {
+            self.scrolling_templates.insert(name.clone(), width);
+        } else {
+            self.scrolling_templates.remove(&name);
+        }
+        self.templates.insert(name, template.root);
+    }
+
     pub fn template_save(&mut self, name: &str, tab: &str) -> R<()> {
         if name.is_empty() || name.len() > 128 {
             return Err(LayoutError::Invalid(
@@ -36,7 +67,8 @@ impl Model {
         if let Some(r) = &mut root {
             slots(r, &ids);
         }
-        self.templates.insert(name.into(), root);
+        let column_width = (t.layout_mode == LayoutMode::Columns).then_some(t.column_width);
+        self.put_template(name.into(), SavedTemplate { root, column_width });
         Ok(())
     }
 
@@ -103,6 +135,12 @@ impl Model {
             Node::append(&mut root, pane)?;
         }
         t.root = root;
+        if let Some(&width) = self.scrolling_templates.get(name) {
+            t.layout_mode = LayoutMode::Columns;
+            t.column_width = width;
+            t.scroll_offset = 0;
+            t.previous_root = None;
+        }
         self.template_last.insert(tab.into(), name.into());
         // Closed tabs never come back under their id: keep no entry for them.
         let open: std::collections::HashSet<&str> = self
@@ -147,8 +185,10 @@ impl Model {
     pub fn template_delete(&mut self, name: &str) -> R<()> {
         self.templates
             .remove(name)
-            .map(|_| ())
-            .ok_or_else(|| LayoutError::NotFound(format!("no template {name}")))
+            .ok_or_else(|| LayoutError::NotFound(format!("no template {name}")))?;
+        self.scrolling_templates.remove(name);
+        self.template_versions.remove(name);
+        Ok(())
     }
 
     pub fn template_export(&self, name: &str) -> R<serde_json::Value> {
@@ -162,6 +202,38 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scrolling_metadata_keeps_the_legacy_slot_tree_readable() {
+        #[derive(Deserialize)]
+        struct LegacyTemplates {
+            templates: std::collections::BTreeMap<String, Option<Node>>,
+        }
+
+        let mut model = Model::default();
+        let ws = model.create_workspace("w").unwrap();
+        let (tab, _) = model.create_tab(&ws, "terminal", "s1").unwrap();
+        model.set_columns(&tab, 0.66).unwrap();
+        model.template_save("scroll", &tab).unwrap();
+        let mut encoded = serde_json::to_value(&model).unwrap();
+        let legacy: LegacyTemplates = serde_json::from_value(encoded.clone()).unwrap();
+        assert_eq!(legacy.templates, model.templates);
+        let restored: Model = serde_json::from_value(encoded.clone()).unwrap();
+        assert_eq!(
+            restored.saved_template("scroll").unwrap().column_width,
+            Some(0.66)
+        );
+        encoded
+            .as_object_mut()
+            .unwrap()
+            .remove("scrolling_templates");
+        let restored: Model = serde_json::from_value(encoded).unwrap();
+        assert_eq!(
+            restored.saved_template("scroll").unwrap().column_width,
+            None
+        );
+        assert_eq!(restored.templates, model.templates);
+    }
 
     /// #390: the template last loaded is remembered per tab, only while the tab exists.
     #[test]

@@ -71,6 +71,8 @@ version = 1
 # tab_hover_delay_ms = 600
 # Text size of interface text (sidebar, tabs, popovers) in points (whole number 8 to 32)
 # text_size = 12
+# The terminal font size at which the interface has its normal size, in points. 0 until the window first runs; it then records the font size of that moment, so an earlier font choice does not enlarge the interface and zooming from then on changes both (whole number 0 to 72)
+# zoom_base_font = 0
 # Application appearance: system follows the operating system, or always light or dark. Chooses which of ui.light_palette and ui.dark_palette is in force (one of system, light, dark)
 # appearance = "system"
 # The theme for light appearance: the window chrome, pane cards and the terminal colours (unless term.theme says otherwise) (one of light, sand)
@@ -117,6 +119,8 @@ version = 1
 # toasts = "important"
 # How long Snooze hides a pane's failed, exited or finished status, in minutes. It comes back quietly when the time is up, and at once if the pane shows a new outcome (whole number 1 to 1440)
 # attention_snooze_minutes = 60
+# After this many minutes without any input or focus in the window, one card lists what needs you, failed, finished and still runs when you come back, in minutes. 0 turns it off (whole number 0 to 1440)
+# away_minutes = 30
 # Padding between a pane's side edges and its terminal text in logical points; the bottom edge keeps 4 less, and under a header the text starts 4 below it (whole number 0 to 24)
 # pane_padding = 18
 # Spacing between split panes, and half of it around the pane grid, in logical points (whole number 0 to 16)
@@ -150,6 +154,10 @@ version = 1
 # auto_tab_cap = 4
 # Where an auto-placed agent splits: the longer side of the focused pane (a grid), or the tab's own insertion scheme (one of longest_side, tab)
 # auto_scheme = "longest_side"
+# Minimum width in columns for tool placement after a client reports the tab size (whole number 1 to 500)
+# min_pane_columns = 50
+# Minimum height in lines for tool placement after a client reports the tab size (whole number 1 to 200)
+# min_pane_lines = 10
 # Most panes, sessions and agents a tool inside a pane may start below it; more needs a person's approval (whole number 0 to 64)
 # spawn_max_children = 4
 # Deepest spawn tree a tool inside a pane may create; deeper needs a person's approval (whole number 1 to 4)
@@ -168,6 +176,8 @@ version = 1
 # autodetect = true
 # How often the supervisor checks for auto-detectable agents; 0 disables detection (whole number 0 to 60000)
 # detect_interval_ms = 1000
+# How long a settled terminal-agent failure without a result can recover before its task ends as failed. Zero ends it immediately. (whole number 0 to 86400)
+# failed_turn_grace_secs = 30
 
 [activity]
 # Program names (comma-separated or JSON array) that Activity and the inbox's Working group leave out of background work, e.g. helper processes an agent starts. The default lists standalone language-server binaries (rust-analyzer, gopls, clangd, lua-language-server); matching uses the program's own name, so servers run as `node script` are not matched. A value you set replaces it, so keep any default name you still want hidden (text)
@@ -364,6 +374,8 @@ version = 1
 # delay_ms = 0
 # Corner where in-app alerts appear (one of top_right, top_left, bottom_right, bottom_left)
 # position = "top_right"
+# Show agent names and questions in system notifications (off: only the workspace) (true or false)
+# show_words = true
 # Sound name for a finished agent (empty: silent) (text)
 # sound_done = "chime"
 # Sound name for an agent waiting for a decision (empty: silent) (text)
@@ -388,7 +400,7 @@ version = 1
 #   split_right -> pane.split
 #   split_down -> pane.split
 #   close_pane -> pane.close
-#   zoom_pane -> pane.zoom
+#   zoom_pane -> pane.zoom_toggle
 #   balance_panes -> pane.balance
 #   next_pane -> pane.cycle
 #   focus_left -> pane.focus_directional

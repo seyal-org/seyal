@@ -211,22 +211,29 @@ fn a_status_chip_fits_its_words_with_the_same_room_either_side() {
             colors,
         );
         assert!(width > 0.0, "{word}");
+        // A chip never grows past its cap, and a face wide enough to need more (a wide sans-serif
+        // on Linux) cuts its words there: the room either side is then not the question.
+        if width >= 132.0 {
+            return None;
+        }
         let chip = scene.shapes()[0].rect;
         let dot = scene.shapes()[1].rect;
         let text = scene.texts()[0].rect;
-        let drawn = super::kit::text_width_w(word, 10.5, super::kit::Weight::Semibold);
+        let drawn = super::kit::text_width_w(word, 12.0, super::kit::Weight::Semibold);
         let after = chip[0] + chip[2] - (text[0] + drawn);
         assert!(text[2] >= drawn, "{word}: the text box holds the words");
-        (dot[0] - chip[0], after)
+        Some((dot[0] - chip[0], after))
     };
-    let short = room("Done");
+    let short = room("Done").expect("a short word is never capped");
     for word in [
         "Failed (exit 2)",
         "Exited",
-        "Needs input",
+        "Needs you",
         "Failed (exit 127)",
     ] {
-        let (before, after) = room(word);
+        let Some((before, after)) = room(word) else {
+            continue;
+        };
         assert!(
             (after - short.1).abs() < 0.01,
             "{word}: {after} after the words, {} for Done",

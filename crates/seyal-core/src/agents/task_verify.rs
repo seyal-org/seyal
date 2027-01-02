@@ -660,7 +660,7 @@ impl Runtime {
             .x_team(|i| {
                 i.tasks.get_mut(id).and_then(|t| {
                     let e = t.ext.get_or_insert_with(Default::default);
-                    if e.close_pending.is_some() {
+                    if e.close_pending.is_some() || e.has_failed_turn() {
                         return None;
                     }
                     e.source = source.into();
@@ -717,7 +717,7 @@ impl Runtime {
                 && !t
                     .ext
                     .as_ref()
-                    .is_some_and(|ext| ext.close_pending.is_some())
+                    .is_some_and(|ext| ext.close_pending.is_some() || ext.has_failed_turn())
             {
                 let _ = settle_completion(t, status, verified, now_ms());
                 if let Some(ext) = t.ext.as_mut() {

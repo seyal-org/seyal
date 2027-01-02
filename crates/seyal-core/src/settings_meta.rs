@@ -391,6 +391,7 @@ const META: &[Meta] = &[
     m("ui.corner_radius", "interface", "Panes", "Control corner radius", "Roundness of selections and controls.").u("pt").hidden(),
     m("ui.font", "interface", "Panes", "Interface font", "The font for menus, labels and tabs. System, or family names separated by commas.").c(Control::Font).hidden(),
     m("ui.text_size", "interface", "Panes", "Interface text size", "Size of sidebar, tabs and dialogs. Does not change terminal text.").u("pt"),
+    m("ui.zoom_base_font", "interface", "Panes", "Interface zoom base", "The terminal font size at which the interface has its normal size. Recorded when the window first runs.").u("pt").hidden(),
     // interface: Pointer
     m("term.focus_follows_pointer", "interface", "Pointer", "Focus follows pointer", "Focus the pane under the pointer when it moves."),
     // themes: one theme for light appearance and one for dark; the one for the appearance in
@@ -452,6 +453,8 @@ const META: &[Meta] = &[
     m("agents.autodetect", "agents", "Agent panes", "Recognise agents in panes", "Notice an agent you start in a pane, so it shows its status and appears in the sidebar."),
     m("agents.auto_tab_cap", "agents", "Agent panes", "Panes per tab for new agents", "New agents split the pane until the tab holds this many, then open a tab. 0 never opens one."),
     m("agents.auto_scheme", "agents", "Agent panes", "Where new agents split", "Split the longer side of the focused pane, or follow the tab's own scheme.").o(&[("longest_side", "Longer side"), ("tab", "Tab scheme")]).hidden(),
+    m("agents.min_pane_columns", "agents", "Agent panes", "Smallest tool pane width", "Applies to tool placement after a client reports the tab size. If a new agent pane is too narrow, the agent runs without a pane. Typical: 50.").u("columns").hidden(),
+    m("agents.min_pane_lines", "agents", "Agent panes", "Smallest tool pane height", "Applies to tool placement after a client reports the tab size. If a new agent pane is too short, the agent runs without a pane. Typical: 10.").u("lines").hidden(),
     m("agents.approval_rules", "agents", "Agent panes", "Answer a child agent's prompts by rule", "Rules (JSON list) that answer an approval prompt of an agent started below another one, without asking. Everything else asks you.").hidden(),
     m("agents.command_path", "agents", "Agent panes", "Where to find agent programs", "Folders searched first for the program of an agent you start. Seyal also uses this app's folders and the ones your login shell reports.").hidden(),
     m("agents.spawn_max_children", "agents", "Limits for tools inside a pane", "Panes an agent may start", "Most panes a tool inside a pane may start below it. More needs your approval.").hidden(),
@@ -469,6 +472,7 @@ const META: &[Meta] = &[
     m("integrations.auto_register", "agents", "Tool server", "Register with agent tools", "On start, register Seyal's tool server with the agent tools you have installed, while the integration is on.").hidden(),
     m("integrations.auto_register_status", "agents", "Tool server", "Last tool registration", "What the latest automatic registration reported. A record, not a preference.").c(Control::ReadOnly).hidden(),
     m("agent.report_ttl_secs", "agents", "Agent state and hooks", "How long an agent's own report counts", "How long what an agent reports about itself outranks what Seyal sees. Typical: 2 minutes.").u("s").hidden(),
+    m("agents.failed_turn_grace_secs", "agents", "Agent state and hooks", "Time to recover a failed turn", "A settled terminal-agent failure without a result has this long to recover before its task ends. Set to zero to end the task immediately.").u("s").hidden(),
     m("agent.wait_max_secs", "agents", "Agent state and hooks", "Longest an approval keeps an agent waiting", "After this long with no answer, an agent stops showing as waiting. Typical: 15 minutes.").u("s").hidden(),
     m("agent.draft_wait_secs", "agents", "Agent state and hooks", "How long your unsent draft holds queued text", "Text queued for an agent waits while you have an unsent draft in its input. After this long its task shows it is waiting for you. Nothing is typed meanwhile. Typical: 2 minutes.").u("s").hidden(),
     m("agent.task_wait_secs", "agents", "Agent state and hooks", "How long a task waits for its agent", "A task or handover waits this long for its agent to take the text, and one await call waits at most this long. When it runs out the task shows it timed out; the work already started is not stopped. A call can set its own. Typical: 10 minutes.").u("s").hidden(),
@@ -491,12 +495,14 @@ const META: &[Meta] = &[
     m("browser.max_instances", "browser", "Agent browser", "Most browsers at once", "How many agent browsers may be open together. Typical: 4.").hidden(),
     // notifications: Toasts
     m("ui.attention_snooze_minutes", "notifications", "Toasts", "Snooze length", "How long Snooze hides a pane's outcome, in minutes.").u("min").hidden(),
+    m("ui.away_minutes", "notifications", "Toasts", "While you were away", "After this long away, a card shows what happened. 0 turns it off. Typical: 30 minutes.").u("min"),
     m("ui.toasts", "notifications", "Toasts", "Pop-up notices", "Important: errors and agents that need you. All adds finished agents. Off: centre only.").o(&[("all", "All"), ("important", "Important only"), ("off", "Off")]),
     m("notify.position", "notifications", "Toasts", "In-app alert corner", "Corner where in-app alerts appear.").o(&[("top_right", "Top right"), ("top_left", "Top left"), ("bottom_right", "Bottom right"), ("bottom_left", "Bottom left")]).c(Control::Tiles),
     // notifications: Alert routing
     m("notify.channel", "notifications", "Alert routing", "Where alerts appear", "For agents that finished or need you.").o(CHANNEL).c(Control::Select),
     m("notify.delay_ms", "notifications", "Alert routing", "Alert delay", "Wait before showing an alert. It is dropped if you saw the pane meanwhile.").u("ms").hidden(),
     m("notify.subagents", "notifications", "Alert routing", "Sub-agent alerts", "Whether sub-agents raise their own alerts.").o(&[("suppress", "Hide"), ("show", "Show")]),
+    m("notify.show_words", "notifications", "Alert routing", "Show the words in notifications", "Turn it off before you share your screen."),
     // notifications: Sounds
     m("notify.sound_done", "notifications", "Sounds", "Sound when an agent finishes", "Sound name. Empty is silent.").c(Control::Select).src("sounds"),
     m("notify.sound_request", "notifications", "Sounds", "Sound when an agent needs you", "Sound name. Empty is silent.").c(Control::Select).src("sounds"),

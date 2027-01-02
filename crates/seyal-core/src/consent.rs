@@ -47,6 +47,8 @@ pub(crate) struct Pending {
 pub(crate) struct Consent {
     /// The record exists (always, once loaded; it is written at the first start).
     pub(crate) initialised: bool,
+    /// A person enabled Type in All Panes after the first-use question.
+    pub(crate) broadcast_accepted: bool,
     pub(crate) approved: BTreeMap<String, Value>,
     pub(crate) denied: BTreeMap<String, Value>,
     /// At most one per consent key. Not stored: a restart asks again if the file still differs.
@@ -92,6 +94,7 @@ impl Consent {
             approved,
             opt_in,
             denied: pick("denied"),
+            broadcast_accepted: v["broadcast_accepted"] == true,
             ..Default::default()
         }
     }
@@ -126,7 +129,8 @@ impl Consent {
     }
 
     pub(crate) fn to_store(&self) -> Value {
-        json!({"approved": self.approved, "denied": self.denied, "opt_in": self.opt_in})
+        json!({"approved": self.approved, "denied": self.denied, "opt_in": self.opt_in,
+            "broadcast_accepted": self.broadcast_accepted})
     }
 
     /// A person set `key` to `value` (or reset it): that is the approved value now. A held file

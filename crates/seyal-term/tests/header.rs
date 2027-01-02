@@ -109,12 +109,14 @@ fn a_scrolled_sidebar_keeps_its_heading_above_the_rows() {
     let Some(img) = snapshot("sidebar", "1280x500", steps) else {
         return;
     };
+    // The list's heading is the "Tabs" caption under the workspace switcher; the rows of the
+    // tab and its panes start below it.
     assert!(
-        lit_pixels(&img, 150, 20, 60, 100, 85) > 20,
+        lit_pixels(&img, 150, 10, 88, 60, 110) > 20,
         "heading missing"
     );
     assert!(
-        lit_pixels(&img, 150, 70, 96, 150, 130) > 20,
+        lit_pixels(&img, 150, 40, 112, 150, 400) > 20,
         "tree rows are missing below the heading"
     );
 }

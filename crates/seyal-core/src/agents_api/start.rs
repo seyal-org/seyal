@@ -7,6 +7,7 @@ impl Runtime {
         p: Value,
         launch: Option<crate::agents::launch::Resolved>,
         takeover_session: Option<&str>,
+        automatic_name: bool,
     ) -> CallResult {
         self.grant_work_admit()?;
         let mut a: Start = params(p)?;
@@ -71,10 +72,27 @@ impl Runtime {
             Some(resolved) => resolved,
             None => self.launch_for(&a.kind, a.argv.as_deref(), a.resume.as_deref())?,
         };
-        let placed = self.place_agent(&a.name, &launch, &a.place)?;
+        let unplaced_start = a.place.placement.is_none() && a.place.workspace.is_none();
+        let placed = if let Some(pane) = self.take_held_closed_agent_pane(&a.name) {
+            let cwd = a.place.cwd.as_deref().map(std::path::Path::new);
+            let session = self.start_held_closed_session(&launch.argv, cwd, &pane)?;
+            // The staged pane becomes visible when the whole tab is published.
+            crate::agents::lifecycle::Placed {
+                session,
+                pane: None,
+                placement: None,
+            }
+        } else {
+            a.place.request_parent.clone_from(&a.parent);
+            self.place_agent(&a.name, &launch, &a.place, automatic_name)?
+        };
         #[cfg(test)]
         self.checkpoint_agent_start_after_place(&placed.session);
         let (sid, pane) = (placed.session, placed.pane);
+        // Without a pane of the layout, the agent keeps the id held for it: its hooks report
+        // through it, and it is the id the agent gets when it is shown.
+        let held = self.model.locked().reserved_pane(&sid).map(str::to_owned);
+        let agent_pane = pane.clone().or(held);
         let continuation_pane = pane.clone();
         let _starting = self.reserve_agent_start(&sid);
         let now = Instant::now();
@@ -125,7 +143,8 @@ impl Runtime {
                 self.clear_hook_join(&agent.name, &agent.session);
                 agent.kind = a.kind.clone();
             }
-            agent.pane = pane.clone();
+            agent.pane = agent_pane.clone();
+            agent.unplaced_start = unplaced_start;
             agent.discovered_pgid = None;
             agent.role = a.role.clone();
             agent.lifetime = a.lifetime;
@@ -138,7 +157,8 @@ impl Runtime {
                     }),
                     name: a.name.clone(),
                     kind: a.kind,
-                    pane,
+                    pane: agent_pane,
+                    unplaced_start,
                     session: sid.clone(),
                     discovered_pgid: None,
                     parent: None,
@@ -158,6 +178,7 @@ impl Runtime {
                     transcript: None,
                     created: now,
                     state_since: now,
+                    state_since_ms: crate::agents::now_ms(),
                     observed_work_ended: None,
                     last_state: State::Unknown,
                     last_display_state: State::Unknown,
@@ -224,6 +245,10 @@ impl Runtime {
         );
         let session = self.agents.locked().get(&a.name).map(|x| x.session.clone());
         self.note_owned("agent", &a.name, session);
-        self.agent_json(&a.name, false, None)
+        let mut result = self.agent_json(&a.name, false, None)?;
+        if let Some(placement) = placed.placement {
+            result["placement"] = json!(placement);
+        }
+        Ok(result)
     }
 }

@@ -8,8 +8,11 @@ enum Node {
     None,
     Context(String),
     Namespace,
+    NamespaceChoices,
+    NamespaceOption(namespaces::Choice),
     Open,
     Load,
+    Filter(bool),
     Pod(usize, Option<Act>),
 }
 
@@ -70,10 +73,42 @@ fn nodes(app: &App) -> Vec<(Node, String, bool)> {
     };
     let value = namespace(app, &context);
     let mut field = format!("Namespace, text field: {value}");
-    if app.cx.kube.0.borrow().error.is_some() {
-        field = format!("Namespace, invalid. {NAMESPACE_RULE}");
+    if let Some(why) = app.cx.kube.0.borrow().error {
+        field = format!("Namespace, invalid. {why}");
     }
-    say(Node::Namespace, field, focus == Focus::Namespace);
+    let lit = app.cx.kube.0.borrow().suggesting.clone();
+    say(
+        Node::Namespace,
+        field,
+        focus == Focus::Namespace && lit.is_none(),
+    );
+    let picker = if lit.is_some() {
+        "expanded"
+    } else {
+        "collapsed"
+    };
+    say(
+        Node::NamespaceChoices,
+        format!("Choose namespace, button, {picker}"),
+        false,
+    );
+    if let Some(status) = namespaces::status(app, &context) {
+        say(Node::None, status, false);
+    }
+    if let Some(lit) = lit {
+        for (choice, hint) in namespaces::choices(app, &context) {
+            let label = choice.label();
+            let words = if choice == namespaces::Choice::Lookup {
+                format!("{label}, button")
+            } else if hint.is_empty() {
+                format!("{label}, namespace option")
+            } else {
+                format!("{label}, namespace option, {hint}")
+            };
+            let on = lit == choice;
+            say(Node::NamespaceOption(choice), words, on);
+        }
+    }
     say(Node::Open, OPEN_SHELL.to_owned(), focus == Focus::Open);
     say(Node::None, open_words(app, &context), false);
     let pods = shown_pods(app, &context);
@@ -88,11 +123,28 @@ fn nodes(app: &App) -> Vec<(Node, String, bool)> {
         SHOW_PODS
     };
     say(Node::Load, label.to_owned(), focus == Focus::Load);
+    if let Some((all, problems)) = pod_counts(app, &context).filter(|(all, _)| *all > 0) {
+        let only = app.cx.kube.0.borrow().problems_only;
+        for (k, words) in filter_words(all, problems).into_iter().enumerate() {
+            let state = if only == (k == 1) { ", selected" } else { "" };
+            say(
+                Node::Filter(k == 1),
+                format!("{words}, button{state}"),
+                focus == Focus::Filter && only == (k == 1),
+            );
+        }
+    }
     match &pods {
         Shown::Reading => say(Node::None, READING_PODS.to_owned(), false),
         Shown::Failed(why) => say(Node::None, why.clone(), false),
         Shown::NotAsked => say(Node::None, LOOK.to_owned(), false),
-        Shown::Listed(p) if p.rows.is_empty() => say(Node::None, no_pods(&p.namespace), false),
+        Shown::Listed(p) if p.rows.is_empty() => {
+            say(
+                Node::None,
+                empty_list(p, app.cx.kube.0.borrow().problems_only),
+                false,
+            );
+        }
         Shown::Listed(_) => {}
     }
     let Some(read) = read else {
@@ -161,8 +213,14 @@ pub(in crate::app) fn accessible_click(app: &mut App, at: usize) -> bool {
             focus_on(app, Focus::List);
         }
         Node::Namespace => focus_on(app, Focus::Namespace),
+        Node::NamespaceChoices => namespaces::toggle(app),
+        Node::NamespaceOption(choice) => namespaces::activate(app, Some(choice)),
         Node::Open => open_shell(app, false),
         Node::Load => load(app),
+        Node::Filter(only) => {
+            focus_on(app, Focus::Filter);
+            set_filter(app, only);
+        }
         Node::Pod(i, act) => {
             app.cx.kube.0.borrow_mut().pod = i;
             focus_on(app, Focus::Pods(0));

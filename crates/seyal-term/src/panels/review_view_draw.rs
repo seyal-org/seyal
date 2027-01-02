@@ -101,7 +101,7 @@ pub(in crate::app) fn hunk_undo_draw(
         scene,
         [rect[0] + 8.0, rect[1], rect[2] - 8.0, rect[3]],
         UNDO_LABEL,
-        11.0,
+        12.0,
         colors.text,
         Style {
             medium: true,
@@ -324,24 +324,24 @@ fn footer(
         footer[0] + footer[2]
     };
     let summary = state.review.summary();
-    let used = kit::text_width(&summary, 11.5) + 8.0;
+    let used = kit::text_width(&summary, 12.0) + 8.0;
     say(
         scene,
         [footer[0], footer[1], used.min(right - footer[0]), footer[3]],
         &summary,
-        11.5,
+        12.0,
         tokens::text_secondary(colors.dark),
         REGULAR,
     );
     // Two at most: the other keys are in the tooltips and the docs.
     let hints = "Drag over lines to comment \u{b7} Esc close";
-    let hint_w = kit::text_width(hints, 11.0) + 8.0;
+    let hint_w = kit::text_width(hints, 12.0) + 8.0;
     if right - hint_w > footer[0] + used + 16.0 {
         say(
             scene,
             [right - hint_w, footer[1], hint_w, footer[3]],
             hints,
-            11.0,
+            12.0,
             tokens::text_tertiary(colors.dark),
             Style {
                 right: true,
@@ -376,15 +376,51 @@ fn file_list(
     }
     let area = layout.files;
     let visible = layout.file_rows();
-    let first = first_row(state.review.view.file_first, files.len(), visible);
-    for (n, f) in files.iter().enumerate().skip(first).take(visible) {
+    let rows = list_rows(state, files);
+    let grouped = rows.len() != files.len();
+    let first = first_row(state.review.view.file_first, rows.len(), visible);
+    for (n, row) in rows.iter().enumerate().skip(first).take(visible) {
         let r = [
             area[0],
             area[1] + (n - first) as f32 * LIST_ROW,
             area[2],
             LIST_ROW,
         ];
-        if current == Some(n) || contains(r, pointer) {
+        let i = match row {
+            ListRow::File(i) => *i,
+            ListRow::Heading(name) => {
+                let inset = if name == "You, or not known" {
+                    8.0
+                } else {
+                    let tile = icon_metrics::TILE_FILE;
+                    let token = crate::app::process_tile::agent_token("");
+                    kit::glyph_tile(
+                        scene,
+                        [r[0] + 8.0, r[1] + (r[3] - tile) * 0.5],
+                        tile,
+                        TileKind::Process(Some(&token)),
+                        None,
+                        colors.surface,
+                        colors,
+                    );
+                    17.0 + tile
+                };
+                say(
+                    scene,
+                    [r[0] + inset, r[1], r[2] - inset - 8.0, r[3]],
+                    name,
+                    12.5,
+                    colors.text,
+                    Style {
+                        semibold: true,
+                        ..REGULAR
+                    },
+                );
+                continue;
+            }
+        };
+        let f = &files[i];
+        if current == Some(i) || contains(r, pointer) {
             fill(scene, r, tokens::hover(colors.dark), 8.0);
         }
         let tile = icon_metrics::TILE_FILE;
@@ -401,7 +437,7 @@ fn file_list(
         let left = r[0] + 8.0 + tile + 9.0;
         let marks = if f.comments > 0 {
             let words = f.comments.to_string();
-            let w = kit::text_width(&words, 11.0) + 16.0;
+            let w = kit::text_width(&words, 12.0) + 16.0;
             let at = r[0] + r[2] - 8.0 - w;
             fill(
                 scene,
@@ -413,7 +449,7 @@ fn file_list(
                 scene,
                 [at + 10.0, r[1], w - 10.0, r[3]],
                 &words,
-                11.0,
+                12.0,
                 tokens::text_secondary(colors.dark),
                 REGULAR,
             );
@@ -421,7 +457,39 @@ fn file_list(
         } else {
             0.0
         };
-        let room = (r[0] + r[2] - 8.0 - marks - left).max(0.0);
+        let right = r[0] + r[2] - 8.0 - marks;
+        let attribution = grouped
+            .then(|| state.changes.attribution.get(&f.path))
+            .flatten();
+        let extra = attribution.map_or(0.0, |evidence| {
+            let Some(label) = evidence.marks().next() else {
+                return 0.0;
+            };
+            let size = kit::MarkSize::List;
+            let mark = size.points();
+            let available = (right - left - 64.0 - mark - 12.0).max(0.0);
+            let words = (kit::text_width(label, 12.0) + 5.0).min(available);
+            if right - left < mark + 16.0 {
+                return 0.0;
+            }
+            kit::state_mark(
+                scene,
+                [right - words - mark * 0.5 - 3.0, r[1] + r[3] * 0.5],
+                Status::Approval,
+                size,
+                colors,
+            );
+            say(
+                scene,
+                [right - words, r[1], words, r[3]],
+                label,
+                12.0,
+                colors.status_color(Status::Approval),
+                REGULAR,
+            );
+            words + mark + 10.0
+        });
+        let room = (right - extra - left).max(0.0);
         let name_w = (kit::text_width(leaf, 12.5) + 6.0).min(room);
         say(
             scene,
@@ -430,7 +498,7 @@ fn file_list(
             12.5,
             colors.text,
             Style {
-                medium: current == Some(n),
+                medium: current == Some(i),
                 ..REGULAR
             },
         );
@@ -439,7 +507,7 @@ fn file_list(
                 scene,
                 [left + name_w + 4.0, r[1], room - name_w - 4.0, r[3]],
                 dir,
-                11.0,
+                12.0,
                 tokens::text_tertiary(colors.dark),
                 Style {
                     start: true,
@@ -452,8 +520,8 @@ fn file_list(
         scene,
         area,
         first,
-        files.len().saturating_sub(first).min(visible),
-        files.len(),
+        rows.len().saturating_sub(first).min(visible),
+        rows.len(),
         colors.surface,
         colors,
     );
@@ -482,7 +550,25 @@ fn file_head(
     } else {
         head[0] + head[2] - 8.0
     };
-    let path = shown_path(state).unwrap_or_default();
+    let file = shown_path(state).unwrap_or_default();
+    let mut path = file.clone();
+    if !path.is_empty() && list_rows(state, files).len() != files.len() {
+        if layout.files[2] <= 0.0
+            && let Some(contributor) = file_contributor(state, &file)
+        {
+            path.push_str(" · ");
+            path.push_str(contributor);
+        }
+        if let Some(evidence) = state.changes.attribution.get(&file) {
+            for mark in evidence
+                .marks()
+                .filter(|mark| layout.files[2] <= 0.0 || *mark == "Changed since")
+            {
+                path.push_str(" · ");
+                path.push_str(mark);
+            }
+        }
+    }
     say(
         scene,
         [
@@ -511,6 +597,8 @@ fn file_head(
                 colors,
             );
         }
+        let order = file_step_order(state, files);
+        let position = current.and_then(|current| order.iter().position(|file| *file == current));
         say(
             scene,
             [
@@ -519,8 +607,8 @@ fn file_head(
                 layout.next[0] - layout.prev[0] - layout.prev[2],
                 layout.prev[3],
             ],
-            &format!("  file {}/{}", current.map_or(0, |c| c + 1), files.len()),
-            11.0,
+            &format!("  file {}/{}", position.map_or(0, |at| at + 1), files.len()),
+            12.0,
             tokens::text_secondary(colors.dark),
             REGULAR,
         );
@@ -601,7 +689,7 @@ fn diff(
                 scene,
                 [r[0] + 10.0, r[1], r[2] - 20.0, r[3]],
                 words,
-                11.5,
+                12.0,
                 tokens::text_tertiary(colors.dark),
                 REGULAR,
             ),
@@ -722,7 +810,7 @@ impl Frame<'_> {
                 scene,
                 at,
                 &n.to_string(),
-                10.5,
+                12.0,
                 tokens::text_tertiary(self.colors.dark),
                 Style {
                     right: true,
@@ -734,7 +822,7 @@ impl Frame<'_> {
 
     fn code(&self, scene: &mut UiScene, at: Rect, i: usize) {
         let (kind, words) = &self.lines[i];
-        say(scene, at, words, 11.5, diff_text(*kind, self.colors), MONO);
+        say(scene, at, words, 12.0, diff_text(*kind, self.colors), MONO);
     }
 }
 
@@ -798,7 +886,7 @@ fn hunk(scene: &mut UiScene, f: &Frame, r: Rect, i: usize) {
         scene,
         [r[0] + 10.0, r[1], r[2] - 20.0 - cut, r[3]],
         &hunk_label(&f.lines[i].1),
-        11.0,
+        12.0,
         tokens::text_tertiary(f.colors.dark),
         Style {
             medium: true,

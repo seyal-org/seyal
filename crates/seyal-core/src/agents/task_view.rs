@@ -10,7 +10,10 @@ use std::{
 
 use serde_json::{Value, json};
 
-use super::{now_ms, task::bounded, task::is_terminal};
+use super::{
+    now_ms,
+    task::{add_task_state_fields, bounded, is_terminal},
+};
 use crate::{agents::task_receipt, runtime::Runtime};
 
 pub(super) struct AwaitChangesBudget {
@@ -118,10 +121,16 @@ impl Runtime {
             self.shown_status(id).unwrap_or_else(|| status.clone())
         };
         let live = !child_session.is_empty();
-        let provisional = result.is_some() && shown != "done";
-        let result = result
-            .filter(|_| !provisional)
-            .map(|(text, at)| (bounded(&self.scrub_text(&text)), at));
+        let accepted = result
+            .as_ref()
+            .map(|(_, at)| *at)
+            .or(ext.restored_result_at_ms);
+        let provisional = accepted.is_some() && shown != "done";
+        let recovered =
+            ext.orphaned_at_restart && crate::access::acts_for_person(&crate::access::current());
+        let result = accepted
+            .filter(|_| !provisional || recovered)
+            .map(|at| (result.map(|(text, _)| bounded(&self.scrub_text(&text))), at));
         let inferred = ext.inferred.as_ref().map(|reply| {
             (
                 bounded(&self.scrub_text(&reply.text)),
@@ -129,15 +138,26 @@ impl Runtime {
                 reply.at_ms,
             )
         });
-        let now = if (is_terminal(&status) && status != "done") || !live {
+        let live_view = if (is_terminal(&status) && status != "done") || !live {
             None
         } else {
             self.x_state_in_session(&child, Some(&child_session))
                 .ok()
-                .map(|(v, _)| {
-                    json!({"state": v["lifecycle_state"], "source": v["lifecycle_source"], "activity": v["activity"]})
-                })
+                .map(|(view, _)| view)
         };
+        // A task that is closing keeps the state it had until the close is settled.
+        // Keep the legacy aliases in status. A question needs evidence from the exact turn.
+        let basis = if matches!(status.as_str(), "closed" | "parent_closed")
+            || matches!(shown.as_str(), "closing" | "blocked")
+        {
+            &status
+        } else {
+            &shown
+        };
+        let basis = Self::task_state_basis(basis, &ext, unreported, live_view.as_ref());
+        let now = live_view.as_ref().map(|v| {
+            json!({"state": v["lifecycle_state"], "source": v["lifecycle_source"], "activity": v["activity"]})
+        });
         let changes = ext.cwd.as_deref().and_then(|d| {
             self.task_changes_with_budget(
                 d,
@@ -157,8 +177,10 @@ impl Runtime {
                 "note": "the person decides; an orchestrator cannot answer a child's prompt"})
         });
         let mut row = json!({
-            "task": id, "status": shown, "from": parent, "to": child, "run": child,
+            "task": id, "status": shown,
+            "from": parent, "to": child, "run": child,
             "run_id": ext.run_id,
+            "retried_as": ext.retried_as.as_deref().filter(|id| !id.is_empty()),
             "summary": summary, "depth": depth, "delivery": delivery,
             "timed_out": delivery == "timed_out" || status == "deadline",
             "delivered": task_receipt::delivered_report(&delivery, ext.delivery_note.as_deref(), ext.ready_evidence.as_deref()),
@@ -176,6 +198,12 @@ impl Runtime {
             "why": ext.close_note.as_ref().and_then(|n| n["why"].as_str().map(String::from)),
             "age_ms": now_ms().saturating_sub(created),
         });
+        add_task_state_fields(
+            &mut row,
+            basis,
+            ext.orphaned_at_restart,
+            ext.status_before_uncertain.as_deref(),
+        );
         self.borrowed_row(id, &mut row);
         Some(row)
     }

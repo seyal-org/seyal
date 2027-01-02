@@ -232,6 +232,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `ui.status_failed` | `"#d9453b"` | config file | Colour for a verified failure |
 | `ui.status_idle` | `"#97a2b6"` | config file | Colour for verified idle state. The five status colours are defaults for the light finishes; until you set one, the dark finishes use a brighter default that reads on dark surfaces. A colour you set applies to both, and chip words are darkened or lightened as needed to stay readable. |
 | `ui.text_size` | `12` | config file | Text size of interface text (sidebar, tabs, popovers) in points |
+| `ui.zoom_base_font` | `0` | config file | The terminal font size at which the interface has its normal size. `0` until the window first runs, then it records the font size at that moment; zooming the terminal font above it grows the interface with it (up to twice). |
 | `term.font_family` | `"monospace"` | config file | Font family for the terminal |
 | `term.font_size` | `14` | config file | Font size in points |
 | `ui.pane_header` | `"minimal"` | config file | `minimal`, `compact` or `detailed`: one header row that shows the folder, the program or both after the title. |
@@ -311,6 +312,8 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `agents.autodetect` | `true` | app data | Automatically create agent records when processes matching the manifest appear in a pane |
 | `agents.auto_tab_cap` | `4` | app data | Agents started with placement auto split the pane until the tab holds this many panes, then open a new tab (0: never open one for that reason) |
 | `agents.auto_scheme` | `"longest_side"` | app data | Where an auto-placed agent splits: the longer side of the focused pane (a grid), or the tab's own insertion scheme |
+| `agents.min_pane_columns` | `50` | app data | Minimum width in columns for tool placement after a client reports the tab size. Only a person can change or reset it |
+| `agents.min_pane_lines` | `10` | app data | Minimum height in lines for tool placement after a client reports the tab size. Only a person can change or reset it |
 | `agents.max_parallel_turns` | `4` | app data | Most tasks one orchestrating agent tree may have running at once; more needs a person's approval |
 | `agents.approval_rules` | `""` | app data | JSON list of rules that answer a child agent's approval prompt without asking: {"rule": the screen rule that recognised the prompt, "digest": that rule's digest, "kind"?, "root"?, "decision": "approve"|"deny"}. It applies only to a rule its author marked auto and anchored; an approving rule must name the rule and its digest (agent.blocked shows both). Only a person (scope approve) can change it, in the window or in the config file after approving the held change |
 | `agents.cross_workspace` | `true` | app data | Allow handoffs outside the sender’s run folders. An agent needs approval for the exact destination, profile, task and selected context. |
@@ -319,6 +322,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `agents.spawn_max_depth` | `2` | app data | Deepest spawn tree a tool inside a pane may create; deeper needs a person's approval |
 | `agent.draft_wait_secs` | `120` | app data | How long a person's unsent draft in an agent's input holds queued text before the task shows `waiting_for_person` (nothing is typed meanwhile) |
 | `agent.task_wait_secs` | `600` | app data | How long a task or handover waits for its agent to take the text, and the longest one `agent.await` call; a call can set its own (`delivery_timeout_secs`, `timeout_ms`). On expiry the task reads `timed_out` (delivery `timed_out`); work already started is not stopped |
+| `agents.failed_turn_grace_secs` | `30` | app data | **Not in release 1.0.0.** Time for a settled terminal-agent failure without a result to recover. The task shows Failed while its dependants wait. Accepts 0 to 86,400 seconds. Set to `0` to end the task immediately. Rate limits keep their attention behavior. |
 | `agent.human_grace_secs` | `3` | app data | Automation waits this long after a person last typed |
 | `budget.run_tokens` | `0` | app data | Token budget (input plus output, reported or estimated figures only) for one run; 0 is no budget, the default. Usage an agent does not report is not counted and cannot be enforced. |
 | `budget.run_enforce` | `"warn"` | app data | What happens when the run token budget is reached: `warn` (an event), `ask` (the next start asks first) or `stop` (the next start is refused and says why). Running work is never ended. |
@@ -339,7 +343,9 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `notify.sound_done` | `"chime"` | app data | Sound name in Core’s completion, failure and finished-turn alerts. Term passes it to the system notifier when set. |
 | `notify.sound_request` | `"ping"` | app data | Sound name in Core’s blocked-agent or approval alerts. Term passes it to the system notifier when set. |
 | `notify.subagents` | `"suppress"` | app data | Whether Core creates separate alerts for sub-agents |
+| `notify.show_words` | `true` | app data | Whether system notifications carry the agent name and its question or error. Off: only "An agent needs you" and the workspace. |
 | `ui.toasts` | `"important"` | config file | Important shows errors, agents that need you or fail, and brief feedback. All adds finished-agent pop-ups. Off hides these pop-ups and prevents the background service from scheduling further agent notifications. Already scheduled notifications can still arrive. An agent that needs input and an approval card still appear. |
+| `ui.away_minutes` | `30` | config file, Settings | After this many minutes without any input or focus in the window, one card lists what needs you, failed, finished and still runs when you come back (0 to 1440; 0 turns it off). **Not in release 1.0.0.** |
 | `ui.attention_snooze_minutes` | `60` | config file | How long **Snooze** hides a pane's failed, exited or finished status, in minutes (1 to 1440). Config file only, for example `attention_snooze_minutes = 15` under `[ui]`. The status comes back quietly, with no new pop-up, when the time is up, and at once if the pane shows a new outcome. |
 | `term.bell` | `"visual"` | config file | How a bell is announced (a program's BEL or its OSC 9 / OSC 777 notification); none suppresses session.bell events |
 

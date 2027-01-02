@@ -112,6 +112,7 @@ impl Runtime {
     /// nested `call`: a step that needs more than its caller holds must say so with
     /// `access::as_embedding` (reviewed) or call the internal function directly.
     pub fn call(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
+        let _edit_call = self.edit_call_scope();
         // Counted in until it returns; refused once shutdown has begun (`lifecycle.rs`). A call
         // made from inside admitted work of this runtime rides on that work's admission.
         let admission = if super::lifecycle::inside(&self.life) {
@@ -139,7 +140,16 @@ impl Runtime {
         }
         // CONN-004: input to a protected pane, or a command on a protected host, needs a grant
         // that includes protected targets (people and approved calls are not grants).
-        self.protected_gate(&caller, method, &p)?;
+        if method == "kube.namespaces" {
+            // Namespace and pod listings use the same protected-context check.
+            self.protected_gate(&caller, "kube.pods", &p)
+                .map_err(|mut e| {
+                    e.message = e.message.replacen("kube.pods:", "kube.namespaces:", 1);
+                    e
+                })?;
+        } else {
+            self.protected_gate(&caller, method, &p)?;
+        }
         // Same limit as the socket boundary, after authorization and before any dispatch,
         // approval, event or mutation: input beyond one message goes through `bulk.transfer`.
         if let Some(n) = seyal_protocol::limits::input_too_large(method, &p) {
@@ -162,6 +172,15 @@ impl Runtime {
 
     fn call_admitted(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
         let (rev0, hosts0) = (self.layout_revision(), self.hosts_saved());
+        let _edit_guard = if edit_history::handles(method) {
+            None
+        } else {
+            self.edit_guard(method)
+        };
+        let pending_edit = self.capture_edit(method, &p);
+        let deleted_layout = (method == "layout.template.delete")
+            .then(|| p["name"].as_str().map(str::to_owned))
+            .flatten();
         let mut r = self.call_dispatched(method, p);
         // A layout or saved-host change the disk refused stays in memory (and is retried), and
         // is not reported as saved (FLT-01).
@@ -177,6 +196,15 @@ impl Runtime {
                 o.insert("persist_error".into(), why.into());
             }
         }
+        let host_edit = matches!(method, "host.add" | "host.edit" | "host.remove");
+        if let Some(revision) = self.record_edit(pending_edit, &r) {
+            if let Some(name) = deleted_layout {
+                r = Ok(json!({"deleted_layout": name, "undo_revision": revision}));
+            } else if host_edit && let Ok(Value::Object(o)) = &mut r {
+                // The revision that undoes this very save, so a client never guesses it later.
+                o.insert("undo_revision".into(), revision.into());
+            }
+        }
         r
     }
 
@@ -184,7 +212,20 @@ impl Runtime {
         // A pack that is off refuses before anything is read (also for an approved or scheduled
         // call, which is executed through here).
         self.pack_gate(method)?;
-        crate::schema::validate_call(method, &p).map_err(|m| err("invalid_params", m))?;
+        crate::schema::validate_call(method, &p).map_err(|message| {
+            if matches!(
+                method,
+                "workflow.check" | "workflow.run" | "workflow.resume"
+            ) || (method == "approval.request" && p["action"] == "workflow.save")
+            {
+                err(
+                    "invalid_params",
+                    crate::workflows::actions::INVALID_PROMPT_INPUT,
+                )
+            } else {
+                err("invalid_params", message)
+            }
+        })?;
         if crate::access::spawn_creates(method, &p)
             && let Some(caller) = crate::access::ambient()
             && crate::access::spawn_source(&caller).is_some()
@@ -504,6 +545,7 @@ impl Runtime {
                 session
                     .resize_with_cell_size(a.cols, a.rows, cell)
                     .map_err(|e| err("resize_failed", e.to_string()))?;
+                self.observe_placement_resize(&a.session, (a.cols, a.rows));
                 Ok(Value::Null)
             }
             "session.read" => {
@@ -600,13 +642,31 @@ impl Runtime {
                     s.wait_change(snap.generation, left.min(Duration::from_millis(250)));
                 }
             }
-            "pane.new" => self.pane_new(p),
             "pane.report" => self.pane_report(p),
+            "closed.list" => Ok(self.closed_list()),
+            "closed.reopen" => {
+                let id = p["id"]
+                    .as_str()
+                    .and_then(|id| id.parse::<u64>().ok())
+                    .ok_or_else(|| err("invalid_params", "closed.reopen needs a closed-item id"))?;
+                self.closed_reopen(id, p["confirm"].as_bool().unwrap_or(false))
+            }
+            "closed.reopen_last" => {
+                self.closed_reopen_last(p["confirm"].as_bool().unwrap_or(false))
+            }
+            m if edit_history::handles(m) => self.edit_call(m, p),
+            layout_call::chooser::ACTION => self.layout_choose(p),
+            layout_call::show_agent::ACTION => self.show_agent(p),
+            layout_call::REPORT_GRID => self.report_grid(p),
+            m if crate::workflows::actions::handles(m) => self.saved_workflow_call(m, p),
             m if layout_call::handles(m) => self.layout_call(m, p),
             m if crate::layout_api::handles(m) => self.layout_ext_call(m, p),
             m if crate::activity::handles(m) => self.activity_call(m, p),
             m if crate::timeline::handles(m) => self.timeline_call(m, p),
             m if crate::panel_api::handles(m) => self.panel_call(m, p),
+            "session.command_results" | "session.copy_command" => {
+                self.command_results_call(method, p)
+            }
             m if crate::termnav::handles(m) => self.termnav_call(m, p),
             m if self.packs.handler(m).is_some() => self.packs.call(self, m, p),
             m if crate::keyactions::handles(m) => self.key_call(m, p),

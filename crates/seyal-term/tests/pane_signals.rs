@@ -84,11 +84,12 @@ fn blue_between(image: &(u32, u32, Vec<u8>), y: u32, x0: u32, x1: u32) -> usize 
 }
 
 /// The most working-blue pixels on any of the rows just inside a pane's top edge, where quiet
-/// mode draws the working line, across the three unfocused cards (the focused fourth card
-/// wears the accent ring). Header icons start lower, so they do not count.
+/// mode draws the working line, across the unfocused cards right of the sidebar (the focused
+/// card wears the accent ring). The tabs live in the sidebar, so the cards start near the top
+/// of the window; header icons start lower, so they do not count.
 fn top_blue(image: &(u32, u32, Vec<u8>)) -> usize {
-    (58..66)
-        .map(|y| blue_between(image, y, 210, 620))
+    (4..16)
+        .map(|y| blue_between(image, y, 260, 630))
         .max()
         .unwrap_or(0)
 }

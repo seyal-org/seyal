@@ -4,8 +4,11 @@
 use super::*;
 use crate::app::confirm::{Confirm, Rich};
 use crate::app::panels::{
-    AgentChanges, ChangedFile, Changes, RunApproval, RunEvidence, RunTargetKey, RunView,
+    AgentChanges, ChangedFile, Changes, RunApproval, RunEvidence, RunTargetKey, RunView, story,
 };
+
+#[path = "live_run.rs"]
+mod live_run;
 
 fn value_summary(value: &Value, max: usize) -> Option<String> {
     if value.is_null() {
@@ -91,6 +94,8 @@ pub(super) fn run_prune_confirmation(run_id: &str, digest: &str, count: usize) -
 
 impl App {
     pub(in crate::app) fn clear_run_detail_for_context_change(&mut self) {
+        // Focus or tab moved: a run read anew "when shown again" is no longer wanted either.
+        self.panels.run_reopen = None;
         if self.panels.run_evidence.take().is_some() {
             self.panels.run_view_generation = self.panels.run_view_generation.wrapping_add(1);
             self.panels.changes = Changes::default();
@@ -380,10 +385,11 @@ impl App {
             if is_update
                 && reply.ticket.connection_epoch == self.rt.restarts()
                 && self.run_detail_is_visible()
-                && let Some(run) =
-                    self.panels.run_evidence.as_ref().filter(|run| {
-                        run.run_id == reply.ticket.run_id && run.disposition == "live"
-                    })
+                && let Some(run) = self
+                    .panels
+                    .run_evidence
+                    .as_ref()
+                    .filter(|run| run.run_id == reply.ticket.run_id)
                 && (reply.ticket.tab != self.tab
                     || reply.ticket.pane != self.focused
                     || reply.ticket.view_generation != self.panels.run_view_generation)
@@ -605,140 +611,6 @@ impl App {
         }
     }
 
-    fn refresh_live_run_finished(&mut self, result: Value) {
-        let row = &result["run"];
-        if row.get("error").is_some() {
-            if let Some(run) = self.panels.run_evidence.as_mut() {
-                let message = Some("Live run update unavailable; retry by reopening".into());
-                if run.timeline_error != message {
-                    run.timeline_error = message;
-                    self.force_dirty = true;
-                }
-            }
-            return;
-        }
-        let Some(run) = self.panels.run_evidence.as_mut() else {
-            return;
-        };
-        if row["run_id"] != run.run_id || row["session"] != run.session || row["agent"] != run.agent
-        {
-            return;
-        }
-        let before = run.clone();
-        let selected_target = run.selected_target.clone();
-        let expanded_task_id = run.expanded_task_id.clone();
-        run.run_state = row["state"].as_str().unwrap_or("").to_owned();
-        run.source = row["source"].as_str().unwrap_or("").to_owned();
-        run.disposition = row["disposition"].as_str().unwrap_or("").to_owned();
-        run.stale = row["disposition"] == "live";
-        run.pinned = row["pinned"] == true;
-        run.pinned_known = row.get("pinned").is_some();
-        run.turns = row["turns"].as_u64();
-        run.ended_ms = row["ended_ms"].as_u64();
-        run.files_touched = row["files_touched"].as_u64().map(|n| n as usize);
-        run.submission_generation = row["submission_generation"].as_u64();
-        run.submission_settled = row["submission_settled"].as_bool();
-        run.turn_started_ms = row["turn_started_ms"].as_u64();
-        run.tools = row["tools"].as_u64();
-        run.task_count = row["task_count"].as_u64().map(|n| n as usize);
-        run.repo_count = row["repo_count"].as_u64().map(|n| n as usize);
-        run.state_since_ms = row["state_since_ms"].as_u64();
-        run.stalled = row["stalled"].as_bool();
-        run.last_activity_ms = row["last_activity_ms"].as_u64();
-        run.wait = row["wait"].as_str().unwrap_or("").to_owned();
-        run.attention = row["needs_attention"]["kind"].as_str().map(str::to_owned);
-        run.approvals = result["requests"]["items"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|request| {
-                row["disposition"] == "live"
-                    && request["status"] == "pending"
-                    && request["session"] == run.session
-                    && request["agent"] == run.agent
-                    && if let Some(pane) = row["pane"].as_str() {
-                        request["return_pane"] == pane
-                    } else {
-                        false
-                    }
-            })
-            .take(8)
-            .filter_map(|request| {
-                Some(RunApproval {
-                    id: super::panels::plain(request["id"].as_str()?, 96),
-                    title: super::panels::plain(
-                        request["title"].as_str().unwrap_or("Approval"),
-                        96,
-                    ),
-                    kind: super::panels::plain(request["kind"].as_str().unwrap_or("request"), 24),
-                })
-            })
-            .collect();
-        run.approvals_error = result["requests"]["message"]
-            .as_str()
-            .or_else(|| result["requests"]["error"]["message"].as_str())
-            .map(|message| super::panels::plain(message, 120));
-        if let Some(tasks) = row["tasks"].as_object() {
-            let (parsed, included, omitted) = super::run_tasks::parse_run_tasks(tasks);
-            run.tasks_truncated = parsed.len() < tasks.len();
-            run.tasks = parsed;
-            run.unresolved_tasks_included = included;
-            run.unresolved_tasks_omitted = omitted;
-            run.task_count = Some(tasks.len());
-        }
-        run.expanded_task_id =
-            expanded_task_id.filter(|id| run.tasks.iter().any(|task| &task.id == id));
-        let selected_index = selected_target
-            .as_ref()
-            .and_then(|target| run.target_index(target));
-        run.selected_target = selected_index.and_then(|_| selected_target.clone());
-        let selection_was_lost = selected_target.is_some() && selected_index.is_none();
-        if selected_index.is_some() {
-            run.selection_disarmed = false;
-        } else if selection_was_lost {
-            run.selection_disarmed = true;
-        }
-        let target_count = run.tasks.len() + run.approvals.len();
-        let task_view = run.view == RunView::Tasks;
-        let changed = before != *run;
-        let refresh_reply = run.view == RunView::Reply
-            && run.reply_follow_latest
-            && (before.turns != run.turns || before.run_state != run.run_state);
-        let refresh_reply_history = run.view == RunView::Reply
-            && !run.reply_follow_latest
-            && run.reply_selected_turn.is_some()
-            && (before.turns != run.turns
-                || before.submission_generation != run.submission_generation
-                || before.submission_settled != run.submission_settled
-                || before.turn_started_ms != run.turn_started_ms);
-        let reply_run_id = run.run_id.clone();
-        let reply_path = run.path.clone();
-        let _ = run;
-        if task_view && let Some(index) = selected_index {
-            self.panels.selected = index;
-            self.panels.first = super::panels::keep_visible(
-                self.panels.first,
-                index,
-                self.geometry()
-                    .right_panel
-                    .map(|rect| super::panels::panel_layout(rect, &self.panels).list_rows())
-                    .unwrap_or(1),
-                target_count,
-            );
-        } else if task_view && selection_was_lost {
-            self.panels.selected = self.panels.selected.min(target_count.saturating_sub(1));
-        }
-        if changed || selection_was_lost {
-            self.force_dirty = true;
-        }
-        if refresh_reply {
-            self.refresh_following_run_reply(&reply_run_id, &reply_path);
-        } else if refresh_reply_history && let Some(run) = self.panels.run_evidence.as_mut() {
-            run.reply_history_refresh_pending = true;
-        }
-        self.start_pending_run_reply_history_refresh();
-    }
-
     fn append_timeline_page(run: &mut RunEvidence, result: &Value, after: u64) {
         if result.get("error").is_some() {
             run.timeline_error = Some("Timeline unavailable; press Page Down to retry".into());
@@ -785,28 +657,41 @@ impl App {
                 run.prompt_excerpts.push((generation, text));
             }
         }
-        let mut items = result["items"]
+        for (generation, text) in story::retained_reply_excerpts(
+            result["items"].as_array().map(Vec::as_slice).unwrap_or(&[]),
+        ) {
+            if let Some(existing) = run
+                .reply_excerpts
+                .iter_mut()
+                .find(|(old, _)| *old == generation)
+            {
+                existing.1 = text;
+            } else if run.reply_excerpts.len() < 64 {
+                run.reply_excerpts.push((generation, text));
+            }
+        }
+        run.reports_seen |=
+            story::has_reports(result["items"].as_array().map(Vec::as_slice).unwrap_or(&[]));
+        let who = story::Who {
+            agent: &run.agent,
+            parent: run.parent_agent.as_deref(),
+            silent: run.source == "observed" && !run.reports_seen,
+            tasked: run.task_given,
+        };
+        let page: Vec<Value> = result["items"]
             .as_array()
             .into_iter()
             .flatten()
             .take(64)
-            .filter_map(|event| {
-                let kind = event["kind"].as_str()?;
-                let source = event["source"].as_str().unwrap_or("unverified");
-                let text = event["data"]["text"]
-                    .as_str()
-                    .or_else(|| event["data"]["message"].as_str())
-                    .map(|text| format!(" · {}", super::panels::plain(text, 112)))
-                    .unwrap_or_default();
-                Some(format!(
-                    "#{} · {} · {}{}",
-                    event["seq"].as_u64().unwrap_or(0),
-                    super::panels::plain(kind, 48),
-                    super::panels::plain(source, 24),
-                    text
-                ))
-            })
-            .collect::<Vec<_>>();
+            .cloned()
+            .collect();
+        let mut items = story::tell(&page, &who, run.timeline.last());
+        run.raw_events
+            .extend(page.iter().filter_map(story::raw_line));
+        if run.raw_events.len() > 128 {
+            let drop = run.raw_events.len() - 128;
+            run.raw_events.drain(..drop);
+        }
         run.timeline.append(&mut items);
         if run.timeline.len() > 128 {
             let drop = run.timeline.len() - 128;
@@ -834,7 +719,10 @@ impl App {
             return;
         }
         if run.get("error").is_some() {
-            self.note_action_result("run.get", run);
+            // An erased run is simply gone: nothing failed.
+            if run["error"] != "not_found" {
+                self.note_action_result("run.get", run);
+            }
             self.panels.run_evidence = None;
             return;
         }
@@ -871,28 +759,40 @@ impl App {
                 .map(Vec::as_slice)
                 .unwrap_or(&[]),
         );
-        let timeline_items = timeline["items"]
+        let parent_agent = run["parent_run_id"].as_str().and_then(|id| {
+            self.panels
+                .activity
+                .runs
+                .iter()
+                .find(|other| other.run_id == id)
+                .map(|other| other.agent.clone())
+        });
+        let first_page = timeline["items"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let reports_seen = run["source"] == "reported" || story::has_reports(first_page);
+        let who = story::Who {
+            agent: run["agent"].as_str().unwrap_or(""),
+            parent: parent_agent.as_deref(),
+            silent: run["source"] == "observed" && !reports_seen,
+            tasked: run["task_given"] == true,
+        };
+        let reply_excerpts = story::retained_reply_excerpts(
+            timeline["items"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or(&[]),
+        );
+        let page: Vec<Value> = timeline["items"]
             .as_array()
             .into_iter()
             .flatten()
             .take(64)
-            .filter_map(|event| {
-                let kind = event["kind"].as_str()?;
-                let source = event["source"].as_str().unwrap_or("unverified");
-                let text = event["data"]["text"]
-                    .as_str()
-                    .or_else(|| event["data"]["message"].as_str())
-                    .map(|text| format!(" · {}", super::panels::plain(text, 112)))
-                    .unwrap_or_default();
-                Some(format!(
-                    "#{} · {} · {}{}",
-                    event["seq"].as_u64().unwrap_or(0),
-                    super::panels::plain(kind, 48),
-                    super::panels::plain(source, 24),
-                    text
-                ))
-            })
+            .cloned()
             .collect();
+        let timeline_items = story::tell(&page, &who, None);
+        let raw_events: Vec<String> = page.iter().filter_map(story::raw_line).collect();
         let timeline_text_available =
             timeline["items"]
                 .as_array()
@@ -919,13 +819,9 @@ impl App {
             },
             ..Changes::default()
         };
-        let current_task = if result["agent"]["run_id"] == run["run_id"]
-            && result["agent"]["session"] == run["session"]
-        {
-            result["agent"]["current_task"].clone()
-        } else {
-            Value::Null
-        };
+        let agent = live_run::matching_agent(run, &result["agent"]);
+        let current_task = agent.map_or(Value::Null, |agent| agent["current_task"].clone());
+        let (has_state_projection, state_mark) = live_run::state_projection(agent);
         let tasks = run["tasks"].as_object();
         let task_count = run["task_count"]
             .as_u64()
@@ -1022,6 +918,16 @@ impl App {
                 .to_owned(),
             commits: Vec::new(),
             timeline: timeline_items,
+            raw_events,
+            reply_excerpts,
+            title: run["title"]
+                .as_str()
+                .filter(|title| !title.is_empty())
+                .map(|title| super::panels::plain(title, 48)),
+            parent_agent: parent_agent.clone(),
+            task_given: run["task_given"] == true,
+            task_failed: run["task_failed"] == true,
+            reports_seen,
             timeline_next: timeline["next"].as_u64().unwrap_or(0),
             timeline_more: timeline["more"] == true,
             timeline_new_activity: false,
@@ -1054,6 +960,8 @@ impl App {
             exclusive_writer_verified: false,
             stale: run["disposition"] == "live",
             run_state: run["state"].as_str().unwrap_or("").to_owned(),
+            has_state_projection,
+            state_mark,
             source: run["source"].as_str().unwrap_or("").to_owned(),
             disposition: run["disposition"].as_str().unwrap_or("").to_owned(),
             pinned: run["pinned"] == true,
@@ -1124,6 +1032,7 @@ impl App {
             details_open: false,
             ..Default::default()
         });
+        self.refresh_failed_card(false);
         let selected_target = previous_selection
             .as_ref()
             .and_then(|(target, _, _)| target.as_ref());
@@ -1261,6 +1170,9 @@ impl App {
             truncated: changes["truncated"] == true,
             error: None,
             unusable: Vec::new(),
+            attribution: Default::default(),
+            attribution_truncated: false,
+            attribution_context: None,
         };
         if let Some(run) = self
             .panels
@@ -1390,6 +1302,7 @@ impl App {
             .runs
             .iter()
             .any(|run| run.run_id == run_id && run.disposition == "live");
+        self.panels.run_reopen = None;
         self.panels.run_view_generation = self.panels.run_view_generation.wrapping_add(1);
         self.panels.run_evidence = Some(RunEvidence {
             details_loading: true,
@@ -1430,6 +1343,8 @@ impl App {
             return;
         };
         let opened_from = self.panels.focused_row().map(|row| row.pane.clone());
+        // This panel is not the hidden run shown again: that run is not reopened on the way.
+        self.panels.run_reopen = None;
         self.panels.agent_changes = Some(AgentChanges::new(node, opened_from));
         self.panels.selected = 0;
         self.panels.first = 0;
@@ -1439,6 +1354,7 @@ impl App {
 
     /// Back to the focused pane's changes. False when no agent's were shown.
     pub(in crate::app) fn close_agent_changes(&mut self) -> bool {
+        self.panels.run_reopen = None;
         if self.panels.agent_changes.take().is_none() && self.panels.run_evidence.take().is_none() {
             return false;
         }

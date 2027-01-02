@@ -56,6 +56,41 @@ pub(super) fn default_pane(app: &App, action: &str, params: &mut Value) {
     }
 }
 
+pub(super) fn chord(name: &str) -> Option<(ModifiersState, WinitKey)> {
+    let mac = cfg!(target_os = "macos");
+    let mut parts: Vec<&str> = name.split('+').collect();
+    let last = parts.pop()?;
+    let mut mods = ModifiersState::empty();
+    for part in parts {
+        mods |= match part {
+            "Cmd" | "Ctrl" if mac => ModifiersState::SUPER,
+            "Cmd" | "Ctrl" => ModifiersState::CONTROL,
+            "Alt" => ModifiersState::ALT,
+            "Shift" => ModifiersState::SHIFT,
+            _ => return None,
+        };
+    }
+    let named = |key| Some(WinitKey::Named(key));
+    let key = match last {
+        "Enter" => named(NamedKey::Enter),
+        "Escape" => named(NamedKey::Escape),
+        "Tab" => named(NamedKey::Tab),
+        "Up" => named(NamedKey::ArrowUp),
+        "Down" => named(NamedKey::ArrowDown),
+        "Left" => named(NamedKey::ArrowLeft),
+        "Right" => named(NamedKey::ArrowRight),
+        "Backspace" => named(NamedKey::Backspace),
+        "Home" => named(NamedKey::Home),
+        "End" => named(NamedKey::End),
+        "Space" => named(NamedKey::Space),
+        one if one.chars().count() == 1 => {
+            Some(WinitKey::Character(one.to_ascii_lowercase().into()))
+        }
+        _ => None,
+    }?;
+    Some((mods, key))
+}
+
 pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
     let mut output = None;
     let mut logical_size = (1280u32, 800u32);
@@ -176,7 +211,12 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
         app.ui_font = font;
     }
     painter.set_ui_font(&app.ui_font);
-    painter.set_font_size(app.font_size);
+    // The same text zoom as a live window: points grow, the terminal keeps its own size.
+    let zoom = app.ui_zoom();
+    app.device_scale = scale;
+    let scale = scale * zoom;
+    app.scale = scale;
+    painter.set_font_size(app.font_size / zoom);
     painter.set_font_options(
         app.font_family.clone(),
         app.font_fallback.clone(),
@@ -316,8 +356,10 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 "down" if app.link_modifier_held() => app.press_with_modifier(),
                 "down" => {
                     if !app.composer_press()
+                        && !app.command_press()
                         && !app.cx_press()
                         && !app.activate_toolbar_at_pointer()
+                        && !app.panel_click_at_pointer()
                         && !app.begin_float_drag()
                         && !app.begin_divider_drag()
                         && !app.begin_pane_drag_at_pointer()
@@ -332,7 +374,10 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 "move" if app.float_drag.is_some() => app.update_float_drag(),
                 "move" if app.pane_drag.is_some() => app.update_pane_drag_at_pointer(),
                 "move" if app.cx_open() => app.cx_hover(),
-                "move" => app.update_hover_link(),
+                "move" => {
+                    app.update_hover_link();
+                    app.command_hover_moved();
+                }
                 "up" if app.review_drag_release() => app.composer_release(),
                 "up" if app.tab_drag.is_some() => app.finish_tab_drag(),
                 "up" if app.resize_drag.is_some() => app.end_divider_drag(),
@@ -394,6 +439,8 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
+        } else if let Some(fixture) = step.get("recently_closed_scene") {
+            pick::recently_closed::scenes::apply(&mut app, fixture).map_err(|e| e.to_string())?;
         } else if let Some(action) = step["open_form"].as_str() {
             // The form an action opens from a menu or the palette (the same path for both).
             app.open_palette_for(action);
@@ -430,6 +477,54 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             ));
             app.confirm_hover();
             app.confirm_click();
+        } else if let Some(agent) = step["open_run_of"].as_str() {
+            // The right panel's run Summary for this agent, as opening it from the sidebar does.
+            let got = app.call("agent.get", json!({"agent": agent}));
+            let run = got["run_id"]
+                .as_str()
+                .or_else(|| got["run"]["id"].as_str())
+                .ok_or_else(|| format!("no run of {agent}: {got}"))?
+                .to_owned();
+            app.open_run_changes(&run);
+        } else if step["away_card"].as_bool() == Some(true) {
+            // The card "While you were away", as it opens after a long gap.
+            app.away_open_for_capture(Duration::from_secs(134 * 60));
+        } else if let Some(kind) = step["reports_card"].as_str() {
+            // The one question about agent reports, for this agent kind.
+            app.confirm = Some(agent_reports::card(kind));
+            app.set_overlay(Overlay::Confirm);
+            app.force_dirty = true;
+        } else if step["shortcut_update"].as_bool() == Some(true) {
+            app.show_shortcut_update(Instant::now());
+            app.sync();
+        } else if let Some(chord) = step["inspect_key"].as_str() {
+            let (mods, key) = commands::parse_chord(chord).ok_or("inspect_key needs a chord")?;
+            let keys::Key::Char(character) = key else {
+                return Err("inspect_key needs a character".into());
+            };
+            let pressed = WinitKey::Character(character.to_string().into());
+            app.modifiers = ModifiersState::empty();
+            for (on, flag) in [
+                (mods.ctrl, ModifiersState::CONTROL),
+                (mods.alt, ModifiersState::ALT),
+                (mods.shift, ModifiersState::SHIFT),
+                (mods.logo, ModifiersState::SUPER),
+            ] {
+                app.modifiers.set(flag, on);
+            }
+            app.handle_key(&KeyInput {
+                logical: pressed.clone(),
+                bare: pressed,
+                text: None,
+                repeat: false,
+            });
+            app.modifiers = ModifiersState::empty();
+        } else if let Some(give) = step.get("give") {
+            app.give_scene(give);
+        } else if let Some(waiting) = step.get("waiting") {
+            app.waiting_scene(waiting);
+        } else if step["arrange_panes"].as_bool() == Some(true) {
+            app.run_command(keys::Command::ArrangePanes);
         } else if step["hints_elapse"].as_bool() == Some(true) {
             // The pause has passed: the badges for a held command key, the tooltip or the card
             // for what the pointer rests on, as they show after their delays.
@@ -438,6 +533,13 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             app.window_focused = focused;
             app.hints_tick(Instant::now() + Duration::from_secs(3600));
             app.sync();
+        } else if step["palette_over_view"].as_bool() == Some(true) {
+            // The palette opened from a dialog of the Connections view, which stays under it.
+            app.cx_keep_under();
+            app.set_overlay(Overlay::Palette);
+            app.query.clear();
+            app.reset_palette_items();
+            app.settle_palette();
         } else if let Some(wait) = step["wait_ms"].as_u64() {
             std::thread::sleep(Duration::from_millis(wait.min(30_000)));
             let batch = events.poll(&mut events_after);
@@ -499,18 +601,11 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             app.cx_text(step["text"].as_str().unwrap_or(""));
         } else if step["type"].as_str() == Some("text") {
             if app.overlay == Overlay::Find {
-                if let Some(find) = &mut app.find {
-                    find.query.push_str(step["text"].as_str().unwrap_or(""));
-                }
-                app.find_run(None);
-                app.force_dirty = true;
-                app.sync();
+                app.find_text(step["text"].as_str().unwrap_or(""));
                 continue;
             }
             if app.overlay == Overlay::Search {
-                app.query.push_str(step["text"].as_str().unwrap_or(""));
-                app.selected = 0;
-                app.refresh_search_results();
+                app.overlay_query_text(step["text"].as_str().unwrap_or(""));
                 app.settle_palette();
                 app.force_dirty = true;
                 app.sync();
@@ -552,6 +647,17 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                     )
                     .map_err(|e| e.message)?;
             }
+        } else if let Some(key) = step["edit_key"].as_str() {
+            // Field scenes take the same focus, modifier and editor dispatch as the window.
+            let (mods, logical) = chord(key).ok_or_else(|| format!("unknown edit key: {key}"))?;
+            app.modifiers = mods;
+            app.handle_key(&KeyInput {
+                bare: logical.clone(),
+                logical,
+                text: None,
+                repeat: false,
+            });
+            app.modifiers = ModifiersState::empty();
         } else if let Some(key) = step["key"].as_str() {
             if app.cx_script_key(key) {
                 app.cx_hear(&mut events, &mut events_after);
@@ -584,14 +690,34 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 app.sync();
                 continue;
             }
+            if app.window_mode
+                && let Some(named) = named
+            {
+                let key = WinitKey::Named(named);
+                app.handle_key(&KeyInput {
+                    logical: key.clone(),
+                    bare: key,
+                    text: None,
+                    repeat: false,
+                });
+                continue;
+            }
             if app.settings_open() {
                 let named = named.or(match key {
-                    "Space" => Some(NamedKey::Space),
+                    "Shift+Left" => Some(NamedKey::ArrowLeft),
+                    "Shift+Right" => Some(NamedKey::ArrowRight),
                     "Shift+Tab" => Some(NamedKey::Tab),
                     _ => None,
                 });
                 if let Some(named) = named {
-                    app.settings_key(&WinitKey::Named(named), None, key == "Shift+Tab");
+                    let shift = key.starts_with("Shift+");
+                    app.modifiers = if shift {
+                        ModifiersState::SHIFT
+                    } else {
+                        ModifiersState::empty()
+                    };
+                    app.settings_key(&WinitKey::Named(named), None, shift);
+                    app.modifiers = ModifiersState::empty();
                     continue;
                 }
             }
@@ -758,8 +884,6 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             } else if key.eq_ignore_ascii_case("CopyMode") {
                 app.copy_mode = true;
                 app.force_dirty = true;
-            } else if key.eq_ignore_ascii_case("Cmd+Z") {
-                app.toggle_zoom();
             } else if key.eq_ignore_ascii_case("Cmd+R") {
                 let _ = app
                     .rt
@@ -1037,6 +1161,8 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             if let Some(elapsed) = elapsed {
                 app.anchor_animations(elapsed);
             }
+            app.settle_commands();
+            app.settle_waiting_for_capture();
             app.force_dirty = true;
             app.sync();
             let frame =

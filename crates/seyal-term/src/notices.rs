@@ -3,6 +3,9 @@
 //! setting never loses one; action feedback and agent news are not (an agent's own row is the
 //! centre's record of it). Pure logic: the window only draws what this returns.
 
+#[path = "app/whats_new.rs"]
+pub(super) mod whats_new;
+
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
@@ -56,6 +59,8 @@ pub(super) enum Level {
     /// briefly under `important` and `all`, repeats merge, and it never reaches the centre, its
     /// count or the unseen mark.
     Transient,
+    /// The shortcut changes in this update.
+    Release,
     /// Something failed and a person should know.
     Error,
     /// News about an agent (see [`News`]). Not in the centre: the agent's own row is.
@@ -115,6 +120,7 @@ pub(super) struct Who {
 #[derive(Default)]
 pub(super) struct Notices {
     items: VecDeque<Notice>,
+    whats_new: whats_new::State,
     next: u64,
     /// Reduce Motion is on: hints stay longer. Set by the window before it raises a hint.
     pub calm: bool,
@@ -309,6 +315,8 @@ impl Notices {
     }
 
     pub(super) fn dismiss_popup(&mut self, id: u64) {
+        self.items
+            .retain(|n| n.id != id || n.level != Level::Release);
         if let Some(n) = self.items.iter_mut().find(|n| n.id == id) {
             n.popup_dismissed = true;
             n.seen = true;
@@ -336,7 +344,7 @@ impl Notices {
         }
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", test))]
     pub(super) fn len(&self) -> usize {
         self.recent().count()
     }
@@ -358,7 +366,10 @@ impl Notices {
     /// Newest first, for the centre: what a person may want to read again. Agent news and
     /// action feedback are not in it.
     pub(super) fn recent(&self) -> impl Iterator<Item = &Notice> {
-        self.items.iter().rev().filter(|n| n.level == Level::Error)
+        self.items
+            .iter()
+            .rev()
+            .filter(|n| matches!(n.level, Level::Error | Level::Release))
     }
 
     /// The newest notice of any level, for tests that look at feedback.
@@ -372,13 +383,27 @@ impl Notices {
 pub(super) const LOST_INPUT: &str = "Some keystrokes were not delivered";
 
 /// The toast title for a failed registry action: "Couldn't run Keep Mac Awake", from the
-/// action's catalogue title, else its id.
-pub(super) fn failure_title(catalogue_title: Option<&str>, action: &str) -> String {
-    let name = catalogue_title.filter(|t| !t.is_empty()).unwrap_or(action);
-    if name.is_empty() {
-        return "That did not work".into();
+/// action's catalogue title. Without one it says only that it did not work: an id such as
+/// `pane.split` is never shown as a name.
+pub(super) fn failure_title(catalogue_title: Option<&str>, _action: &str) -> String {
+    match catalogue_title.filter(|t| !t.is_empty()) {
+        Some(name) => format!("Couldn\u{2019}t run {name}"),
+        None => "That did not work".into(),
     }
-    format!("Couldn\u{2019}t run {name}")
+}
+
+/// What to do next after a failure with this code, when Core's own words do not already say.
+fn next_step(code: &str) -> Option<&'static str> {
+    match code {
+        "not_found" => Some("Check it is still there, then try again."),
+        "invalid_params" | "invalid" => Some("Check what you entered, then try again."),
+        "io_failed" => {
+            Some("Check the folder or file is there and you may use it, then try again.")
+        }
+        "too_large" => Some("Use something smaller, then try again."),
+        "busy" => Some("Wait a moment, then try again."),
+        _ => None,
+    }
 }
 
 /// A failed call as plain words plus technical detail. The words are Core's own message; the
@@ -398,6 +423,12 @@ pub(super) fn failure(action: &str, code: &str, message: &str) -> (String, Optio
     }
     if !text.ends_with(['.', '!', '?']) {
         text.push('.');
+    }
+    if let Some(step) = next_step(code)
+        && !text.to_lowercase().contains("try")
+        && !text.contains("Settings")
+    {
+        text = format!("{text} {step}");
     }
     let mut detail = if action.is_empty() {
         format!("Error code: {code}")
@@ -454,6 +485,7 @@ pub(super) struct Popup {
     pub agent_settings: Option<Rect>,
     /// Only an agent toast: goes to that agent.
     pub jump: Option<Rect>,
+    pub jump_chord: Option<String>,
     pub layout: kit::ToastLayout,
     /// When the notice was raised, for its entry motion.
     pub at: Instant,
@@ -462,18 +494,13 @@ pub(super) struct Popup {
 /// How many notices the centre lists.
 pub(super) const CENTRE_ROWS: usize = 12;
 
-/// The chord that jumps to the agent that needs the person, shaped for the Jump cap.
-pub(super) fn jump_chord() -> String {
-    kit::format_chord(if kit::MAC { "cmd+j" } else { "ctrl+shift+j" }, kit::MAC)
-}
-
 fn title_of(n: &Notice) -> &str {
     match (n.level, n.who.as_ref().map(|w| w.news)) {
         (Level::Attention, Some(News::Finished)) => "Agent finished",
         (Level::Attention, Some(News::Failed)) => "Agent failed",
         (Level::Attention, _) => "Agent needs input",
         (Level::Error, _) => n.title.as_deref().unwrap_or("That did not work"),
-        (Level::Transient, _) => "Notice",
+        (Level::Release | Level::Transient, _) => n.title.as_deref().unwrap_or("Notice"),
     }
 }
 
@@ -484,14 +511,35 @@ fn kind_of(n: &Notice) -> ToastKind {
         (Level::Attention, _) => ToastKind::Attention,
         (Level::Error, _) => ToastKind::Problem,
         (Level::Transient, _) => ToastKind::Info,
+        (Level::Release, _) => ToastKind::Release,
     }
+}
+
+#[cfg(test)]
+pub(super) fn layout_popups(workspace: Rect, clearance: f32, popups: &[&Notice]) -> Vec<Popup> {
+    let chord = jump_chord();
+    layout_popups_with_key(workspace, clearance, popups, chord.as_deref())
+}
+
+#[cfg(test)]
+fn jump_chord() -> Option<String> {
+    let (mods, key) =
+        super::keys::chord_of_command(kit::MAC, super::keys::Command::JumpToAttention)?;
+    Some(kit::format_chord(
+        &super::palette_rows::chord_string(mods, key),
+        kit::MAC,
+    ))
 }
 
 /// Stacks `popups` (given oldest first, returned newest first) up from the bottom right of `workspace`, `clearance` higher
 /// than usual (to sit above something at the bottom). Bodies are escaped ASCII laid out by the
 /// kit at the toast's width, so nothing is cut.
-pub(super) fn layout_popups(workspace: Rect, clearance: f32, popups: &[&Notice]) -> Vec<Popup> {
-    let chord = jump_chord();
+pub(super) fn layout_popups_with_key(
+    workspace: Rect,
+    clearance: f32,
+    popups: &[&Notice],
+    chord: Option<&str>,
+) -> Vec<Popup> {
     let bodies: Vec<String> = popups
         .iter()
         .map(|n| {
@@ -517,7 +565,7 @@ pub(super) fn layout_popups(workspace: Rect, clearance: f32, popups: &[&Notice])
             title: title_of(n),
             body,
             secondary: secondary_label(n.detail.is_some(), n.agent_settings),
-            jump_chord: Some(chord.as_str()),
+            jump_chord: chord,
         })
         .collect();
     let laid = kit::toast_layout(workspace, clearance, &specs);
@@ -558,6 +606,7 @@ pub(super) fn layout_popups(workspace: Rect, clearance: f32, popups: &[&Notice])
                     None
                 },
                 jump: agent.then_some(layout.first),
+                jump_chord: chord.map(str::to_owned),
                 layout,
                 at: n.at,
             }
@@ -850,16 +899,25 @@ mod tests {
         assert!(p.attention && p.jump.is_some());
         assert_eq!(p.layout.second, Some(p.dismiss), "Later follows Jump");
         assert_eq!(n.agent_of(p.id), Some("a"));
-        assert!(jump_chord().contains('J'));
+        assert!(jump_chord().unwrap().contains('J'));
     }
 
     #[test]
     fn a_failure_headline_is_words_and_the_code_is_detail() {
         let (text, detail) = failure("pane.close", "not_found", "no such pane");
-        assert_eq!(text, "No such pane.");
+        assert_eq!(
+            text,
+            "No such pane. Check it is still there, then try again."
+        );
         assert!(!text.contains("not_found") && !text.contains("pane.close"));
         assert!(detail.unwrap().contains("not_found"));
         assert_eq!(failure("a", "b", "").0, "That did not work.");
+        // A message that already says what to do is left alone.
+        assert_eq!(
+            failure("a", "busy", "Seyal is busy. Try again in a moment.").0,
+            "Seyal is busy. Try again in a moment."
+        );
+        assert_eq!(failure_title(None, "pane.split"), "That did not work");
     }
 
     #[test]
@@ -944,7 +1002,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failure_title_is_the_catalogue_title_or_the_action_id() {
+    fn a_failure_title_is_the_catalogue_title_and_never_an_action_id() {
         assert_eq!(
             failure_title(Some("Keep Mac Awake"), "power.keep_awake"),
             "Couldn\u{2019}t run Keep Mac Awake"
@@ -955,12 +1013,9 @@ mod tests {
         );
         assert_eq!(
             failure_title(None, "session.prompt_jump"),
-            "Couldn\u{2019}t run session.prompt_jump"
+            "That did not work"
         );
-        assert_eq!(
-            failure_title(Some(""), "pane.close"),
-            "Couldn\u{2019}t run pane.close"
-        );
+        assert_eq!(failure_title(Some(""), "pane.close"), "That did not work");
         assert_eq!(failure_title(None, ""), "That did not work");
     }
 

@@ -12,7 +12,12 @@ pub(in crate::app) enum RunView {
 pub(in crate::app) struct RunTask {
     pub id: String,
     pub kind: String,
+    /// Raw Core status retained for filtering and compatibility.
     pub status: String,
+    /// Canonical Core state id corresponding to `state_word`.
+    pub state_id: String,
+    /// Canonical Core lifecycle label for people.
+    pub state_word: String,
     pub delivery: String,
     pub source: String,
     pub inferred_source: Option<String>,
@@ -23,12 +28,57 @@ pub(in crate::app) struct RunTask {
 }
 
 impl RunTask {
+    /// The receipt in plain words, for the list: what kind of task, where it stands and whether
+    /// its message arrived. Receipts keep no task text, so none is shown; ids and the rest are
+    /// in [`Self::display_label`], which the expanded row shows.
+    pub(in crate::app) fn words(&self, selected_run_id: &str) -> String {
+        let kind = if self.kind.is_empty() || self.kind == "unknown" {
+            "Task".to_owned()
+        } else {
+            format!(
+                "{} task",
+                super::right::activity_groups::kind_words(&self.kind.replace(['_', '-'], " "))
+            )
+        };
+        let state = if self.state_word.is_empty() {
+            &self.status
+        } else {
+            &self.state_word
+        };
+        let mut parts = vec![kind];
+        if !state.is_empty() && state != "unknown" {
+            parts.push(state.to_lowercase());
+        }
+        match self.delivery.as_str() {
+            "" | "unknown" => {}
+            "delivered" => parts.push("delivered".into()),
+            "delivering" => parts.push("being delivered".into()),
+            other => parts.push(other.replace(['_', '-'], " ")),
+        }
+        if self.source == "unavailable" {
+            parts.push("its reply is not available".into());
+        }
+        if self
+            .run_id
+            .as_deref()
+            .is_some_and(|run_id| !run_id.is_empty() && run_id != selected_run_id)
+        {
+            parts.push("done by another agent".into());
+        }
+        parts.join(", ")
+    }
+
     pub(in crate::app) fn display_label(&self, selected_run_id: &str, expanded: bool) -> String {
         let mut parts = vec![self.id.clone()];
         if !self.kind.is_empty() && self.kind != "unknown" {
             parts.push(self.kind.clone());
         }
-        for value in [&self.status, &self.delivery] {
+        let state_word = if self.state_word.is_empty() {
+            &self.status
+        } else {
+            &self.state_word
+        };
+        for value in [state_word, &self.delivery] {
             if !value.is_empty() && value != "unknown" {
                 parts.push(value.clone());
             }
@@ -107,7 +157,9 @@ pub(in crate::app) struct RunEvidence {
     pub end: String,
     pub commits: Vec<String>,
     /// Bounded, source-labelled Core timeline summaries for the selected run.
-    pub timeline: Vec<String>,
+    pub timeline: Vec<super::right::story::TimelineLine>,
+    /// The recorded events as Core kept them, for Details (bounded like the timeline).
+    pub raw_events: Vec<String>,
     pub timeline_next: u64,
     pub timeline_more: bool,
     pub timeline_new_activity: bool,
@@ -118,6 +170,18 @@ pub(in crate::app) struct RunEvidence {
     pub timeline_error: Option<String>,
     /// Opt-in, bounded prompt excerpts keyed to the exact retained turn generation.
     pub prompt_excerpts: Vec<(u64, String)>,
+    /// The answer text Core kept for each turn (only when saving run text is on).
+    pub reply_excerpts: Vec<(u64, String)>,
+    /// The agent that gave this run its task, when the run list names it.
+    pub parent_agent: Option<String>,
+    /// The title of the task the run was given, when Core kept it.
+    pub title: Option<String>,
+    /// Whether a task receipt names this run as the one a task was given to.
+    pub task_given: bool,
+    /// Whether a task given to this run is recorded as failed.
+    pub task_failed: bool,
+    /// Whether the agent itself has stated anything in the events seen so far.
+    pub reports_seen: bool,
     /// Reply text is fetched only after the person opens the Reply view.
     pub reply_loaded: bool,
     /// The run's turn count when the reply request was queued.
@@ -145,6 +209,8 @@ pub(in crate::app) struct RunEvidence {
     pub exclusive_writer_verified: bool,
     pub stale: bool,
     pub run_state: String,
+    pub has_state_projection: bool,
+    pub state_mark: Option<super::StateMark>,
     pub source: String,
     pub disposition: String,
     pub pinned: bool,
@@ -188,6 +254,13 @@ pub(in crate::app) struct RunEvidence {
     pub files_touched: Option<usize>,
     /// Whether the Summary's Details are open. Session-only: a reopened run starts closed.
     pub details_open: bool,
+    /// The failed task the Summary offers choices for, read from Core when it is shown.
+    pub failure: Option<super::failed_task::FailedTask>,
+    /// Failed tasks the person has already dealt with here.
+    pub failure_handled: Vec<String>,
+    /// The task ids and statuses the failed-task card was last read for, and the ones being read.
+    pub failure_read: Vec<(String, String)>,
+    pub failure_reading: Vec<(String, String)>,
 }
 
 impl RunEvidence {
@@ -232,7 +305,7 @@ impl RunEvidence {
                 .map(|provenance| format!(" · {provenance}"))
                 .unwrap_or_default()
         );
-        let mut rows = super::super::kit::wrap_lines(&status, width, 11.5, 4);
+        let mut rows = super::super::kit::wrap_lines(&status, width, 12.0, 4);
         let prompt = selected_turn
             .and_then(|generation| {
                 self.prompt_excerpts
@@ -244,12 +317,12 @@ impl RunEvidence {
                 format!("Prompt · turn {generation} · {}", super::plain(text, 4096))
             })
             .unwrap_or_else(|| "Prompt excerpt unavailable in the loaded retained events".into());
-        rows.extend(super::super::kit::wrap_lines(&prompt, width, 11.5, 16));
+        rows.extend(super::super::kit::wrap_lines(&prompt, width, 12.0, 16));
         if let Some(error) = &self.reply_error {
             rows.extend(super::super::kit::wrap_lines(
                 &format!("Unavailable · {}", super::plain(error, 120)),
                 width,
-                11.5,
+                12.0,
                 8,
             ));
         }
@@ -257,15 +330,15 @@ impl RunEvidence {
             rows.extend(super::super::kit::wrap_lines(
                 "Loading retained turn history…",
                 width,
-                11.5,
+                12.0,
                 2,
             ));
         }
         if let Some(error) = &self.reply_history_error {
-            rows.extend(super::super::kit::wrap_lines(error, width, 11.5, 4));
+            rows.extend(super::super::kit::wrap_lines(error, width, 12.0, 4));
         }
         if let Some(reason) = &self.reply_unavailable_reason {
-            rows.extend(super::super::kit::wrap_lines(reason, width, 11.5, 4));
+            rows.extend(super::super::kit::wrap_lines(reason, width, 12.0, 4));
         }
         let mut display_truncated = self.reply_display_truncated;
         if let Some(text) = &self.reply_text {
@@ -282,7 +355,7 @@ impl RunEvidence {
                     continue;
                 }
                 let wrapped =
-                    super::super::kit::wrap_lines(line, width, 11.5, remaining.saturating_add(1));
+                    super::super::kit::wrap_lines(line, width, 12.0, remaining.saturating_add(1));
                 if wrapped.len() > remaining {
                     display_truncated = true;
                     rows.extend(wrapped.into_iter().take(remaining));
@@ -301,7 +374,7 @@ impl RunEvidence {
             rows.extend(super::super::kit::wrap_lines(
                 "No reply text is available for this turn.",
                 width,
-                11.5,
+                12.0,
                 4,
             ));
         }
@@ -309,14 +382,14 @@ impl RunEvidence {
             rows.extend(super::super::kit::wrap_lines(
                 "Reply display capped. Use run.reply to retrieve the full bounded text.",
                 width,
-                11.5,
+                12.0,
                 64,
             ));
         }
         rows.extend(super::super::kit::wrap_lines(
             "Reply text is untrusted input.",
             width,
-            11.5,
+            12.0,
             2,
         ));
         rows
@@ -324,7 +397,8 @@ impl RunEvidence {
 
     /// How many lines the Summary's list has.
     pub(super) fn now_rows(&self) -> usize {
-        super::run_now::now_summary(self, 0).rows.len()
+        let summary = super::run_now::now_summary(self, 0);
+        summary.selectable()
     }
 }
 
@@ -378,7 +452,7 @@ mod tests {
         assert!(
             rows.iter()
                 .filter(|row| !row.is_empty())
-                .all(|row| crate::app::kit::text_width(row, 11.5) <= 96.0)
+                .all(|row| crate::app::kit::text_width(row, 12.0) <= 96.0)
         );
     }
 

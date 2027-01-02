@@ -171,6 +171,7 @@ pub(super) fn mix(a: UiColor, b: UiColor, t: f32) -> UiColor {
 
 pub(super) struct Out<'a> {
     pub(super) scene: Option<&'a mut UiScene>,
+    pub(super) preedit: &'a str,
     pub(super) hits: Vec<Hit>,
     pub(super) c: ChromeColors,
     pub(super) pointer: Option<[f32; 2]>,
@@ -428,71 +429,6 @@ impl Out<'_> {
         }
     }
 
-    /// The content of a text field: what was typed, else its hint. A focused empty field shows
-    /// the caret at the start with the dimmed hint after it; an unfocused one only the hint.
-    pub(super) fn field_text(
-        &mut self,
-        rect: UiRect,
-        typed: &str,
-        hint: &str,
-        focused: bool,
-        (color, hint_color): (UiColor, UiColor),
-        size: f32,
-    ) {
-        let rect = self.aligned(rect);
-        if !typed.is_empty() {
-            if !focused || self.outside(rect) {
-                self.text(rect, typed, color, size, false);
-                return;
-            }
-            // A focused field shows its caret after what was typed.
-            let color = self.faded(color);
-            let clip = self
-                .clip
-                .filter(|_| self.clipped(rect))
-                .map(|[t, b]| [rect[0], t, rect[2], b - t]);
-            if let Some(scene) = self.scene.as_deref_mut() {
-                scene.text(UiText {
-                    clip,
-                    rect,
-                    text: crate::app::text_safe::clean(typed),
-                    color,
-                    size,
-                    caret: true,
-                    caret_index: Some(typed.len()),
-                    ..Default::default()
-                });
-            }
-            return;
-        }
-        if !focused {
-            self.text(rect, hint, hint_color, size, false);
-            return;
-        }
-        if self.outside(rect) {
-            return;
-        }
-        let (color, hint_color) = (self.faded(color), self.faded(hint_color));
-        let clip = self
-            .clip
-            .filter(|_| self.clipped(rect))
-            .map(|[t, b]| [rect[0], t, rect[2], b - t]);
-        if let Some(scene) = self.scene.as_deref_mut() {
-            scene.caret_and_hint(
-                UiText {
-                    clip,
-                    rect,
-                    color,
-                    size,
-                    caret: true,
-                    ..Default::default()
-                },
-                &crate::app::text_safe::clean(hint),
-                hint_color,
-            );
-        }
-    }
-
     pub(super) fn anchor(&self, key: &str) -> Option<UiRect> {
         self.anchors.iter().find(|(k, _)| k == key).map(|(_, r)| *r)
     }
@@ -682,7 +618,8 @@ pub(super) fn colors_of(value: &Value, slots: usize) -> Vec<String> {
     v
 }
 
-pub(super) struct Env {
+pub(super) struct Env<'a> {
+    pub preedit: &'a str,
     pub chrome: ChromeColors,
     pub size: [f32; 2],
     pub pointer: Option<[f32; 2]>,
@@ -697,7 +634,7 @@ pub(super) struct Env {
     pub cursor_on: bool,
 }
 
-pub(super) fn build(sheet: &SettingsSheet, env: &Env, scene: Option<&mut UiScene>) -> Built {
+pub(super) fn build(sheet: &SettingsSheet, env: &Env<'_>, scene: Option<&mut UiScene>) -> Built {
     build_with(sheet, env, scene, false)
 }
 
@@ -705,70 +642,14 @@ const TITLE_H: f32 = 30.0;
 
 /// Height of an item of a card that is not a settings row: a title, a line of help and a button.
 fn plain_height(help: &str, width: f32) -> f32 {
-    let lines = wrap(help, 11.0, width - 2.0 * PAD_X - 160.0, 3).len() as f32;
+    let lines = wrap(help, 12.0, width - 2.0 * PAD_X - 160.0, 3).len() as f32;
     (2.0 * 11.0 + 17.0 + lines * 14.0).max(MIN_ROW)
 }
 
 /// Every item of the page, with the data it needs.
-fn page_items(sheet: &SettingsSheet, sections: &[Section]) -> Vec<Item> {
-    if !sheet.query.is_empty() {
-        let mut items = vec![Item::Card("Results".to_owned())];
-        // A moved command whose name holds the query leads; the others follow the settings.
-        let q = crate::app::form::fold(crate::app::form::trim_spaces(&sheet.query));
-        let named = |f: &&Found| crate::app::form::fold(&f.title).contains(&q);
-        items.extend(sheet.found.iter().filter(named).cloned().map(Item::Found));
-        items.extend(
-            sheet
-                .model
-                .result_rows(&sheet.results)
-                .into_iter()
-                .map(Item::Row),
-        );
-        items.extend(
-            sheet
-                .found
-                .iter()
-                .filter(|f| !named(f))
-                .cloned()
-                .map(Item::Found),
-        );
-        if items.len() == 1 {
-            items.clear();
-        }
-        return items;
-    }
-    sections.get(sheet.section).map_or_else(Vec::new, |sec| {
-        sheet.model.section_items(
-            &sec.id,
-            &PageData {
-                integrations: &sheet.integrations,
-                bindings: &sheet.bindings,
-                key_problems: &sheet.key_problems,
-                filter: &sheet.binding_filter,
-                loading: sheet.page_loading,
-                theme_override: sheet.theme_override.as_deref(),
-                homes: Some(&sheet.homes),
-            },
-        )
-    })
-}
-
-fn item_height(sheet: &SettingsSheet, item: &Item, width: f32, config_saves: bool) -> f32 {
-    match item {
-        Item::Card(title) if title.is_empty() => TITLE_H * 0.4,
-        Item::Card(_) => TITLE_H,
-        Item::Row(row) => row_layout(sheet, row, width, config_saves).height,
-        Item::Action { help, .. } | Item::Link { help, .. } => plain_height(help, width),
-        Item::Detected(names, _) => detected_height(names, width),
-        Item::BindingFilter => 56.0,
-        Item::Binding(_) => MIN_ROW,
-        Item::Choice(_) => CHOICE_H,
-        Item::AgentStatus(hooks, _) => agent_status_height(hooks, width),
-        Item::Found(f) => plain_height(&f.help, width),
-        Item::Preview(p) => preview_height(*p),
-        Item::Note(text) => 14.0 + wrap(text, 12.5, width, 3).len() as f32 * 18.0,
-    }
-}
+#[path = "page_items.rs"]
+mod page_items;
+use page_items::{item_height, page_items};
 
 /// Pills of the agents found, wrapped into lines of the card's inner width.
 fn detected_lines(names: &[String], width: f32) -> Vec<Vec<(usize, f32)>> {
@@ -800,7 +681,7 @@ fn detected_height(names: &[String], width: f32) -> f32 {
 /// the content (and the tab order) can be read whatever the page is scrolled to. Not drawn.
 pub(super) fn build_with(
     sheet: &SettingsSheet,
-    env: &Env,
+    env: &Env<'_>,
     scene: Option<&mut UiScene>,
     full: bool,
 ) -> Built {
@@ -813,6 +694,7 @@ pub(super) fn build_with(
     let nav_w = if narrow { RAIL_WIDTH } else { NAV_WIDTH };
     let mut out = Out {
         scene,
+        preedit: env.preedit,
         hits: Vec::new(),
         c,
         pointer: env.pointer,
@@ -885,10 +767,12 @@ pub(super) fn build_with(
     );
     out.field_text(
         [search[0] + 28.0, search[1], search[2] - 34.0, search[3]],
-        &sheet.query,
+        crate::app::field_editor::Line {
+            text: &sheet.query,
+            edit: &sheet.query_edit,
+            preedit: (base && sheet.focus == Target::Search).then_some(env.preedit),
+        },
         "Search",
-        sheet.focus == Target::Search,
-        (c.text, c.muted),
         13.0,
     );
     out.hit(
@@ -1061,7 +945,7 @@ pub(super) fn build_with(
             1 => "1 result \u{b7} searches settings and commands".to_owned(),
             n => format!("{n} results \u{b7} searches settings and commands"),
         };
-        let line = wrap(&subtitle, 11.5, col_w, 1)
+        let line = wrap(&subtitle, 12.0, col_w, 1)
             .into_iter()
             .next()
             .unwrap_or_default();
@@ -1069,7 +953,7 @@ pub(super) fn build_with(
             [cx0 + 2.0, top - 4.0, col_w, 16.0],
             &line,
             c.muted,
-            11.5,
+            12.0,
             false,
         );
         top += 14.0;
@@ -1138,7 +1022,7 @@ pub(super) fn build_with(
                         [cx0 + 2.0, y + 10.0, col_w, 18.0],
                         title,
                         c.muted,
-                        11.5,
+                        12.0,
                         true,
                     );
                 }
@@ -1220,7 +1104,7 @@ pub(super) fn build_with(
                             [cx0 + PAD_X, y + 8.0, col_w - 2.0 * PAD_X, 16.0],
                             "Found on this machine",
                             c.muted,
-                            11.5,
+                            12.0,
                             false,
                         );
                         let mut py = y + 28.0;
@@ -1251,6 +1135,9 @@ pub(super) fn build_with(
                             .push(format!("Agents found: {}", names.join(", ")));
                     }
                 }
+                Item::KeyLookup => {
+                    super::key_lookup::draw(&mut out, sheet, [cx0, y, col_w, h], base);
+                }
                 Item::BindingFilter => {
                     let field = [cx0 + PAD_X, y + 10.0, col_w - 2.0 * PAD_X, 36.0];
                     out.shape(
@@ -1266,10 +1153,13 @@ pub(super) fn build_with(
                     );
                     out.field_text(
                         [field[0] + 14.0, field[1], field[2] - 28.0, field[3]],
-                        &sheet.binding_filter,
+                        crate::app::field_editor::Line {
+                            text: &sheet.binding_filter,
+                            edit: &sheet.binding_edit,
+                            preedit: (base && sheet.focus == Target::BindingFilter)
+                                .then_some(env.preedit),
+                        },
                         "Filter shortcuts",
-                        sheet.focus == Target::BindingFilter,
-                        (c.text, c.muted),
                         13.0,
                     );
                     out.hit(
@@ -1395,14 +1285,14 @@ pub(super) fn build_with(
     let note_w = (hints - cx0 - 12.0).max(0.0);
     // The note wraps to the strip (two lines at most) and is never cut short.
     if note_w > 120.0 {
-        let lines = wrap_in(saves, 11.0, note_w, 2, Weight::Regular);
+        let lines = wrap_in(saves, 12.0, note_w, 2, Weight::Regular);
         let top = foot_y + (FOOTER_H - 2.0 - lines.len() as f32 * 13.0) * 0.5;
         for (i, line) in lines.iter().enumerate() {
             out.text(
                 [cx0 + 2.0, top + i as f32 * 13.0, note_w, 13.0],
                 line,
                 c.muted,
-                11.0,
+                12.0,
                 false,
             );
         }
@@ -1436,7 +1326,7 @@ pub(super) fn build_with(
 
     // Popups.
     if let Some(popup) = &sheet.popup {
-        draw_popup(&mut out, sheet, popup, panel);
+        draw_popup(&mut out, sheet, popup, panel, env.preedit);
     }
     if let Some(n) = &sheet.notice {
         out.notes.push(n.clone());
@@ -1477,3 +1367,6 @@ use draw_homes::*;
 pub(super) use draw_homes::{STATUS_HELP, chip, chip_width};
 pub(super) use draw_rows::integration_name;
 use draw_rows::*;
+
+#[path = "draw_field.rs"]
+mod draw_field;

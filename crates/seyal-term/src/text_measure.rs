@@ -44,11 +44,13 @@ const CAPACITY: usize = 4096;
 /// Strings longer than this are measured but not cached (untrusted text must not hold memory).
 const MAX_CACHED: usize = 256;
 /// The renderer draws at most this many characters of a string (`ui_gpu`).
-const MAX_CHARS: usize = 2048;
+pub(in crate::app) const MAX_CHARS: usize = 2048;
 
 struct Measurer {
     fonts: FontSystem,
     family: Option<String>,
+    mono_family: Option<String>,
+    editor_line: Option<(String, f32, bool, Buffer)>,
     optical: OpticalSizes,
     /// `(size bits, weight)` to text to width; looked up by `&str`, so no allocation on a hit.
     cache: HashMap<(u32, W), HashMap<String, f32>>,
@@ -76,6 +78,7 @@ pub(in crate::app) fn set_scale(scale: f32) {
     {
         m.scale = scale;
         m.cache.clear();
+        m.editor_line = None;
         m.entries = 0;
     }
 }
@@ -89,12 +92,19 @@ pub(in crate::app) fn install(db: &fontdb::Database, family: Option<&str>) {
     let measurer = Measurer {
         fonts,
         family: family.map(str::to_owned),
+        mono_family: None,
+        editor_line: None,
         optical: OpticalSizes::new(family.unwrap_or_default()),
         cache: HashMap::new(),
         scale: f32::from_bits(SCALE.load(std::sync::atomic::Ordering::Relaxed)),
         entries: 0,
     };
-    *MEASURER.lock().unwrap_or_else(|e| e.into_inner()) = Some(measurer);
+    let mut guard = MEASURER.lock().unwrap_or_else(|e| e.into_inner());
+    let mono_family = guard.as_mut().and_then(|m| m.mono_family.take());
+    *guard = Some(Measurer {
+        mono_family,
+        ..measurer
+    });
 }
 
 /// Installs the system's UI face once for the whole test process (every test then measures in the
@@ -147,6 +157,61 @@ pub(in crate::app) fn width(text: &str, size: f32, weight: W) -> Option<f32> {
     Some(w)
 }
 
+/// What the first frame measures: each weight at the small UI size. Shaping a face for the first
+/// time costs several milliseconds, so it is done once here, on a spare thread, while the window
+/// waits for its layout. A width does not depend on what was measured before.
+const WARM: [(f32, W); 3] = [(12.0, W::Regular), (12.0, W::Medium), (12.0, W::Semibold)];
+const WARM_TEXT: &str = "Tabs 0";
+
+/// Shapes one string in each weight, so the first frame finds the faces loaded.
+fn warm() {
+    for (size, weight) in WARM {
+        let _ = width(WARM_TEXT, size, weight);
+    }
+}
+
+/// Starts [`warm`] on a spare thread (once a face is installed). Without a thread to spare the first
+/// frame measures as it needs to.
+pub(in crate::app) fn prewarm() {
+    let _ = std::thread::Builder::new()
+        .name("text-warm".into())
+        .spawn(warm);
+}
+
+/// Keep the editor geometry in the same face as the glyphs.
+pub(in crate::app) fn set_mono_family(family: Option<String>) {
+    if let Some(m) = MEASURER.lock().unwrap_or_else(|e| e.into_inner()).as_mut()
+        && m.mono_family != family
+    {
+        m.mono_family = family;
+        m.editor_line = None;
+    }
+}
+
+/// Measure or hit-test the editor's shaped line, reusing it as the caret moves.
+pub(in crate::app) fn editor_line<R>(
+    text: &str,
+    size: f32,
+    mono: bool,
+    read: impl FnOnce(&Buffer, f32) -> R,
+) -> Option<R> {
+    if super::super::text_safe::needs_clean(text) {
+        return None;
+    }
+    let mut guard = MEASURER.lock().unwrap_or_else(|e| e.into_inner());
+    let m = guard.as_mut()?;
+    if !m
+        .editor_line
+        .as_ref()
+        .is_some_and(|(last, pt, fixed, _)| last == text && *pt == size && *fixed == mono)
+    {
+        let buffer = m.buffer(text, size, W::Regular, mono);
+        m.editor_line = Some((text.to_owned(), size, mono, buffer));
+    }
+    let (_, _, _, buffer) = m.editor_line.as_ref()?;
+    Some(read(buffer, m.scale))
+}
+
 /// A proportional guess for when no face is installed (headless tests, no fonts found).
 pub(in crate::app) fn estimate(text: &str, size: f32) -> f32 {
     text.chars()
@@ -168,14 +233,29 @@ impl Measurer {
         } else {
             text
         };
-        let text: String = text.chars().take(MAX_CHARS).collect();
-        let optical = if self.family.is_some() {
+        let end = text
+            .char_indices()
+            .nth(MAX_CHARS)
+            .map_or(text.len(), |(i, _)| i);
+        self.buffer(&text[..end], size, weight, false)
+            .layout_runs()
+            .map(|run| run.line_w)
+            .fold(0.0_f32, f32::max)
+            / self.scale
+    }
+
+    fn buffer(&mut self, text: &str, size: f32, weight: W, mono: bool) -> Buffer {
+        let optical = if self.family.is_some() && !mono {
             self.optical.resolve(&mut self.fonts, size).0
         } else {
             None
         };
         let attrs = Attrs::new()
             .family(match (&optical, &self.family) {
+                _ if mono => self
+                    .mono_family
+                    .as_deref()
+                    .map_or(Family::Monospace, Family::Name),
                 (Some(name), _) => Family::Name(name),
                 (None, Some(name)) => Family::Name(name),
                 (None, None) => Family::SansSerif,
@@ -187,17 +267,13 @@ impl Measurer {
         buffer.set_wrap(Wrap::None);
         buffer.set_size(Some(1.0e6), None);
         buffer.set_text(
-            &text,
+            text,
             &attrs,
             Shaping::Advanced,
             Some(cosmic_text::Align::Left),
         );
         buffer.shape_until_scroll(&mut self.fonts, false);
         buffer
-            .layout_runs()
-            .map(|run| run.line_w)
-            .fold(0.0_f32, f32::max)
-            / self.scale
     }
 }
 
@@ -254,6 +330,44 @@ mod tests {
             big > regular * 1.6 && big < regular * 2.1,
             "{big} vs {regular}"
         );
+    }
+
+    /// The first frame's faces are shaped ahead of it, and no width changes because of that.
+    #[test]
+    fn warming_shapes_the_first_frames_weights_and_changes_no_width() {
+        if !face() {
+            return;
+        }
+        let cached = || {
+            let guard = MEASURER.lock().unwrap();
+            let m = guard.as_ref().unwrap();
+            WARM.iter().all(|&(size, weight)| {
+                m.cache
+                    .get(&(size.to_bits(), weight))
+                    .is_some_and(|texts| texts.contains_key(WARM_TEXT))
+            })
+        };
+        let before: Vec<f32> = WARM
+            .iter()
+            .map(|&(size, weight)| width(WARM_TEXT, size, weight).unwrap())
+            .collect();
+        // Another test may empty the shared cache between the two steps: try again, a few times.
+        let warmed = (0..5).any(|_| {
+            {
+                let mut guard = MEASURER.lock().unwrap();
+                let m = guard.as_mut().unwrap();
+                m.cache.clear();
+                m.entries = 0;
+            }
+            warm();
+            cached()
+        });
+        assert!(warmed, "warm() left the first frame's weights unmeasured");
+        let after: Vec<f32> = WARM
+            .iter()
+            .map(|&(size, weight)| width(WARM_TEXT, size, weight).unwrap())
+            .collect();
+        assert_eq!(before, after);
     }
 
     #[test]

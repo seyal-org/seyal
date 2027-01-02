@@ -81,7 +81,7 @@ fn open_at(dir: BorrowedFd<'_>, name: &OsStr, flags: i32, mode: u32) -> std::io:
 
 /// Opens an absolute directory from a stable `/` descriptor. Every component, including the
 /// configured root itself and its ancestors, is opened without following symlinks.
-fn open_absolute_dir(path: &Path) -> std::io::Result<OwnedFd> {
+pub(crate) fn open_absolute_dir(path: &Path) -> std::io::Result<OwnedFd> {
     use rustix::fs::{Mode, OFlags, RawMode, open};
     if !path.is_absolute() {
         return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
@@ -227,6 +227,9 @@ const STORES: &[&str] = &[
     "runs",
     ".seyal-state-version",
     "history",
+    "workflows",
+    "workflow-runs.json",
+    "workflow-trust.json",
     "keybindings.json",
     "session-hwm",
     "layout-id-hwm",
@@ -661,12 +664,18 @@ impl Runtime {
     /// directory).
     pub fn open_read_in(&self, path: &str, roots: &[PathBuf]) -> Result<File, ErrorBody> {
         let (root, rel) = Self::under(path, roots)?;
-        self.refuse_state(&root.join(&rel))?;
+        self.open_read_below(&root, &rel)
+    }
+
+    /// Open an exact relative name below an already authorized, canonical root. Do not
+    /// resolve any symlink in the requested name, even one pointing inside that root.
+    pub(crate) fn open_read_below(&self, root: &Path, rel: &Path) -> Result<File, ErrorBody> {
+        self.refuse_state(&root.join(rel))?;
         if rel.as_os_str().is_empty() {
             return Err(err("invalid_params", "path is not a regular file"));
         }
         let fd =
-            open_below(&root, &rel, libc::O_RDONLY | libc::O_NONBLOCK, 0).map_err(|e| {
+            open_below(root, rel, libc::O_RDONLY | libc::O_NONBLOCK, 0).map_err(|e| {
                 match e.raw_os_error() {
                     Some(libc::ELOOP | libc::ENOTDIR | libc::EMLINK) => denied_race(),
                     Some(libc::EISDIR) => err("invalid_params", "path is not a regular file"),

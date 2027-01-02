@@ -113,6 +113,11 @@ pub(super) fn group_key(group: Option<&str>) -> String {
     group.map(str::to_lowercase).unwrap_or_default()
 }
 
+/// The key and name of the line that lists the servers that are open now, first on All Hosts. It
+/// is not a group a person made: it has no menu, and a host in it is not in its own group's lines.
+pub(super) const OPEN_NOW: &str = "\u{1}open now";
+const OPEN_NOW_NAME: &str = "Open now";
+
 /// The groups of `hosts`, A to Z, `(key, name, members)`; hosts without one come last.
 pub(super) fn groups(hosts: &[Host]) -> Vec<(String, String, Vec<&Host>)> {
     let mut out: Vec<(String, String, Vec<&Host>)> = Vec::new();
@@ -171,6 +176,9 @@ pub(super) fn gone(app: &App, cursor: &Cursor) -> bool {
     match cursor {
         Cursor::Host(id) => data.hosts_known && !data.hosts.iter().any(|h| h.id == *id),
         Cursor::Typed(id) => data.typed_known && !data.typed.iter().any(|t| t.id == *id),
+        Cursor::Header(key) if key == OPEN_NOW => {
+            !current_hosts(app).iter().any(|h| on_page(&Page::Open, h))
+        }
         Cursor::Header(key) => {
             data.hosts_known
                 && !data
@@ -179,6 +187,16 @@ pub(super) fn gone(app: &App, cursor: &Cursor) -> bool {
                     .any(|h| group_key(h.group.as_deref()) == *key)
         }
     }
+}
+
+/// On All Hosts the servers that are open (a pane or a forward, as Open Now says) come first, and
+/// are not listed again under their group: `(open, the others)`. Open Now lists them in the same
+/// order; every other page keeps its groups as they are.
+fn open_first(page: &Page, shown: &[Host]) -> (Vec<Host>, Vec<Host>) {
+    if !matches!(page, Page::All | Page::Open) {
+        return (Vec::new(), shown.to_vec());
+    }
+    shown.iter().cloned().partition(|h| on_page(&Page::Open, h))
 }
 
 pub(super) fn on_page(page: &Page, host: &Host) -> bool {
@@ -263,11 +281,27 @@ pub(super) fn lines(app: &App) -> Vec<Line> {
         found = rows.len();
         out.extend(rows.into_iter().map(|(_, line)| line));
     } else if narrow {
-        for (.., members) in groups(&shown) {
+        let (open, rest) = open_first(&view.page, &shown);
+        out.extend(open.into_iter().map(|h| Line::Host(Box::new(h.clone()))));
+        for (.., members) in groups(&rest) {
             out.extend(members.into_iter().map(|h| Line::Host(Box::new(h.clone()))));
         }
     } else {
-        for (key, name, members) in groups(&shown) {
+        let (open, rest) = open_first(&view.page, &shown);
+        if !open.is_empty() {
+            let shut = view.collapsed.contains(OPEN_NOW) && query.is_empty();
+            out.push(Line::Header {
+                protected: None,
+                count: open.len(),
+                key: OPEN_NOW.to_owned(),
+                name: OPEN_NOW_NAME.to_owned(),
+                open: !shut,
+            });
+            if !shut {
+                out.extend(open.into_iter().map(|h| Line::Host(Box::new(h.clone()))));
+            }
+        }
+        for (key, name, members) in groups(&rest) {
             // A search opens every group it finds something in.
             let open = !query.is_empty()
                 || !view.collapsed.contains(&key)
@@ -834,7 +868,7 @@ fn name_column(width: f32) -> f32 {
 
 /// A tag chip; the width it took.
 fn chip(scene: &mut UiScene, left: f32, mid: f32, text: &str, colors: ChromeColors) -> f32 {
-    let width = kit::text_width(text, 11.5) + 14.0;
+    let width = kit::text_width(text, 12.0) + 14.0;
     fill(
         scene,
         [left, mid - 11.0, width, 22.0],
@@ -845,7 +879,7 @@ fn chip(scene: &mut UiScene, left: f32, mid: f32, text: &str, colors: ChromeColo
         scene,
         [left + 7.0, mid - 10.0, width - 7.0, 20.0],
         text,
-        11.5,
+        12.0,
         tokens::text_secondary(colors.dark),
         Weight::Regular,
     );
@@ -873,7 +907,7 @@ fn chips(
     for tag in tags.iter().take(2) {
         let more = tags.len() - shown - 1;
         let reserve = if more > 0 { 32.0 } else { 0.0 };
-        if left + kit::text_width(tag, 11.5) + 14.0 + reserve > end {
+        if left + kit::text_width(tag, 12.0) + 14.0 + reserve > end {
             break;
         }
         left += chip(scene, left, mid, tag, colors) + 6.0;
@@ -963,14 +997,14 @@ fn draw_host(
     );
     if narrow {
         if app.cx.panel.drafts.of_host(&host.id) {
-            let width = kit::text_width(UNSAVED, 11.5) + 14.0;
+            let width = kit::text_width(UNSAVED, 12.0) + 14.0;
             chip(scene, right - width, mid, UNSAVED, colors);
         }
         return;
     }
     let start = left + column + 10.0;
     if app.cx.panel.drafts.of_host(&host.id) {
-        let width = kit::text_width(UNSAVED, 11.5) + 14.0;
+        let width = kit::text_width(UNSAVED, 12.0) + 14.0;
         if right - width >= start {
             right -= width;
             chip(scene, right, mid, UNSAVED, colors);
@@ -1076,7 +1110,7 @@ fn draw_typed(
         }
         right = save[0] - 10.0;
     } else {
-        let width = kit::text_width(NOT_SAVED, 11.5) + 14.0;
+        let width = kit::text_width(NOT_SAVED, 12.0) + 14.0;
         right -= width;
         chip(scene, right, mid, NOT_SAVED, colors);
         right -= 10.0;

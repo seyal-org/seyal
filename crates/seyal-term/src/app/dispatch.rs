@@ -444,10 +444,18 @@ fn focus(
             agent,
             session,
             pane,
-        } => call(
-            "agent.focus",
-            json!({"agent":agent,"session":session,"pane":pane}),
-        ),
+        } => {
+            // A waiting agent without a pane comes to the right pane; it never moves others.
+            let shown = call("agent.show", json!({"agent":agent}));
+            let pane = shown
+                .ok()
+                .and_then(|reply| reply["pane"].as_str().map(str::to_owned))
+                .unwrap_or_else(|| pane.clone());
+            call(
+                "agent.focus",
+                json!({"agent":agent,"session":session,"pane":pane}),
+            )
+        }
     }
 }
 

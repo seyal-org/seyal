@@ -53,6 +53,7 @@ impl Bell {
 
 type Hook = Box<dyn Fn() + Send + Sync>;
 
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct ConfigSource {
     pub(crate) file: String,
     pub(crate) line: usize,

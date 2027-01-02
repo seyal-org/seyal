@@ -81,6 +81,7 @@ impl ApplicationHandler<UserEvent> for App {
             i.name, i.backend, i.device_type, g.hardware_adapter
         );
         trace::mark("gpu_ready");
+        gpu::text_measure::prewarm();
         self.window = Some(w);
         self.gpu = Some(g);
         #[cfg(feature = "embedded")]
@@ -197,6 +198,16 @@ impl ApplicationHandler<UserEvent> for App {
                     self.sync();
                 }
                 accesskit_winit::WindowEvent::ActionRequested(request)
+                    if self.overlay == Overlay::ChooseLayout =>
+                {
+                    if request.target_tree == TreeId::ROOT
+                        && request.action == Action::Click
+                        && self.layout_picker_a11y_click(request.target_node.0)
+                    {
+                        self.sync();
+                    }
+                }
+                accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
                         && request.action == Action::Click
                         && self.renaming_sidebar_item()
@@ -211,6 +222,8 @@ impl ApplicationHandler<UserEvent> for App {
                     if request.target_tree == TreeId::ROOT
                         && request.action == Action::Click
                         && (self.cx_accessible_click(request.target_node)
+                            || self.command_a11y_click(request.target_node)
+                            || self.waiting_a11y_click(request.target_node)
                             || self.accessible_chip_click(request.target_node)) => {}
                 // Pop-up rows first, by their own id range, whatever else is open.
                 accesskit_winit::WindowEvent::ActionRequested(request)
@@ -230,6 +243,13 @@ impl ApplicationHandler<UserEvent> for App {
                         self.settings_activate(hit.target.clone());
                     }
                 }
+                accesskit_winit::WindowEvent::ActionRequested(request)
+                    if request.target_tree == TreeId::ROOT
+                        && request.action == Action::Click
+                        && self.overlay == Overlay::None
+                        && request.target_node.0 >= away::A11Y_AWAY
+                        && request.target_node.0 < away::A11Y_AWAY + 0x200
+                        && self.away_access_click(request.target_node.0) => {}
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
                         && request.action == Action::Click
@@ -319,11 +339,23 @@ impl ApplicationHandler<UserEvent> for App {
                     {
                         self.activate_tab(&id);
                         self.sync();
+                    } else if let Some((pane, forward)) = self
+                        .accessibility_ids
+                        .pager_control(request.target_node)
+                        .map(|(pane, forward)| (pane.to_owned(), forward))
+                    {
+                        self.step_agent_in(&pane, forward);
                     } else if let Some((pane, control)) =
                         self.accessibility_ids.pane_control(request.target_node)
                     {
                         let pane = pane.to_owned();
                         self.activate_pane_control(&pane, control);
+                    } else if let Some(pane) = self
+                        .accessibility_ids
+                        .pane_place(request.target_node)
+                        .map(str::to_owned)
+                    {
+                        self.open_place_menu(&pane);
                     }
                 }
                 _ => {}
@@ -384,6 +416,7 @@ impl ApplicationHandler<UserEvent> for App {
                         )
                     })
                 });
+                self.waiting_events(&events);
                 self.apply_events(events);
                 if mail_changed {
                     self.refresh_agent_status();
@@ -402,6 +435,10 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::ServiceStopped => el.exit(),
             UserEvent::PanelChanges(ticket, repo, value) => {
                 self.apply_changes_response(ticket, repo, value);
+                self.sync();
+            }
+            UserEvent::FailedCard(run_id, key, read) => {
+                self.failed_card_read(&run_id, key, read);
                 self.sync();
             }
             UserEvent::Review(reply) => {
@@ -520,12 +557,23 @@ impl ApplicationHandler<UserEvent> for App {
                 self.force_dirty = true;
                 self.sync();
             }
+            UserEvent::WaitingReady => {
+                self.waiting_take_replies();
+                self.sync();
+            }
+            UserEvent::CommandsReady => {
+                self.commands_take_replies();
+                self.sync();
+            }
             UserEvent::PaletteReady => {
                 self.poll_palette();
                 self.sync();
             }
             UserEvent::ChooseFolder(at) => self.run_folder_chooser(at),
             UserEvent::ActionComplete(name, value) => {
+                if self.layout_picker_answer(&value) {
+                    return self.sync();
+                }
                 if self.worktree_form_complete(&name, &value) {
                     self.force_dirty = true;
                     #[cfg(target_os = "macos")]
@@ -602,16 +650,32 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::MouseWheel { .. } | WindowEvent::Focused(false) => self.dismiss_hints(),
             _ => {}
         }
+        if self.away_event(&e) {
+            return;
+        }
+        if self.window_mode
+            && matches!(
+                &e,
+                WindowEvent::MouseInput {
+                    state: ElementState::Pressed,
+                    ..
+                } | WindowEvent::MouseWheel { .. }
+                    | WindowEvent::Ime(Ime::Commit(_))
+                    | WindowEvent::ModifiersChanged(_)
+            )
+        {
+            self.arrange_input(Instant::now());
+        }
         match e {
             WindowEvent::CloseRequested => self.window_close_requested(el),
-            WindowEvent::Resized(z) => self.resize(z, self.scale),
+            WindowEvent::Resized(z) => self.resize(z, self.device_scale),
             WindowEvent::HoveredFile(_) => self.drop_hover(),
             WindowEvent::HoveredFileCancelled => self.drop_hover_ended(),
             WindowEvent::DroppedFile(path) => self.dropped_file(&path),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-                self.scale = scale_factor as f32;
+                self.device_scale = scale_factor as f32;
                 if let Some(w) = &self.window {
-                    self.resize(w.inner_size(), self.scale);
+                    self.resize(w.inner_size(), self.device_scale);
                 }
             }
             WindowEvent::ModifiersChanged(m) => {
@@ -622,13 +686,23 @@ impl ApplicationHandler<UserEvent> for App {
                     self.sync();
                 }
             }
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                trace::key_pressed();
-                if self.input_transition.holds_input() {
-                    self.input_transition
-                        .push(DeferredInput::Key(event, self.modifiers));
-                } else {
-                    self.key_pressed(event);
+            WindowEvent::KeyboardInput { event, .. } => {
+                let taking_keys =
+                    self.overlay == Overlay::ChooseLayout && !self.input_transition.holds_input();
+                let consumed = self.layout_picker_keys.consumes(
+                    event.physical_key,
+                    event.state,
+                    event.repeat,
+                    taking_keys,
+                );
+                if event.state == ElementState::Pressed && !consumed {
+                    trace::key_pressed();
+                    if self.input_transition.holds_input() {
+                        self.input_transition
+                            .push(DeferredInput::Key(event, self.modifiers));
+                    } else {
+                        self.key_pressed(event);
+                    }
                 }
             }
             WindowEvent::Ime(Ime::Commit(t)) => {
@@ -636,6 +710,13 @@ impl ApplicationHandler<UserEvent> for App {
                     self.input_transition.push(DeferredInput::Text(t));
                 } else {
                     self.ime_commit(t);
+                }
+            }
+            WindowEvent::Ime(Ime::Preedit(text, _)) if self.overlay == Overlay::ChooseLayout => {
+                if self.layout_picker_editable_line().is_some() {
+                    self.preedit = text;
+                    self.force_dirty = true;
+                    self.sync();
                 }
             }
             WindowEvent::Ime(Ime::Preedit(text, _)) => {
@@ -652,7 +733,10 @@ impl ApplicationHandler<UserEvent> for App {
                 state,
                 button: MouseButton::Left,
                 ..
-            } if state == ElementState::Pressed && self.link_modifier_held() => {
+            } if state == ElementState::Pressed
+                && self.overlay != Overlay::ChooseLayout
+                && self.link_modifier_held() =>
+            {
                 self.press_with_modifier();
             }
             WindowEvent::MouseInput {
@@ -660,7 +744,9 @@ impl ApplicationHandler<UserEvent> for App {
                 button: MouseButton::Left,
                 ..
             } => {
-                super::kit::set_press(Some(self.logical_pointer()));
+                if self.overlay != Overlay::ChooseLayout {
+                    super::kit::set_press(Some(self.logical_pointer()));
+                }
                 self.force_dirty = true;
                 self.left_press();
             }
@@ -668,13 +754,15 @@ impl ApplicationHandler<UserEvent> for App {
                 state: ElementState::Pressed,
                 button: MouseButton::Right,
                 ..
-            } => self.open_workspace_row_menu(),
+            } if self.overlay != Overlay::ChooseLayout => self.open_workspace_row_menu(),
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button: MouseButton::Middle,
                 ..
             } => {
-                self.middle_press();
+                if self.overlay != Overlay::ChooseLayout {
+                    self.middle_press();
+                }
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_moved(position);
@@ -810,6 +898,7 @@ impl ApplicationHandler<UserEvent> for App {
         self.toast_tick(Instant::now());
         let hints_due = self.hints_tick(Instant::now());
         let reread_due = self.reread_tick(Instant::now());
+        let whats_new_due = self.whats_new_tick(Instant::now());
         self.settings_poll();
         let drag_due = self.review_drag_tick(Instant::now());
         let active = self.active_transition();
@@ -926,6 +1015,7 @@ impl ApplicationHandler<UserEvent> for App {
             let next = self.fade_due.map_or(next, |fade| next.min(fade));
             let next = self.poll_drop_hover().map_or(next, |wake| next.min(wake));
             let next = hints_due.map_or(next, |due| next.min(due));
+            let next = whats_new_due.map_or(next, |due| next.min(due));
             let next = reread_due.map_or(next, |due| next.min(due.max(now)));
             let next = self.cx_tick(now).map_or(next, |due| next.min(due));
             let next = self.toast_wake(now).map_or(next, |wake| next.min(wake));
@@ -970,164 +1060,11 @@ impl ApplicationHandler<UserEvent> for App {
     }
 }
 
-impl App {
-    /// The window gained or lost the keyboard.
-    pub(super) fn window_focus_changed(&mut self, focused: bool) {
-        self.window_focused = focused;
-        self.force_dirty |= !self.panels.activity.agents.is_empty();
-        self.hints_modifiers_changed();
-        if focused {
-            // X11 leaves the urgency hint set until the client clears it.
-            if let Some(window) = &self.window {
-                window.request_user_attention(None);
-            }
-            self.panels.seen_pane = None;
-            self.mark_focused_seen();
-            self.take_over_sizing();
-        } else {
-            self.end_sidebar_drag(false);
-            self.end_right_drag(false);
-            self.review_drag_cancel();
-            self.composer_release();
-            self.form_release();
-        }
-        self.publish_window_state();
-        self.cursor_visible = true;
-        self.last_cursor_blink = Instant::now();
-        if let Some(w) = &self.window {
-            w.request_redraw();
-        }
-    }
-}
-
-// Reports this window's focus and GPU to the service (moved out of app.rs unchanged).
-impl App {
-    /// Whether the cursor blinks now. The pane cursor blinks when the focused pane's cursor
-    /// does (the setting, or what its program asked for with DECSCUSR); the preview in Settings
-    /// blinks with the setting. Both stand still for reduced motion and in an unfocused or
-    /// hidden window, and nothing is scheduled while neither is showing.
-    pub(super) fn cursor_should_blink(&self) -> bool {
-        let blink_wanted = match self.overlay {
-            Overlay::None => self
-                .screen
-                .as_ref()
-                .is_some_and(|screen| screen.cursor.is_some() && screen.cursor_blink),
-            Overlay::Settings => self.settings_cursor_preview_blinks(),
-            _ => false,
-        };
-        blink_wanted && self.motion_allowed() && self.window_focused && !self.window_occluded
-    }
-
-    pub(super) fn publish_window_state(&mut self) {
-        // Every sync passes here: Settings returns after a card or form it stepped aside for.
-        self.settings_return_check();
-        #[cfg(feature = "embedded")]
-        self.report_window_state();
-    }
-    #[cfg(feature = "embedded")]
-    fn report_window_state(&mut self) {
-        let state = windows::WindowState {
-            focused: self.window_focused,
-            session: self
-                .views
-                .iter()
-                .find(|view| view.pane == self.focused)
-                .map(|view| view.session.clone()),
-            gpu: self
-                .gpu
-                .as_ref()
-                .map(|g| diagnostics::gpu_json(&g.adapter_info, g.hardware_adapter)),
-            theme: Some(self.theme_report()),
-        };
-        if let Some(link) = &mut self.link
-            && link.last != state
-        {
-            link.reporter.set(state.clone());
-            link.last = state;
-        }
-    }
-}
-
-/// Screen-reader text for an `agent.*` runtime event. The agent name and
-/// state travel in the event's `data` payload.
-fn agent_announcement(event: &serde_json::Value) -> String {
-    let data = &event["data"];
-    match event["kind"].as_str() {
-        Some("agent.mail") => {
-            let who = data["to"].as_str().filter(|name| !name.is_empty());
-            return who.map_or_else(
-                || "New agent mail arrived.".to_owned(),
-                |who| format!("New agent mail for {who}."),
-            );
-        }
-        Some("agent.mail_ack") => {
-            let who = data["agent"].as_str().filter(|name| !name.is_empty());
-            return who.map_or_else(
-                || "Agent mail was acknowledged.".to_owned(),
-                |who| format!("Mail acknowledged for {who}."),
-            );
-        }
-        _ => {}
-    }
-    let who = data["agent"].as_str().filter(|n| !n.is_empty());
-    match (who, data["state"].as_str()) {
-        (Some(who), Some(state)) => format!("Agent {who} is now {state}."),
-        (Some(who), None) => format!("Agent {who} changed."),
-        _ => "An agent changed state.".to_owned(),
-    }
-}
-
+#[path = "window_report.rs"]
+mod window_report;
 #[cfg(feature = "embedded")]
-fn registration_status(outcomes: &[(String, seyal_core::integrations::Outcome)]) -> (bool, String) {
-    use seyal_core::integrations::Outcome;
-
-    let mut failures = Vec::new();
-    let mut registered = Vec::new();
-    for (agent, outcome) in outcomes {
-        match outcome {
-            Outcome::Failed(error) => {
-                eprintln!("Seyal integration registration for {agent} failed: {error}");
-                failures.push(format!("{agent}: {error}"));
-            }
-            Outcome::Registered => registered.push(agent.as_str()),
-            _ => {}
-        }
-    }
-    let status = if !failures.is_empty() {
-        failures.join("; ").chars().take(1000).collect()
-    } else if !registered.is_empty() {
-        format!("Connected {} to Seyal", registered.join(", "))
-    } else {
-        "No installed agent needed connecting".to_owned()
-    };
-    (!registered.is_empty(), status)
-}
-
-/// One read for the restored strips and the resume offer: the sessions' continuity, and, only
-/// when a program is waiting to be resumed, the counts and the resume records.
-fn restore_poll(rt: &Backend) -> Option<Value> {
-    let sessions = rt.call_background("session.list", json!({})).ok()?;
-    let waiting = sessions
-        .as_array()
-        .is_some_and(|l| l.iter().any(|s| s["continuity"] == "agent_unavailable"));
-    let card_enabled = waiting
-        && rt
-            .call_background("settings.get", json!({"key": "core.restore_card"}))
-            .map_or(true, |v| v["value"] != false);
-    let (summary, records) = if waiting {
-        (
-            rt.call_background("restore.summary", json!({}))
-                .unwrap_or_default(),
-            rt.call_background("resume.list", json!({}))
-                .unwrap_or_default(),
-        )
-    } else {
-        (Value::Null, Value::Null)
-    };
-    Some(
-        json!({"sessions": sessions, "summary": summary, "records": records, "card_enabled": card_enabled}),
-    )
-}
+use window_report::registration_status;
+use window_report::{agent_announcement, restore_poll};
 
 #[cfg(test)]
 mod announcement_tests {

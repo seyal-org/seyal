@@ -15,6 +15,8 @@ printf 'Seyal is ready\n'
 
 You should see `Seyal is ready` in the pane.
 
+**Not in release 1.0.0.** The first time you open a new profile, four cards sit at the bottom of the window: **Give an agent a task**, **Connect**, **Split this pane** and **Find anything**, each with its shortcut. Type as usual; typing goes to the terminal and leaves the cards open. Choose a card, or **Hide**, and they do not come back; to close them from the keyboard, run **Hide First Steps** in the palette. They stay out of the way of a pane that holds an agent, and a very small window shows none. Updating from an earlier release never shows them.
+
 ## 2. Split the pane
 
 Press **Cmd+D** to split right, or **Cmd+Shift+D** to split down. Click the new pane and run `pwd`. Each pane is its own shell. Press **Cmd+T**, or the **+** next to the tabs, for a new tab.
@@ -57,6 +59,8 @@ The first lists your live terminal sessions. The second prints the config file l
 In a pane, start a coding agent you’ve already installed and signed in to. Click the bell or press **Cmd+Shift+B** to open the inbox. Press **Cmd+J** to jump to the next blocked agent or pane with a pending request.
 
 A finished turn appears in the inbox’s **Done** group only while its alert is unread. Core raises the alert on a Working-to-Idle transition when the idle state was reported or the preceding work lasted at least three seconds. The inbox lists an eligible unread turn alert only while its agent remains idle; seeing or clearing the alert removes it. Set `ui.toasts = "all"` to see pop-ups for finished turns when alerts are routed to the app.
+
+**Not in release 1.0.0.** When you come back after being away (30 minutes by default; change it with `ui.away_minutes`, or set `0` to turn it off), a card lists what needs you, what failed or finished meanwhile and what is still running. Choose a row to go to that agent. **Esc** or the first key you press closes it. A task that failed shows **Try Again** in the run summary; see [while you were away](/terminal/notifications/#while-you-were-away).
 
 Read the pane itself when the agent’s status matters. Agent status is experimental: Seyal reads it from the screen or from the agent's own reports. See [agents](/agents/).
 

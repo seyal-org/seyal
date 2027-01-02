@@ -373,7 +373,7 @@ pub fn run_as(
     }
     access::with_caller(Some(caller.clone()), || {
         rt.gate(&caller, action, &params)?;
-        rt.call(action, params)
+        rt.without_edit_recording(|| rt.call(action, params))
     })
 }
 

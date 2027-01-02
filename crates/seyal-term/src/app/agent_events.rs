@@ -76,7 +76,15 @@ impl App {
             // service-only build always has the service send them.
             #[cfg(feature = "embedded")]
             Some("system") if !self.rt.is_remote() => {
-                notify::show_alert(alert);
+                let agent = self.call("agent.get", json!({"agent": alert["agent"]}));
+                let workspace = agent["workspace"]
+                    .as_str()
+                    .and_then(|id| self.panels.workspace_names.get(id))
+                    .cloned()
+                    .unwrap_or_default();
+                let words = self.call("settings.get", json!({"key": "notify.show_words"}))["value"]
+                    != false;
+                notify::show_alert(alert, &workspace, words);
             }
             _ => {}
         }
@@ -102,7 +110,9 @@ impl App {
             _ => return,
         };
         let agent = self.call("agent.get", json!({"agent": name}));
-        if news != notices::News::Request && self.outcome_hidden(agent["pane"].as_str()) {
+        if news != notices::News::Request
+            && self.outcome_hidden(agent["pane"].as_str().or(agent["held_pane"].as_str()))
+        {
             // The person cleared or snoozed this pane's outcome and nothing new has happened.
             return;
         }
@@ -200,10 +210,13 @@ impl App {
         self.panels.live.clear();
         self.panels.live_wait.clear();
         self.agents = agents;
+        if self.proxy.is_some() {
+            self.offer_agent_reports();
+        }
         let current_agents = self.agents.clone();
         self.refresh_open_bell_mail(&current_agents);
         for agent in self.agents.as_array().into_iter().flatten() {
-            if let Some(pane) = agent["pane"].as_str() {
+            if let Some(pane) = agent["pane"].as_str().or(agent["held_pane"].as_str()) {
                 self.panels.live.insert(
                     pane.to_owned(),
                     agent["state"].as_str().unwrap_or("unknown").to_owned(),

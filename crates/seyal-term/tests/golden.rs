@@ -559,13 +559,14 @@ fn rendered_surfaces_carry_their_design_tokens() {
         let edge = rgb(&pair.layout(0)["card"]["edge"]);
         let accent = pair.token("accent");
         let radius = pair.layout(0)["card"]["radius"].as_f64().unwrap();
-        // Sidebar: a strip at its right margin, beside the rows, over the middle of the grid.
+        // Sidebar: a strip at its right margin, beside the rows (which end 9 pt from the edge),
+        // over the middle of the grid.
         // Focus is on the right pane, so no ring or halo is near it.
         let side = rect(&pair.layout(1)["left_panel"]);
         let grid = rect(&pair.layout(1)["workspace"]);
         let right = side[0] + side[2];
         for y in pair.span(grid[1] + grid[3] * 0.3, grid[1] + grid[3] * 0.7) {
-            for x in pair.span(right - 9.0, right - 3.0) {
+            for x in pair.span(right - 7.0, right - 3.0) {
                 let p = pair.px(1, x, y);
                 assert!(
                     near(p, window),

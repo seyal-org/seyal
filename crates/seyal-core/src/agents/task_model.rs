@@ -163,6 +163,8 @@ impl ExpectedSourceIdentity {
 /// What a task carries beyond the fields every delegation has.
 #[derive(Clone, Default)]
 pub(crate) struct TaskExt {
+    /// Short display label for this assignment, available only for the live task.
+    pub title: Option<String>,
     /// Stable execution identity returned by agent.start/get, when available.
     pub run_id: Option<String>,
     /// Optional client idempotency key, scoped to the caller authority below.
@@ -188,6 +190,14 @@ pub(crate) struct TaskExt {
     pub verify_source: Option<String>,
     pub verified: Option<Value>,
     pub text: String,
+    /// The task as its giver wrote it, kept in memory only (never written to the journal), so a
+    /// failed task can be tried again. Gone after a restart.
+    pub ask: String,
+    /// What else the giver chose (limits, verify command, notes, files), kept in memory only
+    /// beside `ask` so a retry gives the same task the same way.
+    pub keep: Option<Value>,
+    /// The new task that replaced this one after a retry. `Some("")` is a retry in progress.
+    pub retried_as: Option<String>,
     pub delivery_secs: u64,
     pub source: String,
     pub cwd: Option<String>,
@@ -220,6 +230,12 @@ pub(crate) struct TaskExt {
     pub cancel: Option<Value>,
     pub cancel_in_progress: bool,
     pub close_note: Option<Value>,
+    /// The journal proves the task was orphaned by a restart.
+    pub orphaned_at_restart: bool,
+    /// Original parent identity for matching an archived reservation with no child run yet.
+    pub restart_parent_session: Option<String>,
+    /// Last task status before a handover's delivery receipt became uncertain.
+    pub status_before_uncertain: Option<String>,
     pub finished: bool,
     pub placement: Value,
     pub driver_note: Option<String>,
@@ -238,12 +254,16 @@ pub(crate) struct TaskExt {
     pub submission: Option<u64>,
     /// Reports for this task that came after its one result and were ignored.
     pub ignored_reports: u32,
+    /// Durable acceptance time, even if replay has no result body.
+    pub restored_result_at_ms: Option<u64>,
     /// What the system saw when the child's turn settled with no report (never a report).
     pub inferred: Option<Inferred>,
     /// Volatile opt-in set only for managed task/handover shapes; never restored from disk.
     pub correlate_reply: bool,
     /// Volatile claim preventing explicit result admission while inferred verification settles.
     pub inference_claimed: bool,
+    /// A witnessed PTY failure can still be superseded by new work or an accepted result.
+    pub failed_turn: Option<super::task_watch::FailedTurn>,
 }
 
 /// A child that cannot go on without a person.

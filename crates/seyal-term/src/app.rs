@@ -7,12 +7,18 @@ mod accessibility;
 mod accessibility_tests;
 #[path = "agent_form.rs"]
 mod agent_form;
+#[path = "app/agent_pager.rs"]
+mod agent_pager;
+#[path = "app/agent_reports.rs"]
+mod agent_reports;
 #[path = "agent_ui.rs"]
 mod agent_ui;
 #[path = "appearance.rs"]
 mod appearance;
 #[path = "approval.rs"]
 mod approval;
+#[path = "app/away.rs"]
+mod away;
 #[path = "backend.rs"]
 mod backend;
 #[cfg(feature = "embedded")]
@@ -22,6 +28,19 @@ mod bench;
 mod chrome;
 #[path = "app/clipboard_flow.rs"]
 mod clipboard_flow;
+#[path = "app/command_place.rs"]
+mod command_place;
+#[path = "app/command_results.rs"]
+mod command_results;
+#[path = "app/command_results_a11y.rs"]
+mod command_results_a11y;
+#[path = "app/command_results_draw.rs"]
+mod command_results_draw;
+#[path = "app/command_results_sync.rs"]
+mod command_results_sync;
+#[cfg(test)]
+#[path = "app/command_results_tests.rs"]
+mod command_results_tests;
 #[cfg(test)]
 #[path = "app/command_tests.rs"]
 mod command_tests;
@@ -51,6 +70,9 @@ mod damage;
 #[path = "diagnostics.rs"]
 mod diagnostics;
 mod dispatch;
+#[cfg(target_os = "macos")]
+#[path = "notify/dock.rs"]
+mod dock;
 #[path = "dragpos.rs"]
 mod dragpos;
 #[path = "dropfiles.rs"]
@@ -61,6 +83,14 @@ mod editor_keys;
 mod events;
 #[path = "failed_marks.rs"]
 mod failed_marks;
+#[path = "app/failed_task.rs"]
+mod failed_task;
+#[path = "app/field_accessibility.rs"]
+mod field_accessibility;
+#[path = "app/field_editor.rs"]
+mod field_editor;
+#[path = "app/first_steps.rs"]
+mod first_steps;
 #[path = "app/folder_picker.rs"]
 mod folder_picker;
 #[path = "form.rs"]
@@ -72,6 +102,8 @@ mod form_build;
 mod form_edit_tests;
 #[path = "app/form_pointer.rs"]
 mod form_pointer;
+#[path = "app/give_agent.rs"]
+mod give_agent;
 #[path = "gpu.rs"]
 mod gpu;
 #[path = "health_banner.rs"]
@@ -97,12 +129,31 @@ mod kit;
 mod launch;
 #[path = "app/layout_boot.rs"]
 mod layout_boot;
+#[path = "layout_picker.rs"]
+mod layout_picker;
+#[path = "app/layout_picker_modal.rs"]
+mod layout_picker_modal;
 #[path = "links.rs"]
 mod links;
 #[path = "macos_menu.rs"]
 mod macos_menu;
+#[cfg(test)]
+#[path = "app/motion_idle_tests.rs"]
+mod motion_idle_tests;
 #[path = "text_edit.rs"]
 mod text_edit;
+#[cfg(test)]
+#[path = "app/title_words_tests.rs"]
+mod title_words_tests;
+#[path = "app/waiting.rs"]
+mod waiting;
+#[path = "app/waiting_a11y.rs"]
+mod waiting_a11y;
+#[path = "app/waiting_draw.rs"]
+mod waiting_draw;
+#[cfg(test)]
+#[path = "app/waiting_tests.rs"]
+mod waiting_tests;
 // Platform-neutral on purpose: another platform's menu bar can render the same model. Only the
 // macOS renderer (`macos_menu.rs`) uses it today.
 #[cfg(test)]
@@ -161,6 +212,14 @@ mod mouse;
 #[cfg(test)]
 #[path = "app/mouse_tests.rs"]
 mod mouse_tests;
+#[path = "app/move_drop.rs"]
+mod move_drop;
+#[path = "app/move_flow.rs"]
+mod move_flow;
+#[path = "move_pick.rs"]
+mod move_pick;
+#[path = "move_pick_draw.rs"]
+mod move_pick_draw;
 #[cfg(test)]
 #[path = "app/notice_flow_tests.rs"]
 mod notice_flow_tests;
@@ -178,6 +237,8 @@ mod palette;
 #[cfg(test)]
 #[path = "app/palette_flow_tests.rs"]
 mod palette_flow_tests;
+#[path = "palette_here.rs"]
+mod palette_here;
 #[path = "app/palette_input.rs"]
 mod palette_input;
 #[path = "app/palette_pick.rs"]
@@ -212,6 +273,8 @@ mod paste_card;
 mod pick;
 #[path = "place.rs"]
 mod place;
+#[path = "place_menu.rs"]
+mod place_menu;
 #[path = "popover.rs"]
 mod popover;
 #[path = "process_glyph.rs"]
@@ -293,6 +356,8 @@ mod transfer_tests;
 #[cfg(test)]
 #[path = "app/ui_tests.rs"]
 mod ui_tests;
+#[path = "app/ui_zoom.rs"]
+mod ui_zoom;
 #[path = "update.rs"]
 mod update;
 #[path = "wake.rs"]
@@ -317,6 +382,7 @@ use self::commands::{FindState, HoverLink, TabDrag};
 use self::dispatch::{DeferredInput, Dispatch, FocusTarget, InputTransition};
 use self::keyboard::*;
 pub(crate) use self::launch::run;
+#[cfg(test)]
 use self::mouse::*;
 use self::overlays::*;
 use self::palette::{action_matches, rank_actions};
@@ -445,6 +511,7 @@ enum Overlay {
     Workspaces,
     /// Quick Connect (`cx`).
     QuickConnect,
+    ChooseLayout,
     /// The Connections view, over the pane area (`cx`).
     ConnectionsView,
     /// The wide review view over the panes.
@@ -469,6 +536,10 @@ enum UserEvent {
     Transfer(transfer::Step),
     /// A palette search finished on its worker.
     PaletteReady,
+    /// The finished-commands list of a pane arrived on its worker.
+    CommandsReady,
+    /// The waiting messages of an agent arrived on their worker.
+    WaitingReady,
     /// The settings window's page data (shortcuts, agent programs) arrived on its worker.
     SettingsReady,
     /// Open the folder chooser for this form field.
@@ -487,6 +558,8 @@ enum UserEvent {
     PanelChanges(u64, String, Value),
     /// An answer to a review call made off the UI thread.
     Review(review_flow::Reply),
+    /// The failed-task card of a run, read off the window thread.
+    FailedCard(String, Vec<(String, String)>, failed_task::FailedRead),
     PanelState(Value),
     /// Bounded run detail, timeline, and maintenance work returned by the service worker.
     RunIo(panel_ctl::RunIoReply),
@@ -591,6 +664,10 @@ struct App {
     lit_list: rules::Watched,
     /// What the paste prompt shows about `pending_paste`.
     paste_summary: Option<paste_card::Summary>,
+    /// Buttons, chosen command and dropdown of finished commands (`command_results`).
+    commands: command_results::State,
+    /// Messages waiting for agents (`waiting`).
+    waiting: waiting::State,
     paste_focus: request_layout::Target,
     event_seq: u64,
     selecting: Option<String>,
@@ -680,6 +757,8 @@ struct App {
     themed_sessions: HashSet<String>,
     theme_sync: theme_sync::ThemeSync,
     font_size: f32,
+    /// The font size at which the interface has its normal size (`ui.zoom_base_font`).
+    zoom_base: f32,
     font_family: String,
     /// The `ui.font` setting: the interface face list, or `system`.
     ui_font: String,
@@ -721,18 +800,29 @@ struct App {
     viewport_size: (u32, u32),
     initial_window_size: (u32, u32),
     snapshot_mode: bool,
+    /// Points to pixels: the window system's scale times the text zoom (`ui_zoom.rs`).
     scale: f32,
+    /// The window system's own scale, before the text zoom.
+    device_scale: f32,
     dismissed_approvals: HashSet<String>,
     pointer: (f64, f64),
     overlay: Overlay,
+    layout_picker: layout_picker::State,
+    layout_picker_keys: layout_picker_modal::HeldKeys,
     attention_focused: bool,
     attention_query: String,
+    attention_edit: text_edit::TextEditState,
     focus_follows_pointer: bool,
     option_as_alt: bool,
     #[cfg(target_os = "macos")]
     option_as_alt_retry: Option<Instant>,
     window_mode: bool,
     last_header_click: Option<(String, Instant)>,
+    /// The tab grid last reported to Core's placement guard.
+    reported_grid: (String, u16, u16),
+    /// The pane the last needs-you jump went for, and the pane in front when it did: a jump
+    /// that could not show its agent goes on to the next one the next time.
+    jump_attempt: Option<(String, String)>,
     attention_shown_at: Option<Instant>,
     /// The approval the last frame drew in full (id), set by the draw path: Y answers only that.
     drawn_approval: std::cell::RefCell<Option<(String, Instant)>>,
@@ -746,6 +836,13 @@ struct App {
     /// The programs offered for resuming and the card now shown; asked once per window.
     restore_offer: Option<(restore_offer::Offer, usize)>,
     restore_offered: bool,
+    /// The first-open panel of a new profile (B6.1).
+    first_steps: first_steps::State,
+    /// Task text the next hand-over form opens with (a failed task given to another agent).
+    handover_fill: Option<String>,
+    away: away::State,
+    /// The one question about agent reports (A2.4).
+    agent_reports: agent_reports::State,
     /// An unexpected service restart, dismissible after its banner was presented.
     service_interruption: Option<restore_flow::InterruptionNotice>,
     scene_interruption: Option<String>,
@@ -771,10 +868,9 @@ struct App {
     /// When the confirmation now showing fades; the window redraws once, then.
     fade_due: Option<Instant>,
     query: String,
+    query_edit: text_edit::TextEditState,
     preedit: String,
     pending_action: Option<String>,
-    workspace_name_selected: bool,
-    workspace_name_caret: usize,
     /// The parameter form of the palette's chosen action, when one is open.
     form: Option<form::Form>,
     /// The palette choosing one thing in place (see `pick.rs`), instead of a form.

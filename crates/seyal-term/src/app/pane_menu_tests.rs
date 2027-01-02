@@ -72,7 +72,8 @@ fn a_pane_menu_offers_clear_only_for_an_outcome_the_pane_shows() {
             MovePaneToTab,
             SetObjective,
             ViewObjective,
-            ClearObjective
+            ClearObjective,
+            GiveToAgent
         ]
     );
     // "Failed (exit 2)" is in the header: it can be cleared.
@@ -84,6 +85,7 @@ fn a_pane_menu_offers_clear_only_for_an_outcome_the_pane_shows() {
             SetObjective,
             ViewObjective,
             ClearObjective,
+            GiveToAgent,
             ClearStatus,
             SnoozeStatus
         ]
@@ -219,7 +221,7 @@ fn pane_objective_menu_edits_reads_historical_and_clears_only_its_target() {
     assert!(
         app.notices
             .latest()
-            .is_some_and(|notice| notice.text.contains("Objective")
+            .is_some_and(|notice| notice.text.contains("What it is for")
                 && notice.text.contains("Review deployment notes"))
     );
     app.sidebar_menu_for_target(accessibility::NavigationTarget::Pane(pane.clone()));
@@ -491,8 +493,13 @@ fn live_run_changes_scans_and_opens_the_existing_changes_surface() {
         panels::RunView::Timeline
     );
     assert!(app.panels.run_evidence.as_ref().unwrap().timeline_more);
-    assert!(app.panel_key(&WinitKey::Named(NamedKey::PageDown)));
-    assert!(app.panel_key(&WinitKey::Named(NamedKey::PageDown)));
+    // Events of one moment read once now, so it takes more pages to pass the bound.
+    for _ in 0..12 {
+        if !app.panels.run_evidence.as_ref().unwrap().timeline_more {
+            break;
+        }
+        assert!(app.panel_key(&WinitKey::Named(NamedKey::PageDown)));
+    }
     let timeline = app.panels.run_evidence.as_ref().unwrap();
     assert_eq!(
         timeline.timeline.len(),
@@ -501,8 +508,8 @@ fn live_run_changes_scans_and_opens_the_existing_changes_surface() {
     );
     assert!(timeline.timeline_gap, "dropped older page is called out");
     assert!(
-        timeline.timeline[0].starts_with('#'),
-        "timeline rows carry their Core sequence"
+        !timeline.timeline[0].text.starts_with('#') && timeline.timeline[0].at_ms.is_some(),
+        "timeline rows are sentences with a time, not Core sequence numbers"
     );
     assert!(
         panels::accessible_panels(&app.panels, true, &mut app.accessibility_ids,)[0]
@@ -689,10 +696,14 @@ fn the_sidebar_pane_menu_moves_the_clicked_pane_to_a_chosen_tab() {
         assert!(app.pick.is_some());
     };
     let choose = |app: &mut App, tab: &str| {
+        let mover = app.pick.as_ref().and_then(|p| p.mover.clone()).unwrap();
         let row = app
             .filtered
             .iter()
-            .position(|row| row["name"] == tab)
+            .position(|row| {
+                mover.entries[row["pick"].as_u64().unwrap() as usize].destination
+                    == json!({"kind":"tab","tab":tab})
+            })
             .unwrap();
         app.run_palette_entry(row);
         app.refresh_layout();
@@ -707,10 +718,12 @@ fn the_sidebar_pane_menu_moves_the_clicked_pane_to_a_chosen_tab() {
         contains_pane(&app, &tabs[1]),
         "opening the picker does not move the pane"
     );
-    let destinations: Vec<_> = app
-        .filtered
+    let mover = app.pick.as_ref().and_then(|p| p.mover.clone()).unwrap();
+    let destinations: Vec<_> = mover
+        .entries
         .iter()
-        .map(|row| row["name"].as_str().unwrap())
+        .filter(|entry| entry.destination["kind"] == "tab")
+        .map(|entry| entry.destination["tab"].as_str().unwrap())
         .collect();
     assert_eq!(destinations, [tabs[0].as_str(), tabs[2].as_str()]);
     app.pick_key(&WinitKey::Named(NamedKey::Escape), false);

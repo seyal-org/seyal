@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, collections::HashMap, sync::Arc};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{
     access::{Caller, SPAWN_SCOPE},
@@ -18,6 +18,16 @@ pub(crate) struct Origin {
     session: String,
     reserved: bool,
     activity_creator: Option<Occupant>,
+    token: Option<String>,
+    /// Where a hidden agent's panes and tabs go (its lead's workspace and tab).
+    pub(crate) home: Option<Home>,
+}
+
+/// The place a hidden agent works from: its lead's workspace. Its panes and tabs open there,
+/// in the background, as tabs of their own.
+#[derive(Clone, Debug)]
+pub(crate) struct Home {
+    pub workspace: String,
 }
 
 impl Origin {
@@ -26,18 +36,21 @@ impl Origin {
         model: &crate::layout::Model,
         target: &str,
     ) -> Result<(), crate::layout::LayoutError> {
-        if target == self.pane
-            && model
-                .panes
-                .iter()
-                .any(|pane| pane.id == target && pane.session == self.session)
-        {
+        // A pane of the layout, or the id held for a hidden agent's session.
+        if target == self.pane && model.pane_seats(target, &self.session) {
             Ok(())
         } else {
             Err(crate::layout::LayoutError::NotFound(
                 "the source pane or session changed".into(),
             ))
         }
+    }
+
+    /// Whether the source is a hidden agent: its id is held for the session and no pane of the
+    /// layout has it.
+    pub(crate) fn is_held(&self, model: &crate::layout::Model) -> bool {
+        !model.panes.iter().any(|p| p.id == self.pane)
+            && model.reserved_pane(&self.session) == Some(self.pane.as_str())
     }
 
     /// The pane a new pane is placed beside: the source pane, or a pane the source started.
@@ -71,6 +84,10 @@ impl Origin {
         workspace: &str,
     ) -> Result<(), crate::layout::LayoutError> {
         self.check_pane(model, &self.pane)?;
+        // A hidden agent opens tabs in its lead's workspace.
+        if self.home.as_ref().is_some_and(|h| h.workspace == workspace) {
+            return Ok(());
+        }
         if let Some(tab) = model.tab_id_of_pane(&self.pane)
             && model
                 .workspaces
@@ -355,7 +372,70 @@ impl Tree {
     }
 }
 
+/// Why a hidden agent cannot open a tab elsewhere.
+const HIDDEN_TABS: &str = "a hidden agent opens tabs only in its lead's workspace";
+
 impl Runtime {
+    /// Where a hidden agent (its id held, no pane in the layout) works: its lead's workspace
+    /// (else the workspace of another agent of the request, else the one in front) and, when the
+    /// lead's tab holds only the request's own panes and fewer than two, the lead's pane.
+    pub(crate) fn hidden_home(&self, session: &str, pane: &str) -> Option<Home> {
+        if !{
+            let m = self.model.locked();
+            !m.panes.iter().any(|p| p.id == pane) && m.reserved_pane(session) == Some(pane)
+        } {
+            return None;
+        }
+        let (lead_session, request): (Option<String>, Vec<String>) = {
+            let agents = self.agents.locked();
+            match agents.values().find(|a| a.session == session) {
+                Some(me) => (
+                    agents
+                        .values()
+                        .find(|a| a.run.id == me.run.root)
+                        .map(|a| a.session.clone()),
+                    agents
+                        .values()
+                        .filter(|a| a.run.root == me.run.root)
+                        .map(|a| a.session.clone())
+                        .collect(),
+                ),
+                None => (None, vec![session.to_owned()]),
+            }
+        };
+        let m = self.model.locked();
+        let pane_of = |s: &str| {
+            m.panes
+                .iter()
+                .find(|p| p.session == s)
+                .map(|p| p.id.clone())
+        };
+        let lead_pane = lead_session.as_deref().and_then(pane_of);
+        let workspace = lead_pane
+            .as_deref()
+            .and_then(|p| m.workspace_of_pane(p))
+            .or_else(|| {
+                request
+                    .iter()
+                    .find_map(|s| pane_of(s).and_then(|p| m.workspace_of_pane(&p)))
+            })
+            .or_else(|| m.workspaces.get(m.active_workspace).map(|w| w.id.clone()))?;
+        Some(Home { workspace })
+    }
+
+    /// A hidden agent's `pane.split` of its own pane: a tab of its own in the background of
+    /// its lead's workspace. Never a split beside the lead, never an error for want of a pane.
+    fn hidden_split(self: &Arc<Self>, home: &Home, p: Value) -> CallResult {
+        let mut tab = serde_json::Map::new();
+        tab.insert("workspace".into(), json!(home.workspace));
+        for key in ["argv", "cwd"] {
+            if !p[key].is_null() {
+                tab.insert(key.into(), p[key].clone());
+            }
+        }
+        self.call("tab.create", Value::Object(tab))
+    }
+
     pub(crate) fn check_spawn_session(&self, session: &str) -> Result<(), ErrorBody> {
         let caller = crate::access::current();
         if let Some((_, owner)) = crate::access::spawn_source(&caller)
@@ -383,6 +463,55 @@ impl Runtime {
         Ok(())
     }
 
+    pub(crate) fn placement_source_pane(&self) -> Option<String> {
+        origin().map(|source| source.pane)
+    }
+
+    /// Whether the caller is a hidden agent: a pane token for an id held, not in the layout.
+    pub(crate) fn placement_source_is_held(&self) -> bool {
+        origin().is_some_and(|source| source.is_held(&self.model.locked()))
+    }
+
+    /// Classify the current caller for pane sizing only. A pane credential keeps all
+    /// its ordinary scope, target, and spawn limits.
+    pub(crate) fn tool_placement(&self) -> bool {
+        let source = origin();
+        let caller = crate::access::current();
+        if source.is_none() && crate::access::acts_for_person(&caller) {
+            return false;
+        }
+        let Some((pane, session)) = source
+            .as_ref()
+            .map(|source| (source.pane.as_str(), source.session.as_str()))
+            .or_else(|| crate::access::spawn_source(&caller))
+        else {
+            return true;
+        };
+        let token = source
+            .as_ref()
+            .and_then(|source| source.token.as_deref())
+            .or(caller.token.as_deref());
+        let opened_by_person = token.is_some_and(|id| {
+            self.tokens().items.iter().any(|grant| {
+                grant.id == id
+                    && grant.person_opened_pane
+                    && matches!(&grant.origin, Some(crate::security::token::Origin::Pane(owner)) if owner == session)
+                    && grant.panes.as_deref().is_some_and(|panes| panes == [pane])
+            })
+        });
+        if !opened_by_person {
+            return true;
+        }
+        // The launch has already bound a run to this session even if the program
+        // is quick enough to call before its agent record is published.
+        self.has_pending_run_launch(session)
+            || self
+                .agents
+                .locked()
+                .values()
+                .any(|agent| agent.session == session && agent.pane.as_deref() == Some(pane))
+    }
+
     pub(crate) fn pane_spawn_gate(
         &self,
         c: &Caller,
@@ -391,6 +520,29 @@ impl Runtime {
     ) -> Option<Result<(), ErrorBody>> {
         let (pane, session) = crate::access::spawn_source(c)?;
         let denied = |reason: &str| Some(Err(err("denied", format!("{method}: {reason}"))));
+        // A hidden agent has no pane in the layout: it works from its lead's workspace. Its own
+        // pane splits into a background tab there; any other pane is refused as for a visible
+        // agent, and the count, depth and approval limits of `invoke_pane_spawn` apply.
+        if matches!(method, "pane.split" | "tab.create")
+            && let Some(home) = self.hidden_home(session, pane)
+        {
+            match method {
+                "tab.create" if p["workspace"].as_str() == Some(home.workspace.as_str()) => {
+                    if !p["env"].is_null() {
+                        return denied("a pane token cannot set the tab environment");
+                    }
+                    return Some(Ok(()));
+                }
+                "tab.create" => return denied(HIDDEN_TABS),
+                _ if p["pane"].as_str() == Some(pane) => {
+                    if !p["env"].is_null() {
+                        return denied("a pane token cannot set the split environment");
+                    }
+                    return Some(Ok(()));
+                }
+                _ => {}
+            }
+        }
         match method {
             "pane.new" | "session.create" => {
                 crate::orch_view::explicit_intent(method, p).map_or(Some(Ok(())), denied)
@@ -400,6 +552,13 @@ impl Runtime {
             }
             "pane.split" if self.anchor_in_tree(pane, session, p["pane"].as_str()) => Some(Ok(())),
             "pane.split" => denied("a pane token may split only its own pane or a pane it started"),
+            "pane.split_auto" if Self::is_agent_split() && origin().is_some() => {
+                if self.anchor_in_tree(pane, session, p["pane"].as_str()) {
+                    Some(Ok(()))
+                } else {
+                    denied("a pane token may split only its own pane or a pane it started")
+                }
+            }
             "tab.create" if !p["env"].is_null() => {
                 denied("a pane token cannot set the tab environment")
             }
@@ -411,8 +570,15 @@ impl Runtime {
                     denied("a pane token may open a tab only in its own workspace")
                 }
             }
-            "session.read" | "session.screen" | "session.wait" | "session.send_text"
-            | "session.send_key" | "session.type_text" | "session.close" => {
+            "session.read"
+            | "session.command_results"
+            | "session.copy_command"
+            | "session.screen"
+            | "session.wait"
+            | "session.send_text"
+            | "session.send_key"
+            | "session.type_text"
+            | "session.close" => {
                 let scope = match method {
                     "session.close" => SPAWN_SCOPE,
                     "session.send_text" | "session.send_key" | "session.type_text" => "input",
@@ -460,7 +626,12 @@ impl Runtime {
         let model = self.model.locked();
         let source = match workspace {
             Some(workspace) => origin.check_workspace(&model, workspace),
+            // A hidden agent (its id held, no pane in the layout) may start helpers: they are
+            // held too (`place_agent`).
             None => origin.check_pane(&model, &origin.pane).and_then(|()| {
+                if origin.is_held(&model) {
+                    return Ok(());
+                }
                 model
                     .tab_id_of_pane(&origin.pane)
                     .ok_or_else(|| {
@@ -643,7 +814,10 @@ impl Runtime {
             session: session.into(),
             reserved: true,
             activity_creator: None,
+            home: None,
+            token: caller.token.clone(),
         };
+        origin.home = self.hidden_home(session, pane);
         let workspace = if method == "tab.create" {
             Some(crate::runtime::need(&p, "workspace")?)
         } else {
@@ -692,12 +866,24 @@ impl Runtime {
             creator.or_else(|| self.pane_tree.locked().activity_creator(session).cloned());
         // A call a person's yes covered is not asked about again by what it does inside.
         let approved_call = ApprovedCall::set(approved || consumed.is_some(), consumed);
+        let home = origin.home.clone();
+        let own = pane.to_owned();
         let result = with_origin(&self.pane_tree, origin, || {
-            with_acp_task_permit(acp_permit, || self.call(method, p))
+            with_acp_task_permit(acp_permit, || match &home {
+                Some(home)
+                    if method == "pane.split" && p["pane"].as_str() == Some(own.as_str()) =>
+                {
+                    self.hidden_split(home, p)
+                }
+                _ => self.call(method, p),
+            })
         });
         // Any early failure before a program started (a refusal, a bad parameter, a taken name, a
         // failed fork) gives the person's yes back: they are not asked twice for nothing.
-        if result.is_err()
+        if (result.is_err()
+            || result
+                .as_ref()
+                .is_ok_and(crate::agents::lifecycle::placement_refused))
             && let Some(yes) = approved_call.unused_yes()
         {
             self.pane_spawn_refund(&yes);
@@ -770,6 +956,8 @@ mod tests {
                 session: parent_session.clone(),
                 reserved: true,
                 activity_creator: None,
+                home: None,
+                token: None,
             },
             || {
                 rt.call(
@@ -833,6 +1021,8 @@ mod tests {
                     session: parent.into(),
                     reserved: true,
                     activity_creator: None,
+                    home: None,
+                    token: None,
                 },
                 || {
                     tree.locked().record(child, None);
@@ -878,6 +1068,8 @@ mod tests {
                 session: "lead-session".into(),
                 reserved: true,
                 activity_creator: None,
+                home: None,
+                token: None,
             },
             || tree.locked().record("headless-acp-session", None),
         );
@@ -905,6 +1097,8 @@ mod tests {
             session: pane["session"].as_str().unwrap().into(),
             reserved: true,
             activity_creator: None,
+            home: None,
+            token: None,
         };
         rt.call("session.close", json!({"session":origin.session}))
             .unwrap();
