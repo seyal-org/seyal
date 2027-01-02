@@ -300,3 +300,21 @@ fn settings_stays_reachable_when_the_chosen_shell_program_ends_at_once() {
     let fixed = app.call("settings.set", json!({"key": "shell.program", "value": ""}));
     assert!(fixed.get("error").is_none(), "{fixed}");
 }
+
+/// A wrong shell.program is said as soon as it is set, and the words go when it is right again.
+#[test]
+fn a_wrong_shell_program_is_said_at_once_and_forgotten_when_it_is_fixed() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    for (value, said) in [("/no/such/shell", true), ("", false)] {
+        app.call(
+            "settings.set",
+            json!({"key": "shell.program", "value": value}),
+        );
+        app.apply_events(json!([{"kind": "settings.changed", "data": {"key": "shell.program"}}]));
+        let shown = app
+            .config_notice
+            .as_deref()
+            .is_some_and(|words| words.contains("shell.program"));
+        assert_eq!(shown, said, "{value:?}: {:?}", app.config_notice);
+    }
+}
