@@ -91,6 +91,8 @@ pub(super) struct Queue {
     pub session: String,
     pub why: Why,
     pub items: Vec<Msg>,
+    /// The task this agent waits to start: what comes next and what it waits for (D1).
+    pub next: Option<panels::failed_task::FailedTask>,
 }
 
 impl Queue {
@@ -118,6 +120,7 @@ impl Queue {
             session: v["session"].as_str()?.to_owned(),
             why: Why::parse(v["agent_state"].as_str().unwrap_or("")),
             items,
+            next: None,
         })
     }
 }
@@ -192,6 +195,9 @@ pub(super) struct State {
     pub(super) known: HashSet<String>,
     pub(super) stale: HashSet<String>,
     pub(super) asking: HashSet<String>,
+    /// The waiting task the pane said each agent had when its list was last asked for: a
+    /// different one now (a task given or started meanwhile) makes the list stale.
+    seen_task: HashMap<String, Option<String>>,
     worker: Option<dispatch::Dispatch>,
     /// Send Now runs here: a slow refusal never holds up the list or the window.
     sender: Option<dispatch::Dispatch>,
@@ -229,12 +235,20 @@ thread_local! {
 }
 
 fn list_from_core(
-    call: impl FnOnce(&str, Value) -> backend::CallResult,
+    mut call: impl FnMut(&str, Value) -> backend::CallResult,
     agent: &str,
+    waiting_task: Option<&str>,
 ) -> Option<Queue> {
     #[cfg(test)]
     OWN_CALLS.with(|n| n.set(n.get() + 1));
-    Queue::parse(&call("agent.queue_messages", json!({"agent": agent})).ok()?)
+    let mut queue = Queue::parse(&call("agent.queue_messages", json!({"agent": agent})).ok()?)?;
+    queue.next = waiting_task
+        .and_then(|task| {
+            let row = call("agent.delegation", json!({"task": task})).ok()?;
+            panels::failed_task::parse(task, &row)
+        })
+        .filter(|card| card.waiting);
+    Some(queue)
 }
 
 fn read_gone(call: impl FnOnce(&str, Value) -> backend::CallResult) -> Option<(Vec<Gone>, usize)> {
@@ -316,16 +330,33 @@ impl App {
                 self.waiting.gone_stale = true;
                 any = true;
             }
-            let (Some(kind), Some(agent)) =
-                (event["kind"].as_str(), event["data"]["agent"].as_str())
-            else {
+            // A run changed while a card waits: it may be the task the card is about.
+            if event["kind"] == "run.updated" {
+                let carded: Vec<String> = self
+                    .waiting
+                    .lists
+                    .iter()
+                    .filter(|(_, q)| q.next.is_some())
+                    .map(|(a, _)| a.clone())
+                    .collect();
+                any |= !carded.is_empty();
+                self.waiting.stale.extend(carded);
+                continue;
+            }
+            // A task is given "to" an agent; the other events name it as `agent`.
+            let (Some(kind), Some(agent)) = (
+                event["kind"].as_str(),
+                event["data"]["agent"]
+                    .as_str()
+                    .or_else(|| event["data"]["to"].as_str()),
+            ) else {
                 continue;
             };
             let known = self.waiting.lists.get(agent);
             let changes = match kind {
                 "agent.queue_changed" | "agent.reply_delivered" => true,
-                // It changes why they wait; an empty list has nothing to say about it.
-                "agent.state" => known.is_some_and(|q| !q.items.is_empty()),
+                // It changes why messages wait and what the agent waits for (the card).
+                "agent.state" => known.is_some(),
                 other => other.starts_with("agent.") && known.is_some(),
             };
             if changes {
@@ -352,6 +383,13 @@ impl App {
             .filter_map(|(pane, _)| self.waiting_agent(pane))
             .collect();
         for agent in &agents {
+            // A task given to it or started for it since the list was read (the pane's own
+            // row changes whatever the events said).
+            if self.waiting.known.contains(agent)
+                && self.waiting.seen_task.get(agent) != Some(&self.waiting_task_of(agent))
+            {
+                self.waiting.stale.insert(agent.clone());
+            }
             let fresh = !self.waiting.known.contains(agent);
             if (fresh || self.waiting.stale.contains(agent)) && !self.waiting.asking.contains(agent)
             {
@@ -433,7 +471,25 @@ impl App {
         }
     }
 
+    /// The task an agent's pane says it still waits to start, when it says so.
+    fn waiting_task_of(&self, agent: &str) -> Option<String> {
+        self.views.iter().find_map(|view| {
+            let chip = self.panels.pane_metadata(&view.pane)?.agent.as_ref()?;
+            (chip.name == agent
+                && chip
+                    .task_status
+                    .as_deref()
+                    .is_some_and(|s| s.to_ascii_lowercase().starts_with("waiting")))
+            .then(|| chip.task_id.clone())
+            .flatten()
+        })
+    }
+
     fn waiting_ask(&mut self, agent: &str) {
+        let waiting_task = self.waiting_task_of(agent);
+        self.waiting
+            .seen_task
+            .insert(agent.to_owned(), waiting_task.clone());
         self.waiting.known.insert(agent.to_owned());
         self.waiting.stale.remove(agent);
         let state = &mut self.waiting;
@@ -447,7 +503,8 @@ impl App {
         let ask = state.asks;
         let sent = state.worker.as_ref().is_some_and(|w| {
             w.submit(move |worker| {
-                let queue = list_from_core(|m, p| worker.call(m, p), &name);
+                let queue =
+                    list_from_core(|m, p| worker.call(m, p), &name, waiting_task.as_deref());
                 if let Ok(mut inbox) = inbox.lock() {
                     inbox.push(Reply {
                         gone: None,
@@ -635,6 +692,7 @@ impl App {
                 Queue {
                     session,
                     why: Why::Working,
+                    next: None,
                     items: rows
                         .iter()
                         .enumerate()
@@ -1057,6 +1115,10 @@ impl App {
             Some(Hit::Undo) => {
                 self.waiting.popover = open;
                 self.waiting_undo();
+            }
+            Some(Hit::StartNow(pane)) => {
+                self.waiting.popover = open;
+                self.next_start_now(&pane);
             }
             Some(Hit::Chip(pane)) => {
                 if open.as_ref().is_none_or(|p| p.pane != pane) {

@@ -386,12 +386,6 @@ impl RunEvidence {
                 64,
             ));
         }
-        rows.extend(super::super::kit::wrap_lines(
-            "Reply text is untrusted input.",
-            width,
-            12.0,
-            2,
-        ));
         rows
     }
 

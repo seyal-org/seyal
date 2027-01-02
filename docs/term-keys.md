@@ -61,7 +61,7 @@ Linux reserves bare Ctrl+Z, Ctrl+I and Ctrl+Shift+Enter for terminal programs. C
 - Broadcast marks every pane of the shown tab with a BROADCAST badge; typed text and IME input go to all of them. Paste still goes to the focused pane (use `pane.broadcast_text`).
 - ⌘J / Ctrl+Shift+J cycles through blocked agents and panes with pending requests. A toast says when no target is waiting.
 - **Choose Layout…** opens a preview for the current tab. Use the arrow keys to preview, Enter to keep, Option+Enter (Alt+Enter on Linux) to open in a new tab, or Esc to cancel. The palette and the macOS View menu also open it.
-- **Quick Connect and Connections**. ⌘⇧K / Ctrl+Shift+K opens or closes Quick Connect, a card over the window. ⌘⌥⇧K / Ctrl+Alt+Shift+K opens or closes Connections, a view over the panes; the host chip in the sidebar footer opens it too. The palette has **Connections** (Quick Connect) and **Manage Connections**. While either is open, or a pane chip's menu is, keys, typed and pasted text, dropped files, clicks and the wheel reach no pane. ⌘ in this list is Ctrl on Linux and ⌥ is Alt.
+- **Quick Connect and Connections**. ⌘⇧K / Ctrl+Shift+K opens or closes Quick Connect, a card over the window. ⌘⌥⇧K / Ctrl+Alt+Shift+K opens Connections, a tab of the window (⌘W closes it; Esc never does); asking again goes to the tab there is. The host chip in the sidebar footer opens it too. The palette has **Connections** (Quick Connect) and **Manage Connections**. While Quick Connect or a pane chip's menu is open, or a page tab is in front, keys, typed and pasted text, dropped files, clicks and the wheel reach no pane. ⌘ in this list is Ctrl on Linux and ⌥ is Alt.
 
 | Where | Key | Does |
 |---|---|---|

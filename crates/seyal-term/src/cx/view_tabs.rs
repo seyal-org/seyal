@@ -38,7 +38,7 @@ pub(super) fn is_current(tab: &Page, page: &Page) -> bool {
 }
 
 /// What a wide window keeps to the right of the row in the header: the search field at its
-/// least, New Host, the more button and Done.
+/// least, New Host and the more button.
 const KEEP_RIGHT: f32 = 425.0;
 
 /// The height the row takes from the columns: none in a wide window, where it shares the header.

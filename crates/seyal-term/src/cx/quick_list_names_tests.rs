@@ -99,7 +99,7 @@ fn the_palettes_host_rows_select_nothing_between_names_that_differ_only_in_case(
     ];
     for (text, want) in [("web", Some("web")), ("Web", Some("Web")), ("WEB", None)] {
         let mut app = opened_with(ssh_pill(hosts(&fleet)));
-        app.cx_close();
+        app.cx_reset_for_test();
         app.set_overlay(Overlay::Palette);
         app.reset_palette_items();
         app.settle_palette();
@@ -249,7 +249,7 @@ fn a_paste_of_several_lines_into_a_line_that_runs_is_refused_whole() {
     );
     // The palette: several lines are refused, of a command and of a search alike.
     let mut app = opened_with(Stub::default());
-    app.cx_close();
+    app.cx_reset_for_test();
     app.set_overlay(Overlay::Palette);
     app.push_palette_query("ssh ops@h.example\nrm -rf /tmp/x");
     assert_eq!(app.query, "");

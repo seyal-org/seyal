@@ -106,14 +106,9 @@ impl Run {
     pub(crate) fn record(&self) -> &RunRecord {
         &self.record
     }
-    /// Validate identity, answers and rendered command before a state transition or dispatch.
-    /// Stage 2 must spawn an isolated child with these bindings and authenticate its result.
-    pub(crate) fn next_prepared(
-        &mut self,
-        workflow: &Workflow,
-        project: &str,
-        shell: Shell,
-    ) -> Result<Option<Dispatch>, Error> {
+    /// The checks before any dispatch: the run is live, its workflow is the one it started with and
+    /// no earlier step is unresolved. Returns the next step to start, if any.
+    fn next_step(&self, workflow: &Workflow, project: &str) -> Result<Option<usize>, Error> {
         if self.record.stopped {
             return Err(Error::State("run is stopped"));
         }
@@ -130,14 +125,18 @@ impl Run {
         }) {
             return Err(Error::State("previous step has not ended well"));
         }
-        let Some(index) = self
+        Ok(self
             .record
             .steps
             .iter()
-            .position(|s| *s == StepStatus::NotStarted)
-        else {
-            return Ok(None);
-        };
+            .position(|s| *s == StepStatus::NotStarted))
+    }
+    fn dispatch(
+        &mut self,
+        workflow: &Workflow,
+        index: usize,
+        shell: Shell,
+    ) -> Result<Dispatch, Error> {
         let prepared = prepare_with_id(
             workflow,
             index,
@@ -147,14 +146,67 @@ impl Run {
             shell,
             &self.record.run_id,
         )?;
-        let attempt_id = random_id()?;
-        self.record.steps[index] = StepStatus::Running;
-        self.record.attempts[index] = Some(attempt_id.clone());
-        Ok(Some(Dispatch {
+        Ok(Dispatch {
             index,
-            attempt_id,
+            attempt_id: random_id()?,
             prepared,
-        }))
+        })
+    }
+    /// Validate identity, answers and rendered command before a state transition or dispatch.
+    /// Stage 2 must spawn an isolated child with these bindings and authenticate its result.
+    pub(crate) fn next_prepared(
+        &mut self,
+        workflow: &Workflow,
+        project: &str,
+        shell: Shell,
+    ) -> Result<Option<Dispatch>, Error> {
+        let Some(index) = self.next_step(workflow, project)? else {
+            return Ok(None);
+        };
+        let dispatch = self.dispatch(workflow, index, shell)?;
+        self.record.steps[index] = StepStatus::Running;
+        self.record.attempts[index] = Some(dispatch.attempt_id.clone());
+        Ok(Some(dispatch))
+    }
+    /// The same checks for every step that has not started, for one program that runs them in
+    /// order. Only the first is marked Running; each later one is marked by [`Run::begin`] when
+    /// the program reports that it reached it.
+    pub(crate) fn remaining_prepared(
+        &mut self,
+        workflow: &Workflow,
+        project: &str,
+        shell: Shell,
+    ) -> Result<Vec<Dispatch>, Error> {
+        let Some(first) = self.next_step(workflow, project)? else {
+            return Ok(Vec::new());
+        };
+        let plan = (first..self.record.steps.len())
+            .map(|index| self.dispatch(workflow, index, shell))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.begin(first, &plan[0].attempt_id)?;
+        Ok(plan)
+    }
+    /// A planned step starts: the one before it has passed and it has not started yet.
+    pub(crate) fn begin(&mut self, index: usize, attempt: &str) -> Result<(), Error> {
+        let previous_passed = index == 0 || self.record.steps[index - 1] == StepStatus::Passed;
+        if self.record.stopped
+            || !previous_passed
+            || self.record.steps.get(index) != Some(&StepStatus::NotStarted)
+        {
+            return Err(Error::State("step cannot start now"));
+        }
+        self.record.steps[index] = StepStatus::Running;
+        self.record.attempts[index] = Some(attempt.to_owned());
+        Ok(())
+    }
+    /// A step may have run although the script never reported it (it began after the go, and
+    /// the run ended or was stopped): its result is not known.
+    pub(crate) fn unknown_after_go(&mut self, index: usize, attempt: &str) {
+        let previous_passed = index == 0 || self.record.steps[index - 1] == StepStatus::Passed;
+        if previous_passed && self.record.steps.get(index) == Some(&StepStatus::NotStarted) {
+            self.record.steps[index] = StepStatus::Unknown;
+            self.record.attempts[index] = Some(attempt.to_owned());
+        }
     }
     pub(crate) fn finish(
         &mut self,

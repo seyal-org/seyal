@@ -125,6 +125,9 @@ pub(super) struct Field {
     pub kind: Option<String>,
     /// Shown and selectable, never edited (the lines a card will send).
     pub read_only: bool,
+    /// A typed way round the list: when this field has text, it is the value of the field with
+    /// this key, and that field is not asked for (an id from another folder, as in 1.0.0).
+    pub typed_into: Option<String>,
 }
 
 impl Field {
@@ -153,6 +156,7 @@ impl Field {
             window: std::cell::Cell::new(0),
             browsing: false,
             read_only: false,
+            typed_into: None,
         }
     }
 
@@ -934,6 +938,30 @@ impl Form {
 
     /// Fields that depend on another one follow it.
     pub(super) fn field_changed(&mut self, at: usize) {
+        // A typed way round a list and the list exclude each other: what is seen is what is sent.
+        if let Some(changed) = self.fields.get(at) {
+            if let Some(target) = changed.typed_into.clone() {
+                if !is_blank(&changed.text)
+                    && let Some(list) = self.fields.iter_mut().find(|f| f.key == target)
+                {
+                    list.unset = true;
+                    list.error = None;
+                }
+            } else {
+                let key = changed.key.clone();
+                if let Some(typed) = self
+                    .fields
+                    .iter_mut()
+                    .find(|f| f.typed_into.as_deref() == Some(key.as_str()))
+                    && !typed.text.is_empty()
+                {
+                    typed.text.clear();
+                    typed.caret = None;
+                    typed.anchor = None;
+                    typed.error = None;
+                }
+            }
+        }
         if let Kind::RemoveWorktree { by_repo } = &self.kind
             && self.fields.get(at).is_some_and(|f| f.key == "repo")
         {
@@ -1013,8 +1041,17 @@ impl Form {
     /// Checks every field; sets inline errors. True when the form can run.
     pub(super) fn validate(&mut self) -> bool {
         let mut ok = self.blocked.is_none();
+        let typed: Vec<String> = self
+            .fields
+            .iter()
+            .filter(|f| !is_blank(&f.text))
+            .filter_map(|f| f.typed_into.clone())
+            .collect();
         for field in &mut self.fields {
             field.error = None;
+            if typed.contains(&field.key) {
+                continue;
+            }
             if field.must_be_on && !field.on {
                 field.error = Some("Turn this on to continue.".into());
                 ok = false;
@@ -1222,6 +1259,9 @@ impl Form {
     pub(super) fn values(&self) -> Map<String, Value> {
         let mut out = self.preset.clone();
         for field in &self.fields {
+            if field.typed_into.is_some() {
+                continue;
+            }
             let value = match &field.control {
                 Control::Toggle => Some(json!(field.on)),
                 Control::Choice(_) | Control::Pick(_) => field.picked().map(|choice| {
@@ -1253,6 +1293,13 @@ impl Form {
                 && (!field.optional || !matches!(field.control, Control::Toggle) || field.on)
             {
                 out.insert(field.key.clone(), value);
+            }
+        }
+        for field in &self.fields {
+            if let Some(target) = &field.typed_into
+                && !is_blank(&field.text)
+            {
+                out.insert(target.clone(), json!(field.text.trim()));
             }
         }
         out

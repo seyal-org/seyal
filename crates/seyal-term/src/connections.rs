@@ -13,13 +13,13 @@ use std::collections::HashSet;
 
 use serde_json::json;
 
+use super::App;
 use super::appearance::{ChromeColors, Status};
 use super::chrome::{self, LOCAL_HOST};
 use super::gpu::{UiColor, UiRect, UiScene};
 use super::kit;
 use super::reread::what;
 use super::tokens;
-use super::{App, Overlay};
 
 pub(super) use super::cx::hosts::{HostEntry, parse_hosts};
 
@@ -380,13 +380,9 @@ pub(super) fn draw_location(
 // ---------------------------------------------------------------- the app side
 
 impl App {
-    /// A press on the host chip or the rail's tile: the Connections view at the focused pane's
-    /// saved host, or closed when it is up.
+    /// A press on the host chip or the rail's tile: the Connections tab at the focused pane's
+    /// saved host.
     pub(super) fn open_connections_at_focus(&mut self) {
-        if self.overlay == Overlay::ConnectionsView {
-            self.cx_close();
-            return;
-        }
         let mut params = json!({"view": "manage"});
         let row = self.panels.focused_row();
         let id = row.and_then(|row| match &row.saved_host {
@@ -427,7 +423,7 @@ impl App {
                         chip.label
                     ),
                 },
-                self.overlay == Overlay::ConnectionsView,
+                self.connections_front(),
             )],
         }
     }

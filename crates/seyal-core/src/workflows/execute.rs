@@ -36,6 +36,9 @@ pub(super) struct Start {
     confirm_target: Option<String>,
     #[serde(default)]
     type_only: bool,
+    /// Run in a pane of its own. Only the person can ask for one.
+    #[serde(default)]
+    own_pane: bool,
 }
 
 #[derive(Deserialize)]
@@ -166,6 +169,12 @@ pub(super) fn start(rt: &Arc<Runtime>, args: Start) -> CallResult {
     } else {
         records::owner(rt, &caller)?
     };
+    if args.own_pane && (args.type_only || !person(rt, &caller)) {
+        return Err(err(
+            "denied",
+            "only the person can run a workflow in a pane, and not with Type It",
+        ));
+    }
     can_run(rt, &caller, &args.target, args.type_only)?;
     let stored = {
         let mut defs = rt.workflows.definitions.locked();
@@ -253,6 +262,8 @@ pub(super) fn start(rt: &Arc<Runtime>, args: Start) -> CallResult {
         shell: invocation.program.clone(),
         owner,
         created_ms: crate::platform::now_ms(),
+        in_pane: args.own_pane,
+        pane: None,
     };
     let id = record.step_run.run_id.clone();
     let mut runs = rt.workflows.runs.locked();
@@ -294,6 +305,7 @@ pub(super) fn start(rt: &Arc<Runtime>, args: Start) -> CallResult {
         caller,
         protected,
         safe_answers,
+        pane: args.own_pane,
     };
     launch(rt, id.clone(), work, &mut runs)?;
     reservation.commit();
@@ -543,6 +555,7 @@ pub(super) fn resume(rt: &Arc<Runtime>, args: Resume) -> CallResult {
             caller,
             protected,
             safe_answers,
+            pane: record.in_pane,
         },
         &mut runs,
     )?;
@@ -550,12 +563,14 @@ pub(super) fn resume(rt: &Arc<Runtime>, args: Resume) -> CallResult {
     Ok(response)
 }
 
-struct Work {
-    stored: Stored,
-    invocation: Invocation,
-    caller: Caller,
+pub(super) struct Work {
+    pub(super) stored: Stored,
+    pub(super) invocation: Invocation,
+    pub(super) caller: Caller,
     protected: Vec<Protected>,
     safe_answers: BTreeMap<String, String>,
+    /// The steps run as one program in a pane of their own.
+    pane: bool,
 }
 
 fn launch(rt: &Arc<Runtime>, id: String, work: Work, runs: &mut Runs) -> Result<(), ErrorBody> {
@@ -581,13 +596,16 @@ fn launch(rt: &Arc<Runtime>, id: String, work: Work, runs: &mut Runs) -> Result<
     Ok(())
 }
 
-fn execute(rt: &Runtime, id: &str, work: Work, life: &crate::runtime::lifecycle::Lifecycle) {
+fn execute(rt: &Arc<Runtime>, id: &str, work: Work, life: &crate::runtime::lifecycle::Lifecycle) {
     let target = {
         let mut runs = rt.workflows.runs.locked();
         let Ok(entry) = runs.find(id) else { return };
         entry.record.target.clone()
     };
     let result = (|| -> Result<(), ErrorBody> {
+        if work.pane {
+            return super::pane_run::drive(rt, id, &work, life, &target);
+        }
         loop {
             if life.stopping() || !allowed(rt, &work, &target) {
                 return Err(err("denied", "workflow execution is no longer authorized"));
@@ -671,7 +689,7 @@ fn execute(rt: &Runtime, id: &str, work: Work, life: &crate::runtime::lifecycle:
     rt.emit("workflow.changed", json!({"persisted":persisted}));
 }
 
-fn allowed(rt: &Runtime, work: &Work, target: &Target) -> bool {
+pub(super) fn allowed(rt: &Runtime, work: &Work, target: &Target) -> bool {
     (rt.st.dir.is_none() || rt.owns_state_dir())
         && work.stored.has_current_project_root()
         && (person(rt, &work.caller) || rt.pack_gate("job.start").is_ok())

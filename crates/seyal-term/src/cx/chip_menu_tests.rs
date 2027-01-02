@@ -136,7 +136,7 @@ fn save_as_host_opens_new_host_with_the_address() {
         typed(&mut app, "10.0.4.40", Some("deploy"), port);
         assert!(press_chip(&mut app));
         pick(&mut app, "Save as Host\u{2026}");
-        assert_eq!(app.overlay, Overlay::ConnectionsView);
+        assert!(app.connections_front());
         let shown = app.cx.request.clone().expect("request");
         assert!(shown.new_host);
         assert_eq!(shown.text.as_deref(), Some(text));
@@ -336,11 +336,11 @@ fn each_saved_item_calls_the_right_action_for_this_pane() {
         saved(&mut app, &host);
         assert!(press_chip(&mut app), "{label}");
         pick(&mut app, label);
-        assert_eq!(app.overlay, Overlay::ConnectionsView, "{label}");
+        assert!(app.connections_front(), "{label}");
         let shown = app.cx.request.clone().expect("request");
         assert_eq!(shown.host_id.as_deref(), Some(host.as_str()), "{label}");
         assert_eq!(shown.tab.as_deref(), Some(tab), "{label}");
-        app.cx_close();
+        app.cx_reset_for_test();
     }
     assert_eq!(
         app.cx.card,

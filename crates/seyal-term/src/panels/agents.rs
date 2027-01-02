@@ -1453,7 +1453,7 @@ pub(in crate::app) fn kind_tile(
 /// The tile an agent row shows: its pane's tile, as the sidebar row and inbox resolve it, else its
 /// name. A program the icon list does not know is still an agent, so it gets the agent glyph, not
 /// the generic run tile.
-pub(super) fn agent_tile(state: &PanelsState, agent: &AgentNode) -> String {
+pub(in crate::app) fn agent_tile(state: &PanelsState, agent: &AgentNode) -> String {
     // The kind Core reports picks the icon from the icon manifest. A kind the manifest does not
     // name is still an agent: it gets the one common agent glyph, whatever its pane runs.
     if let Some(kind) = agent.kind.as_deref().filter(|kind| !kind.is_empty()) {

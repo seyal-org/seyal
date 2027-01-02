@@ -7,7 +7,7 @@ use super::*;
 use super::{form_build, move_pick, pick, row_actions};
 
 /// Menu items whose result `edit.undo` reverses in Core, and whose notice offers Undo.
-const UNDOABLE: &[&str] = &["layout.template.delete"];
+const UNDOABLE: &[&str] = &["layout.template.delete", "host.remove"];
 
 /// Whether an `actions.search` reply lists `edit.undo`: the service keeps the edit history that
 /// brings a deletion back. An older service does not, so nothing there may skip the question.
@@ -81,11 +81,23 @@ impl App {
         let Some(subject) = self.highlighted_subject() else {
             return;
         };
-        let asked = json!({"row": subject.kind, "context": self.palette_scope(), "limit": 20});
-        let Ok(reply) = self.rt.call("actions.search", asked) else {
-            return;
+        let menu = if subject.kind == "closed" {
+            let row = self
+                .filtered
+                .get(self.selected)
+                .cloned()
+                .unwrap_or_default();
+            crate::app::panel_ctl::row_menu::closed_menu(subject, &row)
+        } else {
+            let asked = json!({"row": subject.kind, "context": self.palette_scope(), "limit": 20});
+            let Ok(reply) = self.rt.call("actions.search", asked) else {
+                return;
+            };
+            let mut menu = row_actions::Menu::from_reply(subject, &reply);
+            self.add_window_items(&mut menu);
+            crate::app::panel_ctl::row_menu::add_layout_items(&mut menu);
+            menu
         };
-        let menu = row_actions::Menu::from_reply(subject, &reply);
         if menu.items.is_empty() {
             return;
         }
@@ -101,7 +113,7 @@ impl App {
     }
 
     /// Asks the service once whether it lists `edit.undo` (an older one does not).
-    fn service_keeps_undo(&self) -> bool {
+    pub(in crate::app) fn service_keeps_undo(&self) -> bool {
         self.rt
             .call(
                 "actions.search",
@@ -116,6 +128,17 @@ impl App {
         let Some(item) = menu.item(option) else {
             return;
         };
+        if item.action.starts_with("window:") {
+            let item = item.clone();
+            self.run_named_window_item(&menu.subject, &item);
+            return;
+        }
+        if let Some(own) = item.own {
+            self.pick = None;
+            self.set_overlay(Overlay::None);
+            self.run_window_item(&menu.subject, own);
+            return;
+        }
         if menu.subject.kind == "host"
             && crate::app::cx::panel::runs_on_host(&item.action)
             && !crate::app::cx::panel::settle(self, &menu.subject.id)
@@ -136,16 +159,50 @@ impl App {
         self.pick = None;
         self.row_item_words = Some((item.action.clone(), item.title.clone()));
         let row = item.form_row();
+        // The agents a form can name are read now: a window whose palette was never opened has
+        // none yet.
+        if menu.subject.kind == "agent" {
+            self.read_palette_agents();
+            // A task is passed to another agent: with none running, say so instead of offering a
+            // list that holds only this agent.
+            if item.action == "agent.handover"
+                && !self
+                    .palette_agents
+                    .iter()
+                    .any(|a| a["agent"].as_str().is_some_and(|n| n != menu.subject.id))
+            {
+                self.set_overlay(Overlay::None);
+                self.failed(
+                    "Couldn\u{2019}t pass this task",
+                    "No other agent is running to pass it to.",
+                );
+                return;
+            }
+        }
         let mut context = self.form_context();
         if menu.subject.kind == "pane" && context.pane.as_deref() != Some(menu.subject.id.as_str())
         {
             // The visible folder belongs to the focused pane. Let Core default to the target's.
             context.cwd = None;
         }
+        // The kinds of agent a recovery choice can name are read here, as the palette's own form
+        // reads them, so the choice is offered, not typed.
+        if item.action == "resume.recovery" {
+            let kinds = self
+                .rt
+                .call("agent.presets", json!({}))
+                .unwrap_or(Value::Null);
+            form_build::choices::fill(&json!({"kinds": kinds}), &mut context);
+        }
         let mut form = form_build::generic(&row, &context);
         // What Core can put back (`edit.undo`) does not ask: the notice offers Undo. Everything
         // else that destroys asks first, as before.
-        let undoable = UNDOABLE.contains(&item.action.as_str()) && self.service_keeps_undo();
+        // A host removal that ends something Undo cannot bring back keeps its question.
+        let ends_something = item.action == "host.remove"
+            && !crate::app::cx::panel::removal_ends(self, &menu.subject.id).is_empty();
+        let undoable = UNDOABLE.contains(&item.action.as_str())
+            && !ends_something
+            && self.service_keeps_undo();
         form.confirm = !undoable && (item.destructive || form_build::asks_confirmation(&row));
         if form.fields.is_empty() && form.blocked.is_none() {
             self.run_form(form);

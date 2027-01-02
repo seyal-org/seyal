@@ -96,7 +96,7 @@ fn a_refused_or_invalid_edit_stops_it_and_keeps_the_field() {
                 ran.iter().all(|n| n == "host.edit"),
                 "{field:?} {how}: {ran:?}"
             );
-            assert_eq!(app.overlay, Overlay::ConnectionsView, "{how}");
+            assert!(app.connections_front(), "{how}");
             assert_eq!(app.cx.panel.stop, Stop::Field(field), "{how}");
             assert!(app.cx.panel.drafts.of_host("h1"), "{how}");
         }
@@ -109,13 +109,13 @@ fn a_refused_edit_stops_a_connect_from_quick_connect_too() {
     let mut app = on(stub(), "h1");
     retype(&mut app, Field::Port, "70000");
     named(&mut app, NamedKey::Tab);
-    app.cx_close();
+    app.cx_reset_for_test();
     crate::app::cx::quick::open_host_in_tab(&mut app, "h1");
     assert!(
         order(&app).iter().all(|n| n == "host.edit"),
         "{:?}",
         order(&app)
     );
-    assert_eq!(app.overlay, Overlay::ConnectionsView);
+    assert!(app.connections_front());
     assert_eq!(app.cx.panel.stop, Stop::Field(Field::Port));
 }

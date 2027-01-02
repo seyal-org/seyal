@@ -5,7 +5,8 @@ use serde_json::{Value, json};
 use seyal_core::runtime::Runtime;
 use winit::keyboard::{ModifiersState, NamedKey};
 
-use super::{App, Card, Ctl, Overlay, rect_of};
+use super::{App, Card, Ctl, rect_of};
+use crate::app::Overlay;
 use crate::app::cx::Show;
 use crate::app::cx::view::tests::{
     Stub, app_at, fleet_hosts, host, launched, manage, named, opened_with, press_key, primary_mod,
@@ -172,7 +173,7 @@ fn an_invalid_port_is_never_saved_even_after_esc() {
     assert!(acted(&app).is_empty());
     named(&mut app, NamedKey::Escape);
     assert!(!says(&app, "Group, key, jump host and more"), "form left");
-    assert_eq!(app.overlay, Overlay::ConnectionsView);
+    assert!(app.connections_front());
     app.cx_show(Show {
         new_host: true,
         refused: None,
@@ -192,7 +193,7 @@ fn save_contacts_nothing() {
     let mut app = typed(stub, "web.example.com");
     press(&mut app, Ctl::Save);
     assert_eq!(acted(&app), ["host.add"]);
-    assert_eq!(app.overlay, Overlay::ConnectionsView);
+    assert!(app.connections_front());
     assert_eq!(app.cx_selected_host().as_deref(), Some("h9"));
     assert!(!says(&app, "Group, key, jump host and more"), "form gone");
 }
@@ -233,7 +234,7 @@ fn cores_refusal_keeps_the_form() {
 #[test]
 fn a_new_host_draft_survives_closing_the_view() {
     let mut app = typed(stub(), "web.example.com");
-    app.cx_close();
+    app.cx_reset_for_test();
     assert_eq!(app.overlay, Overlay::None);
     app.cx_show(Show {
         new_host: true,
@@ -263,7 +264,7 @@ fn reopening_new_host_keeps_draft_values_but_discards_their_undo_history() {
     app.cx_text("primary");
     app.cx_text(" host");
     assert!(says(&app, "primary host"));
-    app.cx_close();
+    app.cx_reset_for_test();
     app.cx_show(Show {
         new_host: true,
         refused: None,
@@ -587,7 +588,7 @@ fn a_card_over_the_view_takes_the_right_press_too() {
     assert!(!says(&app, "Remove from Favorites"));
     named(&mut app, NamedKey::Escape);
     assert!(!says(&app, "Test Connection: orders-db"));
-    assert_eq!(app.overlay, Overlay::ConnectionsView, "one step back");
+    assert!(app.connections_front(), "one step back");
 }
 
 fn dry_run() -> Value {
@@ -681,7 +682,7 @@ fn save_these_hosts_opens_the_import_page() {
     assert!(says(&app, "Save hosts from your SSH config"));
     named(&mut app, NamedKey::Escape);
     assert!(!says(&app, "Save hosts from your SSH config"));
-    assert_eq!(app.overlay, Overlay::ConnectionsView);
+    assert!(app.connections_front());
 }
 
 #[test]

@@ -228,7 +228,7 @@ fn every_editing_command_edits_the_box_and_nothing_else() {
                         assert_eq!(RealClipboard::peek(), Some(selected), "{what}");
                     }
                     assert_eq!(outside(&app), before, "{what}");
-                    assert!(app.overlay == Overlay::None || app.overlay == Overlay::ReviewView);
+                    assert!(app.overlay == Overlay::None);
                 }
             }
         }
@@ -580,7 +580,7 @@ fn the_sheet_has_the_keys_and_the_pointer_while_it_is_up() {
             false,
         );
         assert!(app.panels.review.sheet.is_none());
-        assert_eq!(app.overlay == Overlay::ReviewView, view);
+        assert_eq!(app.review_front(), view);
         // A press outside closes it and does nothing else.
         app.open_send_sheet(&json!([]));
         app.pointer = (2.0, 2.0);

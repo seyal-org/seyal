@@ -6,7 +6,7 @@ use super::super::super::panels::review_view::{self as view, Row, ViewHit, ViewL
 use super::super::super::panels::{
     DiffKind, ReviewDragBefore, ReviewDragOrigin, review_hunk_rows, review_marks, review_target,
 };
-use super::super::super::{Rect, TITLE_HEIGHT, UiScene};
+use super::super::super::{Rect, UiScene};
 use super::*;
 use winit::event::MouseScrollDelta;
 
@@ -14,12 +14,14 @@ use winit::event::MouseScrollDelta;
 const WHEEL_LINE: f32 = 20.0;
 
 impl App {
-    /// Everything right of the sidebar and under the title bar: the view covers the right panel.
+    /// Everything right of the sidebar, as high as the panes reach: the page covers the right panel.
     pub(in crate::app) fn review_region(&self) -> Rect {
         let geometry = self.geometry();
         let [_, _, width, height] = geometry.viewport;
         let left = geometry.left_panel.map_or(0.0, |r| r[0] + r[2]);
-        let top = TITLE_HEIGHT.min(height);
+        // As far up as the panes reach: under the title bar, or the whole height when the sidebar
+        // holds the window controls.
+        let top = geometry.workspace[1].min(height);
         [left, top, (width - left).max(0.0), height - top]
     }
 
@@ -359,10 +361,9 @@ impl App {
         self.panels.review.status = None;
         let visible = self.review_view_layout().visible() as isize;
         match key {
+            // Esc ends a selection; it never closes the tab.
             WinitKey::Named(NamedKey::Escape) => {
-                if self.panels.review.view.anchor.take().is_none() {
-                    self.cx_close();
-                }
+                self.panels.review.view.anchor = None;
             }
             WinitKey::Named(NamedKey::ArrowDown) => self.view_move(true),
             WinitKey::Named(NamedKey::ArrowUp) => self.view_move(false),
@@ -472,7 +473,6 @@ impl App {
         }
         self.panels.review.status = None;
         match hit {
-            ViewHit::Close => self.cx_close(),
             ViewHit::Send => self.review_send(),
             ViewHit::Unified => self.view_mode(false),
             ViewHit::Split => self.view_mode(true),

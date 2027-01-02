@@ -71,7 +71,7 @@ fn has_reference(source: &str, prompts: &BTreeMap<&str, &Prompt>) -> bool {
         .any(|(at, _)| reference(source, at, prompts).is_some())
 }
 
-fn quoted(value: &str, shell: Shell) -> String {
+pub(super) fn quoted(value: &str, shell: Shell) -> String {
     let mut out = String::from("'");
     for c in value.chars() {
         match (shell, c) {

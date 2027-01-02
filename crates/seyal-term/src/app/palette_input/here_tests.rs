@@ -183,8 +183,7 @@ fn a_server_pane_that_is_not_a_saved_host_keeps_only_what_needs_no_host() {
 #[test]
 fn the_connections_page_has_its_commands_and_a_selected_host_fills_the_rest() {
     let mut app = opened_in(|_| {});
-    app.set_overlay(Overlay::ConnectionsView);
-    app.cx_keep_under();
+    app.show_connections_for_test();
     app.set_overlay(Overlay::Palette);
     app.refilter_now();
     app.settle_palette();
@@ -238,7 +237,6 @@ fn connections_with_a_selected_host_names_it_and_fills_its_commands() {
         text: None,
         refused: None,
     });
-    app.cx_keep_under();
     app.set_overlay(Overlay::Palette);
     assert_eq!(app.cx_selected_host().as_deref(), Some(id.as_str()));
     app.refilter_now();
@@ -350,7 +348,6 @@ fn connections_app(with_host: bool) -> App {
         text: None,
         refused: None,
     });
-    app.cx_keep_under();
     app.set_overlay(Overlay::Palette);
     app
 }

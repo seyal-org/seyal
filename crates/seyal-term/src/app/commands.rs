@@ -5,6 +5,8 @@ use serde_json::json;
 thread_local! {
     /// The actions this thread's window launched, for tests that Return never acts at once.
     pub(in crate::app) static LAUNCHED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The actions Core refused this window's call for, with the code (tests only).
+    pub(in crate::app) static REFUSED: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 impl App {
@@ -17,7 +19,12 @@ impl App {
     pub(in crate::app) fn launch_asked(&mut self, name: String, params: Value, asked: Value) {
         #[cfg(test)]
         LAUNCHED.with(|log| log.borrow_mut().push(name.clone()));
+        // The page leaves for what this window launched to show; a pane action is refused.
+        if self.page_refuses(&name, &params) {
+            return;
+        }
         if self.cx_action(&name, &params)
+            || self.window_tab_action(&name, &params)
             || self.review_action(&name, &params)
             || self.place_action(&name, &params)
         {

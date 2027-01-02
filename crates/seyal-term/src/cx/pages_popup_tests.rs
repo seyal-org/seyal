@@ -14,7 +14,7 @@ fn open() -> App {
         .map(|i| host(&format!("h{i}"), &format!("box-{i:02}"), "disconnected", 0))
         .collect();
     let mut app = app_with(stub().with("host.list", json!(hosts)));
-    app.overlay = crate::app::Overlay::ConnectionsView;
+    app.show_connections_for_test();
     app.cx.view.page = Page::Forwards;
     let lines = page(&mut app, Page::Forwards);
     press(&mut app, &lines, "Server");

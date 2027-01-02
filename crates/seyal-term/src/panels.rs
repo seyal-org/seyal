@@ -30,7 +30,9 @@ pub(super) use right::{
 pub(super) use right::{local_time, story};
 #[path = "panels/sidebar_layout.rs"]
 mod sidebar_layout;
-pub(super) use navigator::{NavigatorRow, TreeDepth, navigator_rows};
+#[cfg(test)]
+pub(super) use navigator::navigator_rows;
+pub(super) use navigator::{NavigatorRow, TreeDepth, navigator_rows_with};
 #[cfg(test)]
 use sidebar_layout::sidebar_layout;
 #[cfg(test)]
@@ -57,7 +59,7 @@ pub(super) use agents::{
 };
 #[cfg(test)]
 #[path = "panels/tests.rs"]
-mod tests;
+pub(in crate::app) mod tests;
 #[cfg(test)]
 pub(in crate::app) use self::bell::Tile;
 #[cfg(test)]
@@ -593,6 +595,14 @@ pub(super) enum SidebarMenuAction {
     /// Opens Changes for the agent: its home repository, then the others it entered.
     ShowAgentChanges,
     ShowAgentRun,
+    /// The menus' items that are Core's own (`resume.recovery`, `agent.focus`, `agent.close`):
+    /// the same ones ⌘K lists (`panel_ctl/row_menu.rs`).
+    ConfigureRecovery,
+    GoToAgent,
+    StopAgent,
+    PassToAgent,
+    RenameAgent,
+    InterruptAgent,
     /// Copies a file from the pane's saved host (`host.copy_from`, CONN-013).
     DownloadFromHost,
     /// Clears the pane's failed, exited or finished status (`inbox.dismiss`).
@@ -661,6 +671,12 @@ impl SidebarMenuAction {
             Self::OpenOutput => "Open Command Output",
             Self::ShowAgentChanges => "Show Changes",
             Self::ShowAgentRun => "Open Run Details",
+            Self::ConfigureRecovery => "Configure Recovery",
+            Self::GoToAgent => "Go to Agent",
+            Self::StopAgent => "Stop Agent",
+            Self::PassToAgent => "Pass to Another Agent\u{2026}",
+            Self::RenameAgent => "Rename Agent\u{2026}",
+            Self::InterruptAgent => "Interrupt",
             Self::DownloadFromHost => "Download from Host…",
             Self::ClearStatus => "Clear Status",
             Self::SnoozeStatus => "Snooze Status",
@@ -694,12 +710,17 @@ impl SidebarMenuAction {
             | Self::DownloadFromHost
             | Self::NewTab
             | Self::ShowAgentChanges
-            | Self::ShowAgentRun => 0,
+            | Self::ShowAgentRun
+            | Self::ConfigureRecovery
+            | Self::GoToAgent
+            | Self::PassToAgent
+            | Self::RenameAgent => 0,
+            Self::InterruptAgent => 1,
             Self::ClearStatus | Self::SnoozeStatus | Self::RestoreStatus | Self::ClearObjective => {
                 2
             }
             Self::SplitPaneRight | Self::SplitPaneDown | Self::ZoomPane => 1,
-            Self::CloseTab | Self::CloseOtherTabs | Self::ClosePane => 3,
+            Self::CloseTab | Self::CloseOtherTabs | Self::ClosePane | Self::StopAgent => 3,
             Self::MoveTabsToTitleBar
             | Self::MoveTabsToSidebar
             | Self::CollapseToRail
@@ -710,7 +731,7 @@ impl SidebarMenuAction {
     pub(super) fn destructive(self) -> bool {
         matches!(
             self,
-            Self::CloseWorkspace | Self::CloseTab | Self::ClosePane
+            Self::CloseWorkspace | Self::CloseTab | Self::ClosePane | Self::StopAgent
         )
     }
 

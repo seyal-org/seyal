@@ -9,7 +9,7 @@
 //! interpreted (`output_doc`).
 //!
 //! The model (`output_doc`) and the drawing (`output_view_draw`) need only a rectangle; where the
-//! view lives is decided by the few `Overlay::OutputView` lines in `cx/mod.rs`.
+//! view lives is decided by the arms of `output_front()` in `cx/mod.rs`.
 
 use super::command_results::{Copied, Item, Part, copied_notice, read_all, time_text};
 use super::field_editor::LineKey;
@@ -21,7 +21,6 @@ use std::sync::Mutex;
 use winit::event::MouseScrollDelta;
 
 pub(super) const A11Y_OUTPUT: u64 = 0x7805_0000;
-pub(super) const A11Y_CLOSE: u64 = A11Y_OUTPUT + 1;
 pub(super) const A11Y_COPY: u64 = A11Y_OUTPUT + 2;
 pub(super) const A11Y_FIND: u64 = A11Y_OUTPUT + 3;
 pub(super) const A11Y_HEADER: u64 = A11Y_OUTPUT + 4;
@@ -111,7 +110,6 @@ pub(super) struct OutputView {
 pub(super) struct Geo {
     pub rect: Rect,
     pub header: Rect,
-    pub close: Rect,
     pub copy: Rect,
     pub find_button: Rect,
     pub find_bar: Option<Rect>,
@@ -140,8 +138,7 @@ pub(super) fn geo(
     let head_h = if notice { 88.0 } else { 52.0 };
     let buttons_w: f32 = if compact { 242.0 } else { 290.0 };
     let by = rect[1] + 14.0;
-    let close = [rect[0] + rect[2] - PAD - 64.0, by, 64.0, 26.0];
-    let copy = [close[0] - 6.0 - 128.0, by, 128.0, 26.0];
+    let copy = [rect[0] + rect[2] - PAD - 128.0, by, 128.0, 26.0];
     let find_w = if compact { 26.0 } else { 64.0 };
     let find_button = [copy[0] - 6.0 - find_w, by, find_w, 26.0];
     let header = [
@@ -166,7 +163,6 @@ pub(super) fn geo(
     Geo {
         rect,
         header,
-        close,
         copy,
         find_button,
         find_bar,
@@ -422,8 +418,8 @@ impl App {
         }
         self.commands.menu = None;
         self.commands.output = Some(view);
-        self.set_overlay(Overlay::OutputView);
-        self.announce("Output view open. Press Escape to close".to_owned());
+        self.show_window_tab(super::window_tabs::WindowTabKind::Output);
+        self.announce("Output tab open".to_owned());
         self.force_dirty = true;
     }
 
@@ -525,12 +521,6 @@ impl App {
         self.force_dirty = true;
     }
 
-    pub(super) fn output_close(&mut self) {
-        self.commands.output = None;
-        self.set_overlay(Overlay::None);
-        self.force_dirty = true;
-    }
-
     fn output_fit(&self, view: &OutputView) -> Geo {
         let geo = self.output_geo(view);
         view.refit(geo.cols, geo.rows);
@@ -568,7 +558,6 @@ impl App {
     /// A key while the view is up. True: it was the view's (every key is).
     pub(super) fn output_view_key(&mut self, key: &WinitKey, text: Option<&str>) -> bool {
         let Some(mut view) = self.commands.output.take() else {
-            self.set_overlay(Overlay::None);
             return true;
         };
         let geo = self.output_fit(&view);
@@ -578,16 +567,10 @@ impl App {
             self.modifiers.control_key()
         };
         let shift = self.modifiers.shift_key();
-        let mut close = false;
         let mut copy = None;
         match key {
-            WinitKey::Named(NamedKey::Escape) => {
-                if view.find.is_some() {
-                    view.find = None;
-                } else {
-                    close = true;
-                }
-            }
+            // Esc closes the find bar; it never closes a tab.
+            WinitKey::Named(NamedKey::Escape) => view.find = None,
             WinitKey::Character(c) if primary => match c.to_lowercase().as_str() {
                 "f" => {
                     if view.find.is_none() {
@@ -597,7 +580,6 @@ impl App {
                 "g" => view.step(shift),
                 "a" => view.select_all(),
                 "c" => copy = Some(false),
-                "w" => close = true,
                 _ => {}
             },
             WinitKey::Named(NamedKey::Enter) if view.find.is_some() => view.step(shift),
@@ -610,12 +592,7 @@ impl App {
             _ if view.find.is_some() && !primary => self.output_find_edit(&mut view, key, text),
             _ => {}
         }
-        if !close {
-            self.commands.output = Some(view);
-        }
-        if close {
-            self.output_close();
-        }
+        self.commands.output = Some(view);
         if let Some(all) = copy {
             self.output_copy(all);
         }
@@ -687,7 +664,7 @@ impl App {
     }
 
     /// A press while the view is up. False when it is outside the view (the sidebar, the title
-    /// bar), which closes it and goes on as usual.
+    /// bar), which goes on as usual.
     pub(super) fn output_view_press(&mut self) -> bool {
         let point = self.logical_pointer();
         let Some(mut view) = self.commands.output.take() else {
@@ -695,14 +672,11 @@ impl App {
         };
         let geo = self.output_fit(&view);
         if !contains(geo.rect, point) {
-            self.output_close();
+            self.commands.output = Some(view);
             return false;
         }
-        let mut close = false;
         let mut copy = None;
-        if contains(geo.close, point) {
-            close = true;
-        } else if contains(geo.copy, point) {
+        if contains(geo.copy, point) {
             copy = Some(!view.has_selection());
         } else if contains(geo.find_button, point) {
             if view.find.is_none() {
@@ -718,18 +692,22 @@ impl App {
             view.sel = pos.map(|p| (p, p));
             view.drag = pos.map(|_| Drag::Text);
         }
-        if !close {
-            self.commands.output = Some(view);
-        }
-        if close {
-            self.output_close();
-        }
+        self.commands.output = Some(view);
         if let Some(all) = copy {
             self.output_copy(all);
         }
         self.force_dirty = true;
         self.sync();
         true
+    }
+
+    /// A drag that began in the page is held: the moves and the release are the page's wherever
+    /// the pointer is, also outside the window.
+    pub(super) fn output_dragging(&self) -> bool {
+        self.commands
+            .output
+            .as_ref()
+            .is_some_and(|view| view.drag.is_some())
     }
 
     /// The pointer moved: a drag goes on, a cursor shows.
@@ -790,7 +768,6 @@ impl App {
 
     pub(super) fn output_view_accessible_click(&mut self, node: u64) {
         match node {
-            A11Y_CLOSE => self.output_close(),
             A11Y_COPY => {
                 let none = self
                     .commands
@@ -835,7 +812,7 @@ impl App {
             view.beginning_gone = step["beginning_gone"].as_bool().unwrap_or(false);
             view.body = Body::Ready(Doc::new(text));
             self.commands.output = Some(view);
-            self.set_overlay(Overlay::OutputView);
+            self.show_window_tab(super::window_tabs::WindowTabKind::Output);
         }
         if self.commands.output.is_none() {
             self.open_chosen_output();

@@ -408,7 +408,7 @@ fn view_app(diff: &str) -> App {
     commented(&mut app);
     app.panels.keyboard_focus = true;
     app.review_open_view();
-    assert!(app.overlay == Overlay::ReviewView);
+    assert!(app.review_front());
     app
 }
 
@@ -511,7 +511,7 @@ fn escape_and_a_file_step_end_a_drag_in_the_wide_view_and_the_edge_scrolls_it() 
     down(&mut app, a);
     move_to(&mut app, b);
     key(&mut app, NamedKey::Escape);
-    assert!(app.panels.review.drag.is_none() && app.overlay == Overlay::ReviewView);
+    assert!(app.panels.review.drag.is_none() && app.review_front());
     assert_eq!(
         (app.panels.review.view.anchor, app.panels.review.view.cursor),
         before

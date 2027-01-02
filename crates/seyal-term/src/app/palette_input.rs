@@ -17,6 +17,14 @@ mod menus_tests;
 mod forms_audit_tests;
 
 #[cfg(test)]
+#[path = "palette_input/row_entries_tests.rs"]
+mod row_entries_tests;
+
+#[cfg(test)]
+#[path = "palette_input/list_states_tests.rs"]
+mod list_states_tests;
+
+#[cfg(test)]
 #[path = "palette_input/back_tests.rs"]
 mod back_tests;
 
@@ -57,13 +65,15 @@ impl App {
     /// The thing each reference parameter means right now, for context-dependent availability.
     pub(super) fn palette_scope(&self) -> Value {
         let mut context = serde_json::Map::new();
+        // A window tab in front has no pane, tab or session a command could mean.
+        let page = self.window_tab_front();
         for (key, value) in [
             ("pane", self.focused.as_str()),
             ("tab", self.tab.as_str()),
             ("workspace", self.workspace.as_str()),
             ("session", self.active_session().unwrap_or("")),
         ] {
-            if !value.is_empty() {
+            if !value.is_empty() && !(page && key != "workspace") {
                 context.insert(key.into(), json!(value));
             }
         }
@@ -73,7 +83,7 @@ impl App {
     /// Where the person is, for the rows that fit it (`palette_here`).
     fn palette_place(&self) -> palette_here::Place {
         use palette_here::Place;
-        if self.cx_is_under() {
+        if self.cx_is_under() && self.connections_front() {
             return Place::Connections;
         }
         let Some(row) = self.panels.pane_metadata(&self.focused) else {
@@ -106,7 +116,7 @@ impl App {
                 .find(|host| host.id == id)
                 .map(|host| panels::plain(&host.label, 40))
         };
-        if self.cx_is_under() {
+        if self.cx_is_under() && self.connections_front() {
             if let Some(id) = self.cx_selected_host() {
                 target.host_label = label_of(&id);
                 target.host_id = Some(id);
@@ -721,7 +731,8 @@ impl App {
                 .unwrap_or_else(|| fallback.to_owned())
         };
         let mut ctx = Context::default();
-        let focused = (!self.focused.is_empty()).then(|| self.focused.clone());
+        let focused =
+            (!self.focused.is_empty() && !self.window_tab_front()).then(|| self.focused.clone());
         // The folder the pane's shell is in now (as the sidebar shows it), else the layout's.
         ctx.cwd = focused.as_deref().and_then(|id| {
             self.panels
@@ -730,7 +741,7 @@ impl App {
                 .or_else(|| find(id).and_then(|p| p["cwd"].as_str().map(str::to_owned)))
         });
         ctx.pane = focused;
-        ctx.tab = (!self.tab.is_empty()).then(|| self.tab.clone());
+        ctx.tab = (!self.tab.is_empty() && !self.window_tab_front()).then(|| self.tab.clone());
         ctx.workspace = (!self.workspace.is_empty()).then(|| self.workspace.clone());
         ctx.session = self.active_session().map(str::to_owned);
         let agents = &self.palette_agents;
@@ -740,7 +751,12 @@ impl App {
             }
         }
         ctx.agent = self.agent_status.get(&self.focused).map(|a| a.0.clone());
-        for view in &self.views {
+        let shown: &[PaneView] = if self.window_tab_front() {
+            &[]
+        } else {
+            &self.views
+        };
+        for view in shown {
             let pane = find(&view.pane).unwrap_or(Value::Null);
             ctx.panes.push(Choice::new(
                 view.pane.clone(),
@@ -826,6 +842,8 @@ impl App {
             return;
         };
         if row["kind"] == "pane" {
+            // Going to a pane shows it: a window tab in front makes way.
+            self.leave_window_tab();
             if let Some(workspace) = row["workspace"].as_str() {
                 let _ = self
                     .rt
@@ -846,6 +864,14 @@ impl App {
             return;
         }
         if row["palette_destination"].is_string() {
+            match row["leads_to"].as_str() {
+                Some("shortcuts") => {
+                    self.set_overlay(Overlay::None);
+                    return self.open_settings_page("shortcuts");
+                }
+                Some(action) => return self.open_palette_for(action),
+                None => {}
+            }
             if let Some(title) = row["title"].as_str() {
                 return self.open_settings(Some(title.trim_end_matches('…')));
             }
@@ -911,6 +937,11 @@ impl App {
             self.confirm("That pane is no longer open.");
             return;
         }
+        // Choose Layout and Move Pane are about the panes of a tab: a window tab has none.
+        if self.window_tab_front() && matches!(name.as_str(), layout_picker::ACTION | "pane.move") {
+            self.set_overlay(Overlay::None);
+            return self.refused_in_page();
+        }
         match name.as_str() {
             pick::recently_closed::LIST => return self.request_recently_closed(from_list),
             pick::recently_closed::REOPEN_LAST => return self.reopen_last_closed(),
@@ -968,6 +999,9 @@ impl App {
             self.set_overlay(Overlay::None);
             let method = run["action"].as_str().unwrap_or("").to_owned();
             if method == move_flow::TAB_ROW_ACTION {
+                if self.window_tab_front() {
+                    return;
+                }
                 return self.open_move_picker(move_pick::Source::Tab(self.tab.clone()));
             }
             if self.review_action(&method, &run["params"]) {
@@ -996,7 +1030,7 @@ impl App {
                 | "theme.apply"
                 | "buffer.paste"
                 | "settings.set"
-        );
+        ) || form_build::choices::reads_choices(&name);
         if !(need_presets
             || need_args
             || need_agents
@@ -1014,6 +1048,7 @@ impl App {
         let (tx, proxy) = (self.prep_tx.clone(), self.proxy.clone());
         let ask = name.clone();
         let known_layout = names_a_layout(&row["args"]);
+        let folder = self.form_context().cwd;
         let job = move |worker: &mut super::dispatch::ServiceWorker| {
             let mut out = json!({});
             if need_args {
@@ -1028,7 +1063,13 @@ impl App {
             let found = need_args
                 && Self::row_in_search(&out["search"], &ask)
                     .is_some_and(|r| names_a_layout(&r["args"]));
-            super::palette_pick::fetch_choices(worker, &ask, known_layout || found, &mut out);
+            super::palette_pick::fetch_choices(
+                worker,
+                &ask,
+                known_layout || found,
+                folder.as_deref(),
+                &mut out,
+            );
             if need_presets {
                 out["presets"] = worker
                     .call("agent.presets", json!({}))
@@ -1080,246 +1121,6 @@ impl App {
             // No worker could be had: the form opens without the extras rather than not at all.
             self.finish_palette_action(name, row.clone(), from_list, Value::Null);
         }
-    }
-
-    /// Turns the handoff form into a review card; no target-folder write occurs in this client.
-    pub(super) fn review_handover(&mut self, form: &form::Form) {
-        let values = form.values();
-        let kind = values
-            .get("kind")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
-        let cwd = values
-            .get("cwd")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
-        let task = values.get("task").and_then(Value::as_str).unwrap_or("");
-        let notes = values.get("notes").and_then(Value::as_str).unwrap_or("");
-        if task.len() > 4096 || notes.len() > 4096 {
-            self.failed(
-                "Couldn’t review hand-off",
-                "The brief and selected content must each be at most 4096 UTF-8 bytes.",
-            );
-            return;
-        }
-        let task = form::clean_multiline(task);
-        let notes = form::clean_multiline(notes);
-        if kind.is_empty() || cwd.is_empty() || task.trim().is_empty() {
-            return;
-        }
-        let from = form
-            .preset
-            .get("from")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
-        let mut params =
-            json!({"from":from,"new":{"kind":kind,"placement":"tab","cwd":cwd},"task":task});
-        if !notes.trim().is_empty() {
-            params["context"] = json!({"notes":notes});
-        }
-        let Some(preview_id) = form.preset.get("preview_id").and_then(Value::as_str) else {
-            self.failed(
-                "Couldn’t review hand-off",
-                "The reply preview expired. Open the form again.",
-            );
-            return;
-        };
-        let mut preview_params = params.clone();
-        preview_params["preview_id"] = json!(preview_id);
-        let preview = self.call("agent.handover.preview", preview_params);
-        if preview["bound"] != true {
-            self.failed(
-                "Couldn’t review hand-off",
-                "The source or destination changed. Open the form again.",
-            );
-            return;
-        }
-        let canonical_cwd = preview["cwd"].as_str().unwrap_or(&cwd).to_owned();
-        params["new"]["cwd"] = json!(canonical_cwd);
-        params["preview_id"] = json!(preview_id);
-        let clean_task = task.clone();
-        let clean_notes = notes.clone();
-        let mut rows = vec![
-            ("Folder".into(), canonical_cwd.clone()),
-            ("Agent kind".into(), kind.clone()),
-            ("Task brief".into(), clean_task),
-        ];
-        let reply_source = form
-            .preset
-            .get("reply_source")
-            .and_then(Value::as_str)
-            .unwrap_or("unavailable");
-        let generation = form
-            .preset
-            .get("submission_generation")
-            .and_then(Value::as_u64);
-        let reply_task = form
-            .preset
-            .get("reply_task")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        rows.push((
-            "Reply source".into(),
-            match generation {
-                Some(g) if reply_source != "unavailable" => {
-                    format!(
-                        "{} · generation {g} · {reply_task}",
-                        handoff_source_label(reply_source)
-                    )
-                }
-                _ => "Unavailable; brief entered by you".into(),
-            },
-        ));
-        rows.push((
-            "Selected content".into(),
-            if clean_notes.is_empty() {
-                "None".into()
-            } else {
-                clean_notes
-            },
-        ));
-        rows.push((
-            "Scope".into(),
-            "Only the reviewed brief and notes are sent.".into(),
-        ));
-        self.form = None;
-        self.confirm = Some(super::confirm::Confirm {
-            title: "Pass this task to another folder?".into(),
-            subject: canonical_cwd,
-            detail:
-                "Review the destination, kind, brief and selected content before creating the task."
-                    .into(),
-            agents: None,
-            action: "agent.handover".into(),
-            params,
-            label: "Hand Off".into(),
-            focus: 0,
-            remember: None,
-            dont_ask: false,
-            confirm_value: None,
-            rich: Some(super::confirm::Rich {
-                lead: "Start a new agent in this folder.".into(),
-                rows: Vec::new(),
-                note: None,
-                typed: None,
-                review: Some(super::confirm::ReviewBody {
-                    sections: rows,
-                    scroll: 0,
-                }),
-            }),
-        });
-        self.set_overlay(Overlay::Confirm);
-    }
-
-    /// Opens a bounded, person-editable brief from an exact qualified settled reply.
-    pub(super) fn open_cross_folder_handoff(&mut self, from: &str, pane: &str) {
-        let answer = self.call("agent.get", json!({"agent":from}));
-        let session = answer["session"].as_str().unwrap_or("");
-        let run_id = answer["run_id"].as_str().unwrap_or("");
-        if answer["agent"] != from
-            || answer["pane"] != pane
-            || session.is_empty()
-            || run_id.is_empty()
-        {
-            self.failed(
-                "Couldn’t pass the task on",
-                "The source pane changed. Open the form again.",
-            );
-            return;
-        }
-        let preview = self.call(
-            "agent.handover.preview",
-            json!({"agent":from,"pane":pane,"session":session,"run_id":run_id}),
-        );
-        if preview["preview_id"].as_str().is_none() {
-            self.failed(
-                "Couldn’t pass the task on",
-                "A person with full local access must open this hand-off preview.",
-            );
-            return;
-        }
-        let reply = preview["reply"].as_str().unwrap_or("");
-        let presets = self.call("agent.presets", json!({}));
-        let choices = presets
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|preset| {
-                let kind = preset["kind"].as_str()?;
-                let mut choice = form::Choice::new(kind, kind);
-                choice.disabled = preset["installed"] != true;
-                Some(choice)
-            })
-            .collect::<Vec<_>>();
-        if choices.is_empty() {
-            self.failed("Couldn’t pass the task on", "No agent kinds are available.");
-            return;
-        }
-        let mut agent = form::Field::new("kind", "Agent kind", form::Control::Pick(choices));
-        agent.help = Some("Uses the enabled agent profile for this kind.".into());
-        let mut folder = form::Field::new("cwd", "Destination folder", form::Control::Folder);
-        folder.optional = false;
-        folder.placeholder = Some("Choose the other folder".into());
-        folder.help = Some(
-            "The receiving agent runs in this folder; nothing is written here by the form.".into(),
-        );
-        let mut task = form::Field::new(
-            "task",
-            "Brief",
-            form::Control::Multiline {
-                max_bytes: 4096,
-                rows: 3,
-            },
-        );
-        let qualified = preview["availability"] == "qualified";
-        task.text = if qualified {
-            form::clean_multiline(reply)
-        } else {
-            String::new()
-        };
-        task.help = Some(if qualified {
-            format!(
-                "Prefilled from the qualified settled {} reply, limited to 4096 UTF-8 bytes. Edit before sending.",
-                handoff_source_label(preview["reply_source"].as_str().unwrap_or("agent"))
-            )
-        } else {
-            "No qualified settled reply is available. Enter a brief to continue.".into()
-        });
-        let mut notes = form::Field::new(
-            "notes",
-            "Selected content",
-            form::Control::Multiline {
-                max_bytes: 4096,
-                rows: 3,
-            },
-        );
-        notes.optional = true;
-        notes.help = Some(
-            "Optional. Only content entered here is attached, bounded to 4096 UTF-8 bytes.".into(),
-        );
-        let mut form = form::Form::new(
-            "agent.handover",
-            "Pass This Task to Another Agent…",
-            "Review Handoff",
-            vec![agent, folder, task, notes],
-        );
-        form.kind = form::Kind::Handover;
-        form.preset.insert("from".into(), json!(from));
-        form.preset
-            .insert("preview_id".into(), preview["preview_id"].clone());
-        form.preset
-            .insert("reply_source".into(), preview["reply_source"].clone());
-        form.preset
-            .insert("reply_task".into(), preview["reply_task"].clone());
-        form.preset.insert(
-            "submission_generation".into(),
-            preview["submission_generation"].clone(),
-        );
-        self.form = Some(form);
-        self.set_overlay(Overlay::Palette);
     }
 
     fn submit_form(&mut self) {
@@ -1448,6 +1249,9 @@ impl App {
 
 #[path = "palette_input/form_keys.rs"]
 mod form_keys;
+
+#[path = "palette_input/handover.rs"]
+mod handover;
 
 fn handoff_source_label(source: &str) -> &'static str {
     match source {

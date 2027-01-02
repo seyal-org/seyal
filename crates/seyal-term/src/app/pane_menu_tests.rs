@@ -73,7 +73,9 @@ fn a_pane_menu_offers_clear_only_for_an_outcome_the_pane_shows() {
             SetObjective,
             ViewObjective,
             ClearObjective,
-            GiveToAgent
+            GiveToAgent,
+            ConfigureRecovery,
+            ClosePane,
         ]
     );
     // "Failed (exit 2)" is in the header: it can be cleared.
@@ -87,7 +89,9 @@ fn a_pane_menu_offers_clear_only_for_an_outcome_the_pane_shows() {
             ClearObjective,
             GiveToAgent,
             ClearStatus,
-            SnoozeStatus
+            SnoozeStatus,
+            ConfigureRecovery,
+            ClosePane,
         ]
     );
 }
@@ -143,7 +147,9 @@ fn a_pane_menu_clears_snoozes_and_restores_a_finished_status() {
             ClearObjective,
             HandoffAgent,
             ClearStatus,
-            SnoozeStatus
+            SnoozeStatus,
+            ConfigureRecovery,
+            ClosePane,
         ]
     );
     choose_sidebar_action(&mut app, ClearStatus);
@@ -157,7 +163,9 @@ fn a_pane_menu_clears_snoozes_and_restores_a_finished_status() {
             ViewObjective,
             ClearObjective,
             HandoffAgent,
-            RestoreStatus
+            RestoreStatus,
+            ConfigureRecovery,
+            ClosePane,
         ]
     );
     choose_sidebar_action(&mut app, RestoreStatus);
@@ -172,7 +180,9 @@ fn a_pane_menu_clears_snoozes_and_restores_a_finished_status() {
             ClearObjective,
             HandoffAgent,
             ClearStatus,
-            SnoozeStatus
+            SnoozeStatus,
+            ConfigureRecovery,
+            ClosePane,
         ]
     );
     choose_sidebar_action(&mut app, SnoozeStatus);

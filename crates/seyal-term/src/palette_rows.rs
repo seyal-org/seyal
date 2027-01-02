@@ -309,10 +309,28 @@ pub(super) fn rows_from_search_preserving(
                 row["available"] = json!(shown["settings_home"].is_string());
             }
             row["settings_home"] = shown["settings_home"].clone();
+            // A notice that is not about a Settings page leads to the command or the key list
+            // that took its place: Return opens it.
+            if let Some(leads) = notice_leads(result["id"].as_str().unwrap_or("")) {
+                row["leads_to"] = json!(leads);
+                row["available"] = json!(true);
+                row["reason"] = row["description"].clone();
+            }
             row["chips"] = json!([]);
         }
     }
     out
+}
+
+/// Where Return on a search notice goes, for the notices whose home is not a Settings page.
+fn notice_leads(action: &str) -> Option<&'static str> {
+    match action {
+        // Trying themes while you move is the chooser of `theme.apply`.
+        "theme.preview" => Some("theme.apply"),
+        // The swap is a drag, and a key; the key list shows the key.
+        "pane.swap" => Some("shortcuts"),
+        _ => None,
+    }
 }
 
 /// What identifies a row: its own key when it shares an action with another row.

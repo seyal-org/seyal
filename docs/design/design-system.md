@@ -132,7 +132,7 @@ Each component lists its states: default, hover, selected, keyboard focus, disab
   - ⌘J jumps to the next waiting agent; ⇧⌘A opens approvals; ⌘⇧B opens the inbox.
 - **Toast:** bottom-right, tier 3. A toast that needs you is sticky, with a glyph tile, title, `workspace › tab · message`, Jump ⌘J and Later; information toasts time out. Toast duration, position and kinds are settings.
 - **Right panel:** one panel with a segmented control for Changes ⇧⌘G, Files ⇧⌘O and Activity ⌘⌥0, and a close button. It is resizable.
-- **Connections:** a host chip in the sidebar footer opens the Connections view (§9). *(Owner decision 2026-12-25. Superseded text: "a host chip in the sidebar footer opens a popover", with the three items below.)*
+- **Connections:** a host chip in the sidebar footer opens the Connections tab (§9). *(Owner decision 2026-12-25. Superseded text: "a host chip in the sidebar footer opens a popover", with the three items below.)*
   - *Superseded:* Live and saved hosts, each with Focus (open) or Open Pane (saved).
   - *Superseded:* Add Host…, which runs the existing `host.add`.
   - *Superseded:* Open SSH Pane Here….
@@ -193,7 +193,7 @@ Rules:
 
 On 25 December 2026 the owner decided:
 
-- **Connections**, a view over the panes (⌥⇧⌘K; Ctrl+Alt+Shift+K elsewhere), replaces the planned Targets sidebar view.
+- **Connections**, a tab of the window (⌥⇧⌘K; Ctrl+Alt+Shift+K elsewhere; in the list of tabs, not in Core's layout), replaces the planned Targets sidebar view.
 - **Quick Connect**, a centred card (⇧⌘K; Ctrl+Shift+K), replaces the Connections popover.
 - **New Host** opens inside Connections.
 - The **right panel** stays as approved: Changes, Files, Activity.
@@ -205,7 +205,7 @@ Logical measurements as built (points):
 | Part | Measurement |
 |---|---|
 | Quick Connect card | 600 wide, centred, hung 74 from the top (higher in short windows), 16 margins in narrow windows; rows 48, field 40 |
-| Connections view | the pane area inset 8; the sidebar and title bar stay; header 54 (50 narrow) |
+| Connections tab | the pane area inset 8; the sidebar and title bar stay; header 54 (50 narrow); no Done button |
 | Rail | 182, shown from 1100 wide |
 | Host panel | 404 beside the list (at most 44 % of the space left when the rail is a menu); the list keeps at least 360; rows 44 (48 narrow) |
 | Breakpoints | view under 1100: the rail becomes a menu; under 640: one thing at a time, the panel slides over the list (200 ms, instant with reduced motion). While the view is open, the app sidebar is its rail under a 1100 window and hidden under 640 |

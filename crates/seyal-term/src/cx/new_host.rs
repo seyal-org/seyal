@@ -171,6 +171,11 @@ impl State {
         self.open
     }
 
+    /// The form is up and holds something typed.
+    pub(in super::super) fn has_text(&self) -> bool {
+        self.open && self.draft != Draft::default()
+    }
+
     pub(in crate::app::cx) fn clear_selection(&mut self) {
         self.editors
             .values_mut()

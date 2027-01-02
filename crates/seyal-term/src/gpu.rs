@@ -1089,7 +1089,8 @@ impl GpuPainter {
     }
 }
 
-pub(crate) async fn create_headless() -> Result<(GpuPainter, wgpu::AdapterInfo, bool), String> {
+/// A device without a window, for measurements and tests.
+async fn open_headless() -> Result<(wgpu::Device, wgpu::Queue, wgpu::AdapterInfo, bool), String> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = instance
         .request_adapter(&wgpu::RequestAdapterOptions {
@@ -1116,6 +1117,22 @@ pub(crate) async fn create_headless() -> Result<(GpuPainter, wgpu::AdapterInfo, 
         })
         .await
         .map_err(|e| e.to_string())?;
+    Ok((device, queue, info, hardware))
+}
+
+pub(crate) async fn create_headless() -> Result<(GpuPainter, wgpu::AdapterInfo, bool), String> {
+    #[cfg(not(test))]
+    let (device, queue, info, hardware) = open_headless().await?;
+    // The tests share one device that is never closed: some versions of the system's Vulkan loader
+    // crash when one thread opens a device while another opens or closes its own.
+    #[cfg(test)]
+    let (device, queue, info, hardware) = {
+        type Opened = Result<(wgpu::Device, wgpu::Queue, wgpu::AdapterInfo, bool), String>;
+        static SHARED: std::sync::OnceLock<Opened> = std::sync::OnceLock::new();
+        SHARED
+            .get_or_init(|| pollster::block_on(open_headless()))
+            .clone()?
+    };
     Ok((
         GpuPainter::new(device, queue, wgpu::TextureFormat::Rgba8UnormSrgb),
         info,

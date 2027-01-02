@@ -157,6 +157,13 @@ impl Pick {
         Some(chosen)
     }
 
+    /// A menu the window itself lists (a pod's, a run's): Esc closes it instead of going back.
+    pub(super) fn for_window_menu(menu: Menu) -> Option<Self> {
+        let mut chosen = Self::new(menu.form(), false, Saved::default())?;
+        chosen.menu = Some(menu);
+        Some(chosen)
+    }
+
     /// The focused agent is preselected in the agent list. The next list receives the selection.
     pub(super) fn for_quiet_alerts(mut form: Form, can_back: bool, saved: Saved) -> Option<Self> {
         if form.action != "agent.snooze" || form.fields.len() != 2 {
@@ -267,6 +274,13 @@ impl Pick {
         if self.menu.is_some() {
             return None;
         }
+        if self.closed.is_some() {
+            return Some(Subject {
+                kind: "closed".into(),
+                id: row["name"].as_str()?.to_owned(),
+                label: row["title"].as_str().unwrap_or_default().to_owned(),
+            });
+        }
         let field = &self.form.fields[self.at];
         let chosen = self.choices().get(row["pick"].as_u64()? as usize)?;
         Some(Subject {
@@ -330,6 +344,11 @@ impl Pick {
             return mover.rows(query);
         }
         let query = palette::normalize(query);
+        // What the choices are: a thing with its own mark in the sidebar (`palette_ui::tile`).
+        let thing = self.form.fields[self.at]
+            .kind
+            .clone()
+            .filter(|k| matches!(k.as_str(), "agent" | "tab" | "pane" | "session" | "layout"));
         let mut rows: Vec<Value> = self
             .choices()
             .iter()
@@ -351,6 +370,7 @@ impl Pick {
                     "available": available,
                     "reason": reason,
                     "pick": i,
+                    "thing": thing,
                 })
             })
             .collect();
@@ -483,7 +503,9 @@ mod layout_save {
             }
             let saved = self.unique(name);
             let description = if self.has(name) {
-                format!("“{name}” already exists. Use Actions to replace it.")
+                format!(
+                    "“{name}” already exists. Saving keeps it and adds “{saved}”; the actions key replaces it."
+                )
             } else {
                 "Save this tab’s pane positions and sizes for reuse.".into()
             };
@@ -510,6 +532,26 @@ mod layout_save {
                 }
             }
         }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn a_name_that_exists_is_warned_about_before_saving() {
+        let save = SaveLayout {
+            names: ["api review".to_owned()].into(),
+            suggested: String::new(),
+        };
+        let row = save.row("api review");
+        assert_eq!(row["title"], "Save as \u{201c}api review 2\u{201d}");
+        let said = row["description"].as_str().unwrap();
+        assert!(said.contains("already exists"), "{said}");
+        assert!(said.contains("keeps it"), "{said}");
+        assert!(
+            !save.row("new one")["description"]
+                .as_str()
+                .unwrap()
+                .contains("exists")
+        );
     }
 
     impl Pick {

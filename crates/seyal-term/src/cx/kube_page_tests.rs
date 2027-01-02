@@ -81,7 +81,7 @@ fn app_with(contexts: Value) -> App {
 
 /// What a frame asks for while the page is up.
 fn look(app: &mut App) {
-    app.overlay = Overlay::ConnectionsView;
+    app.show_connections_for_test();
     app.cx.view.page = Page::Kubernetes;
     super::refresh(app);
     app.overlay = Overlay::None;
@@ -204,7 +204,7 @@ fn namespace_click_selection_preedit_history_and_length_use_the_shared_editor() 
     let mut app = app();
     pick_context(&mut app, "staging-eu");
     let context = selected(&app).unwrap();
-    app.overlay = Overlay::ConnectionsView;
+    app.show_connections_for_test();
     focus_on(&app, Focus::Namespace);
     assert!(text(&mut app, "staging-blue"));
     let field = places(&app, AREA).field;
@@ -551,7 +551,7 @@ fn show_manage_contexts(app: &mut App) {
     app.cx_event(&json!({"kind": "connections.show", "data": {
         "view": "manage", "page": "kubernetes"
     }}));
-    assert_eq!(app.overlay, Overlay::ConnectionsView);
+    assert!(app.connections_front());
 }
 
 fn opened_manage_contexts() -> App {
@@ -1445,3 +1445,36 @@ fn the_selected_pod_keeps_its_whole_name_and_its_buttons_sit_below_it() {
         "the name is drawn whole"
     );
 }
+
+#[test]
+fn cmd_k_on_a_pod_lists_its_actions_and_a_choice_runs_on_that_pod() {
+    use winit::keyboard::ModifiersState;
+    let mut app = app();
+    pick_context(&mut app, "staging-eu");
+    load(&mut app);
+    answered(&mut app, "kube.pods", &pods_reply());
+    focus_on(&app, Focus::Pods(0));
+    press(&mut app, NamedKey::ArrowDown);
+    app.palette_actions_key = "cmd+k".into();
+    app.modifiers = ModifiersState::SUPER;
+    assert!(super::key(
+        &mut app,
+        Page::Kubernetes,
+        &WinitKey::Character("k".into())
+    ));
+    app.modifiers = ModifiersState::empty();
+    let menu = app
+        .pick
+        .as_ref()
+        .and_then(|p| p.menu.clone())
+        .expect("a menu");
+    let titles: Vec<&str> = menu.items.iter().map(|i| i.title.as_str()).collect();
+    assert_eq!(titles, ["Open Shell", "Show Logs", "Forward Port\u{2026}"]);
+    assert_eq!(menu.subject.id, "cache-0");
+    app.run_row_item(&menu, 1);
+    assert_eq!(launched(&app).last().unwrap().0, "kube.logs_pane");
+    assert_eq!(launched(&app).last().unwrap().1["pod"], "cache-0");
+}
+
+#[path = "kube_page_for_tests.rs"]
+pub(in crate::app) mod for_tests;

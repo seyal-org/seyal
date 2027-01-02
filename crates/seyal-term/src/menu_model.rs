@@ -149,6 +149,10 @@ pub(crate) struct MenuState {
     pub shortcuts: Vec<(MenuAction, String)>,
     /// A pane has the focus.
     pub has_pane: bool,
+    /// Edit > Copy has something to copy: a pane's, or the page in front's (Output).
+    pub can_copy: bool,
+    /// Edit > Paste has a place for the text: a pane, or a page's text field.
+    pub can_paste: bool,
     /// The focused pane has a finished command whose output can be opened.
     pub has_output: bool,
     /// Tabs in the shown workspace.
@@ -298,7 +302,7 @@ pub(crate) fn model(state: &MenuState) -> Vec<Menu> {
                     state.edits.redo.is_some(),
                 ),
                 Separator,
-                item("Copy", MenuAction::Copy, pane),
+                item("Copy", MenuAction::Copy, state.can_copy),
                 item("Copy Command Output", MenuAction::CopyOutput, pane),
                 item(
                     "Copy Command and Output",
@@ -314,7 +318,7 @@ pub(crate) fn model(state: &MenuState) -> Vec<Menu> {
                     MenuAction::OpenOutput,
                     pane && state.has_output,
                 ),
-                item("Paste", MenuAction::Paste, pane),
+                item("Paste", MenuAction::Paste, state.can_paste),
                 Separator,
                 item("Give to Agent\u{2026}", MenuAction::GiveToAgent, pane),
                 Separator,
@@ -686,6 +690,38 @@ mod tests {
             .enabled
     }
 
+    /// I6.3: the Edit menu names each kind of change that Core's history holds (the words are
+    /// Core's, asserted per kind in its edit-history tests), and is dimmed when there is none.
+    #[test]
+    fn the_edit_menu_names_each_kind_of_change_it_undoes_and_redoes() {
+        for kind in [
+            "Move Tab",
+            "Move Pane",
+            "Close Pane",
+            "Close Tab",
+            "Delete Layout",
+            "Rename Workspace",
+            "Reset Settings",
+            "Delete Saved Host",
+        ] {
+            let state = MenuState {
+                edits: EditLabels::from_reply(&serde_json::json!({
+                    "revision": 7,
+                    "undo": {"label": format!("Undo {kind}")},
+                    "redo": {"label": format!("Redo {kind}")},
+                })),
+                ..MenuState::default()
+            };
+            assert!(enabled(&state, &format!("Undo {kind}")), "{kind}");
+            assert!(enabled(&state, &format!("Redo {kind}")), "{kind}");
+        }
+        let empty = MenuState {
+            edits: EditLabels::from_reply(&serde_json::json!({"undo": null, "redo": null})),
+            ..MenuState::default()
+        };
+        assert!(!enabled(&empty, "Undo") && !enabled(&empty, "Redo"));
+    }
+
     #[test]
     fn every_item_id_maps_back_to_its_action_and_ids_are_unique() {
         let all = items(&MenuState::default());
@@ -773,6 +809,8 @@ mod tests {
         assert!(enabled(&none, "New Tab"));
         let one = MenuState {
             has_pane: true,
+            can_copy: true,
+            can_paste: true,
             tabs: 1,
             workspaces: 1,
             ..MenuState::default()

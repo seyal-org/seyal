@@ -2,6 +2,10 @@ use super::*;
 
 impl App {
     pub(super) fn active_session(&self) -> Option<&str> {
+        // A page tab shows no pane: the pane behind it has no session a person is at.
+        if self.window_tab_front() {
+            return None;
+        }
         self.views
             .iter()
             .find(|v| v.pane == self.focused)

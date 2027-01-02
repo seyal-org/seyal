@@ -220,7 +220,7 @@ impl App {
                 value,
             } => {
                 let review = &self.panels.review;
-                let here = if self.overlay == Overlay::ReviewView {
+                let here = if self.review_front() {
                     self.panels.review_bound()
                 } else {
                     self.panel_unobstructed() && self.panels.review_here()

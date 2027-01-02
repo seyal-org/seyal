@@ -158,7 +158,7 @@ pub(super) fn read_records(app: &mut App) {
 pub(in crate::app::cx) fn tick(app: &mut App, now: Instant) -> Option<Instant> {
     if app.cx.view.retry.is_some_and(|due| due <= now) {
         app.cx.view.retry = None;
-        if app.overlay == Overlay::ConnectionsView || app.cx_is_under() {
+        if app.connections_front() {
             read_records(app);
             // A Return that waited for one of these reads acts on the search as it is now.
             super::seek_again(app);

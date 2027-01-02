@@ -848,7 +848,7 @@ pub(in crate::app) fn now_summary(run: &RunEvidence, now_ms: u64) -> NowSummary 
         rows.push(action(
             RunAction::Export,
             "Export",
-            "Copy this run as Markdown (E)",
+            "Copy this run as Markdown",
         ));
         rows.push(action(
             RunAction::Pin,
@@ -857,12 +857,12 @@ pub(in crate::app) fn now_summary(run: &RunEvidence, now_ms: u64) -> NowSummary 
             } else {
                 "Pin"
             },
-            "Keep it when old runs are pruned (Space)",
+            "Keep it when old runs are pruned",
         ));
         rows.push(action(
             RunAction::Prune,
             "Prune",
-            "Remove its saved record, after a preview (Delete)",
+            "Remove its saved record, after a preview",
         ));
         // Every recorded event as Core kept it: the timeline tells them in sentences.
         if !run.raw_events.is_empty() {

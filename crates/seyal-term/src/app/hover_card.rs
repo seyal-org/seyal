@@ -38,6 +38,16 @@ pub(super) struct Card {
 impl Card {
     /// The card of tab `id` in the active workspace.
     pub(super) fn of(app: &App, id: &str) -> Option<Self> {
+        // A window tab holds no panes: the card says what the page is.
+        if let Some(kind) = super::window_tabs::WindowTabKind::from_id(id) {
+            return app.window_tabs.get(id).map(|_| Self {
+                title: kind.title(),
+                subtitle: app
+                    .review_tab_about(id)
+                    .unwrap_or_else(|| kind.about().to_owned()),
+                panes: Vec::new(),
+            });
+        }
         let model = &app.last_layout["model"];
         let (index, tab) = active_workspace_tabs(&app.last_layout)
             .iter()

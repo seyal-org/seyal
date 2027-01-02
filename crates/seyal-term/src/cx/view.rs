@@ -54,15 +54,13 @@ mod reach_tests;
 mod tabs_tests;
 #[cfg(test)]
 #[path = "view_tests.rs"]
-pub(super) mod tests;
+pub(in crate::app) mod tests;
 
 pub(super) use a11y::keys as a11y_keys;
 pub(super) use a11y::{SHEET_ID, accessible, accessible_click};
 use list::Cursor;
 pub(super) use list::raised;
 use menus::{Menu, MenuKind};
-#[cfg(test)]
-pub(super) use rail::done_rect;
 use sheets::forget_typed;
 pub(super) use sheets::{
     ask_export_path, body_area, hop_of, host_saved, keys_known, page_accessible_click, select_host,
@@ -154,7 +152,6 @@ pub(super) enum Column {
 /// What a press at a point means.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Hit {
-    Done,
     NewHost,
     More,
     PageMenu,
@@ -218,7 +215,7 @@ pub(super) struct Data {
 #[derive(Default)]
 pub(in crate::app) struct State {
     pub(in crate::app::cx) page: Page,
-    data: Data,
+    pub(in crate::app::cx) data: Data,
     /// What is typed in the search field.
     pub(in crate::app) query: String,
     query_edit: crate::app::text_edit::TextEditState,
@@ -243,7 +240,7 @@ pub(in crate::app) struct State {
     searching: bool,
     /// Core's words for why the last thing asked did not happen.
     error: Option<String>,
-    awaiting_contexts: Option<u64>,
+    pub(in crate::app::cx) awaiting_contexts: Option<u64>,
     awaiting_keys: Option<u64>,
     /// The request number of the config's dry run the view's menu waits for.
     awaiting_config: Option<u64>,
@@ -277,7 +274,7 @@ impl App {
 
     /// Whether the narrow view's panel is still sliding in: frames are drawn until it rests.
     pub(in crate::app) fn cx_sliding(&self, now: Instant) -> bool {
-        self.overlay == Overlay::ConnectionsView
+        self.connections_front()
             && (cards::spinning(self)
                 || self
                     .cx
@@ -286,19 +283,21 @@ impl App {
                     .is_some_and(|at| now.saturating_duration_since(at) < SLIDE))
     }
 
-    /// Whether the app's sidebar gives the open view room in a window this wide: `None` when it
-    /// does not, else whether it is hidden altogether (else it is its rail). Read when the
-    /// layout is made; no setting changes, and closing the view brings the sidebar back.
+    /// Whether the app's sidebar gives the open page room in a window this wide: `None` when it
+    /// does not, else whether it is hidden altogether (else it is its rail). Under 640 pt it is
+    /// hidden, and the tabs then stand in the title bar (`ui.tabs` says they do whenever the
+    /// sidebar is hidden), so the list of tabs is still the way out. Read when the layout is
+    /// made; no setting changes, and leaving the page brings the sidebar back.
     pub(in crate::app) fn cx_sidebar_yields(&self, window_width: f32) -> Option<bool> {
-        let up = self.overlay == Overlay::ConnectionsView || self.cx_is_under();
+        let up = self.connections_front();
         (up && window_width < SIDEBAR_RAIL_UNDER).then_some(window_width < SIDEBAR_HIDDEN_UNDER)
     }
 
-    /// Whether `pane`'s terminal keeps the size it has: the view covers it, and only the view
-    /// being open moved the sidebar. A program is not told to redraw for that.
+    /// Whether `pane`'s terminal keeps the size it has: a page tab covers it, and only the page
+    /// being in front moved the sidebar and the side panel. A program is not told to redraw for
+    /// that.
     pub(in crate::app) fn cx_keeps_size(&self, pane: &str) -> bool {
-        let window_width = self.viewport_size.0 as f32 / self.scale;
-        self.cx_sidebar_yields(window_width).is_some() && self.pane_sizes.contains_key(pane)
+        self.window_tab_front() && self.pane_sizes.contains_key(pane)
     }
 
     /// An action launched by a form or card that this view opened, or one that opens a pane
@@ -370,6 +369,50 @@ fn show(app: &mut App, params: Value) {
     app.cx_ask(params);
 }
 
+/// The tab comes back to the front: what it lists may have changed while another tab was shown
+/// (events and answers for it are taken meanwhile, but a read may have been lost), so every list
+/// is read again as it was when the page opened. What was typed and chosen stays.
+pub(super) fn returned(app: &mut App) {
+    pages::close_popup(app);
+    pages::reset_keys(app);
+    app.cx.view.awaiting_contexts = None;
+    // A keys read that was on its way while away is not waited for: the list is asked again.
+    app.cx.view.awaiting_keys = None;
+    app.cx.view.data.keys = None;
+    read_all_lists(app);
+    if app.cx.view.page == Page::Keys {
+        need_keys(app);
+    }
+    app.force_dirty = true;
+}
+
+/// Reads everything the page lists: the keys of the list, hosts, typed hosts, labels, the
+/// setting, grants, the state of connected hosts and the Kubernetes contexts.
+fn read_all_lists(app: &mut App) {
+    app.read_list_keys(|app, key| {
+        let reply = call(app, "settings.get", json!({"key": key})).ok()?;
+        reply["value"].as_str().map(str::to_owned)
+    });
+    read_hosts(app);
+    read_typed(app);
+    read_labels(app);
+    read_setting(app);
+    read_grants(app);
+    for id in super::connected(&app.cx.view.data.hosts) {
+        launch(app, super::STATUS, json!({"host_id": id}));
+    }
+    // A request that names a page again needs a fresh kubeconfig.
+    kube_page::reset(app);
+    let n = super::requests::next();
+    app.cx.view.awaiting_contexts = Some(n);
+    launch_asked(
+        app,
+        "kube.contexts",
+        json!({}),
+        super::requests::tag(CONTEXTS_OWNER, n),
+    );
+}
+
 pub(super) fn opened(app: &mut App) {
     // What is shown anew, New Host too, has no page's list left open over it.
     pages::close_popup(app);
@@ -387,28 +430,7 @@ pub(super) fn opened(app: &mut App) {
         stub: before.stub,
         ..State::default()
     };
-    app.read_list_keys(|app, key| {
-        let reply = call(app, "settings.get", json!({"key": key})).ok()?;
-        reply["value"].as_str().map(str::to_owned)
-    });
-    read_hosts(app);
-    read_typed(app);
-    read_labels(app);
-    read_setting(app);
-    read_grants(app);
-    for id in super::connected(&app.cx.view.data.hosts) {
-        launch(app, super::STATUS, json!({"host_id": id}));
-    }
-    // An in-place Manage request keeps the overlay open, but needs a fresh kubeconfig.
-    kube_page::reset(app);
-    let n = super::requests::next();
-    app.cx.view.awaiting_contexts = Some(n);
-    launch_asked(
-        app,
-        "kube.contexts",
-        json!({}),
-        super::requests::tag(CONTEXTS_OWNER, n),
-    );
+    read_all_lists(app);
 
     if let Some(request) = request {
         let view = &mut app.cx.view;
@@ -446,6 +468,13 @@ pub(super) fn opened(app: &mut App) {
     list::reveal(app);
     panel::opened(app);
     cards::opened(app);
+    say_page_in_tab(app);
+}
+
+/// The list of tabs says the page under the tab's name.
+pub(super) fn say_page_in_tab(app: &mut App) {
+    let page = rail::page_title(app);
+    app.cx_tab_detail(page);
 }
 
 pub(super) const CONTEXTS_OWNER: &str = "view-contexts";
@@ -454,7 +483,8 @@ pub(super) const KEYS_OWNER: &str = "view-keys";
 
 /// A reply to one of the slow reads, or to an action this view launched.
 pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
-    if app.overlay != Overlay::ConnectionsView && !app.cx_is_under() {
+    // An answer is the tab's while it exists, in front or not: it waits for no one.
+    if !app.connections_exists() {
         return false;
     }
     let state = &mut app.cx.view;
@@ -512,12 +542,20 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
 /// A Core event: what is listed may have changed.
 pub(super) fn core_event(app: &mut App, event: &Value) {
     let kind = event["kind"].as_str().unwrap_or("");
-    let ours =
-        kind.starts_with("host.") || kind.starts_with("forward.") || kind.starts_with("token.");
-    if !ours || (app.overlay != Overlay::ConnectionsView && !app.cx_is_under()) {
+    // A gap in the events (a service that restarted or handed over) may hide any change: the
+    // page reads its lists again and keeps what was typed.
+    let gap = kind == crate::app::backend::GAP_KIND;
+    let ours = gap
+        || kind.starts_with("host.")
+        || kind.starts_with("forward.")
+        || kind.starts_with("token.");
+    if !ours || !app.connections_exists() {
         return;
     }
     let lit = menus::lit(app);
+    if gap {
+        read_grants(app);
+    }
     if kind.starts_with("token.") {
         read_grants(app);
     } else {
@@ -633,7 +671,7 @@ pub(super) fn toggle_favorite(app: &mut App, id: &str) {
 /// The panel's primary button and its chords: what Enter on the row does.
 pub(super) fn connect_host(app: &mut App, id: &str, how: How) {
     connect(app, &Cursor::Host(id.to_owned()), how);
-    if app.overlay == Overlay::ConnectionsView {
+    if app.connections_front() {
         app.cx.view.focus = Column::Panel;
     }
 }
@@ -652,7 +690,7 @@ const PANEL_MIN: f32 = 330.0;
 /// The line of the page menu button above the list, where there is no rail.
 /// Under this window width the app's sidebar is its rail while the view is open.
 const SIDEBAR_RAIL_UNDER: f32 = 1100.0;
-/// Under this window width the app's sidebar is hidden while the view is open.
+/// Under this window width the app's sidebar is hidden while the page is open.
 const SIDEBAR_HIDDEN_UNDER: f32 = 640.0;
 
 /// The header's height.
@@ -784,10 +822,10 @@ fn placed(app: &App, mut params: Value, how: How) -> Value {
     params
 }
 
-/// `name` opened a pane: the view closes and the window shows it.
+/// `name` opened a pane: the window shows it; the Connections tab stays in its list.
 fn pane_opened(app: &mut App, name: &str, value: &Value) {
     app.result = None;
-    app.cx_close();
+    app.leave_window_tab();
     app.after_action(name, value);
     app.refresh_layout();
 }
@@ -816,7 +854,7 @@ pub(super) fn go_to_host_pane(app: &mut App, id: &str) {
 }
 
 fn go_to(app: &mut App, pane: &str) {
-    app.cx_close();
+    app.leave_window_tab();
     #[cfg(test)]
     if let Some(stub) = app.cx.view.stub.as_mut() {
         stub.sent
@@ -951,6 +989,7 @@ fn set_page(app: &mut App, page: Page) {
     if app.cx.view.page == Page::Keys {
         need_keys(app);
     }
+    say_page_in_tab(app);
 }
 
 /// The search changed: the first host that still matches is selected.
@@ -982,7 +1021,7 @@ fn seek_hosts(app: &mut App) {
 
 /// A read a near name waited for answered: a Return pressed meanwhile, on the same text, acts.
 pub(super) fn exact_read(app: &mut App) {
-    if app.overlay != Overlay::ConnectionsView || list::waits(app) {
+    if !app.connections_front() || list::waits(app) {
         return;
     }
     let Some((text, how)) = app.cx.view.held.take() else {
@@ -1107,7 +1146,6 @@ fn slide_up(app: &mut App) {
 fn press(app: &mut App, hit: Hit) {
     app.cx.view.held = None;
     match hit {
-        Hit::Done => app.cx_close(),
         Hit::NewHost => show(app, json!({"view": "manage", "new_host": true})),
         Hit::More => menus::open(app, MenuKind::More, None),
         Hit::PageMenu => menus::open(app, MenuKind::Pages, None),
@@ -1259,7 +1297,9 @@ pub(super) fn right_click(app: &mut App) {
                 panel::open_host_menu(app, &id, Some(point));
             }
         }
-        _ => {}
+        _ => {
+            super::kube_page::right_click(app, point);
+        }
     }
     unlit(app);
     panel::sync(app);

@@ -642,16 +642,21 @@ impl App {
             .zip(&laid.rows)
             .find_map(|(row, rect)| {
                 let label = row.kind.button().filter(|_| row.place.is_some())?;
-                scene::contains(button_rect(*rect, label), point).then(|| row.place.clone())
+                scene::contains(button_rect(*rect, label), point)
+                    .then(|| (label, row.place.clone()))
             })
-            .flatten();
+            .and_then(|(label, place)| place.map(|place| (label, place)));
         let close = scene::contains(laid.close, point);
         if target.is_none() && !close {
             return true;
         }
         self.close_away();
-        if let Some(place) = target {
+        if let Some((label, place)) = target {
             self.goto_place(&place);
+            // Review on a finished agent opens the review of its project as a tab.
+            if label == "Review" {
+                self.review_open_view();
+            }
         }
         self.sync();
         true

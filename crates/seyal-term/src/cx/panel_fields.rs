@@ -173,6 +173,10 @@ pub(in crate::app) struct Drafts {
 }
 
 impl Drafts {
+    pub(in crate::app) fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
     pub(in crate::app) fn get(&self, host: &str, field: Field) -> Option<&Draft> {
         self.list
             .iter()

@@ -213,7 +213,7 @@ fn p10_connections_footer_is_named_and_opens_the_existing_view() {
         f64::from(y + h / 2.0) * f64::from(app.scale),
     );
     assert!(app.panel_click_at_pointer());
-    assert!(app.overlay == Overlay::ConnectionsView);
+    assert!(app.connections_front());
 }
 
 #[test]
@@ -258,8 +258,14 @@ fn p10c_accessible_window_controls_work_with_no_sidebar_and_over_other_views() {
     let controls = window_control_rows(&app);
     let geometry = app.geometry();
     assert!(geometry.left_panel.is_none());
-    for overlay in [Overlay::ConnectionsView, Overlay::ReviewView] {
-        app.overlay = overlay;
+    for tab in [true, false] {
+        // The Connections tab is a tab of the window; the review view is still a layer.
+        if tab {
+            app.show_connections_for_test();
+        } else {
+            app.leave_window_tab();
+            app.open_review_tab();
+        }
         let tree = app.accessible_tree(&mut ids, &[], &geometry);
         for (id, label, _) in &controls {
             assert!(tree.nodes.iter().any(|(key, node)| {

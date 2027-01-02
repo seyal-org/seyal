@@ -6,6 +6,34 @@ use super::*;
 use winit::platform::macos::ActiveEventLoopExtMacOS;
 
 impl App {
+    /// Edit > Copy: the focused pane's selection, or what the page in front can copy. It never
+    /// reaches the pane behind a page.
+    fn menu_can_copy(&self) -> bool {
+        if self.window_tab_front() {
+            return self.output_front()
+                && self
+                    .commands
+                    .output
+                    .as_ref()
+                    .is_some_and(|view| view.doc().is_some());
+        }
+        !self.focused.is_empty()
+    }
+
+    /// Edit > Paste: the focused pane, or the text field that has the keys of the page in front.
+    fn menu_can_paste(&self) -> bool {
+        if self.window_tab_front() {
+            return self.page_has_keys()
+                && (!self.output_front()
+                    || self
+                        .commands
+                        .output
+                        .as_ref()
+                        .is_some_and(|view| view.find.is_some()));
+        }
+        !self.focused.is_empty()
+    }
+
     /// What the menus need to know, cheap enough to compute after every update.
     pub(super) fn menu_state(&self) -> MenuState {
         let workspaces = self.last_layout["model"]["workspaces"]
@@ -13,9 +41,11 @@ impl App {
             .map_or(0, Vec::len);
         let mut state = MenuState {
             edits: macos_menu::edit_labels(self.rt.restarts()),
-            has_pane: !self.focused.is_empty(),
+            has_pane: !self.focused.is_empty() && !self.window_tab_front(),
+            can_copy: self.menu_can_copy(),
+            can_paste: self.menu_can_paste(),
             has_output: self.output_available(),
-            tabs: active_workspace_tabs(&self.last_layout).len(),
+            tabs: self.shown_tabs().len(),
             workspaces,
             blocked_agents: self.blocked_agent_count(),
             notices: self.notices.len(),
@@ -131,8 +161,10 @@ impl App {
             MenuAction::HideApp => el.hide_application(),
             MenuAction::HideOthers => el.hide_other_applications(),
             MenuAction::Quit => {
-                self.revert_open_preview();
-                el.exit();
+                if !self.ask_before_leaving("exit") {
+                    self.revert_open_preview();
+                    el.exit();
+                }
             }
             other => self.apply_menu_action(other),
         }
@@ -142,6 +174,21 @@ impl App {
 
     /// The actions that need nothing from the event loop (the rest are in `run_menu_action`).
     pub(super) fn apply_menu_action(&mut self, action: MenuAction) {
+        // What a menu item does to the focused pane is not done while a window tab is in front.
+        if self.window_tab_front()
+            && !(self.output_front() && matches!(action, MenuAction::Copy))
+            && matches!(
+                action,
+                MenuAction::Copy
+                    | MenuAction::CopyOutput
+                    | MenuAction::CopyCommandAndOutput
+                    | MenuAction::OpenOutput
+                    | MenuAction::GiveToAgent
+            )
+        {
+            self.refused_in_page();
+            return;
+        }
         match action {
             MenuAction::OpenSettings => {
                 self.set_overlay(Overlay::None);
@@ -153,7 +200,7 @@ impl App {
             MenuAction::UndoEdit => self.launch_action("edit.undo".into(), json!({})),
             MenuAction::RedoEdit => self.launch_action("edit.redo".into(), json!({})),
             MenuAction::RecentlyClosed => self.open_palette_for(pick::recently_closed::LIST),
-            MenuAction::Copy if self.overlay == Overlay::OutputView => self.output_copy(false),
+            MenuAction::Copy if self.output_front() => self.output_copy(false),
             MenuAction::Copy => self.copy_selection(&mut crate::clipboard::RealClipboard),
             MenuAction::CopyOutput => self.copy_chosen_command(command_results::Part::Output),
             MenuAction::CopyCommandAndOutput => {
@@ -163,13 +210,15 @@ impl App {
             MenuAction::GiveToAgent => self.give_to_agent(),
             MenuAction::Paste => self.handle_paste(),
             MenuAction::CloseTab => {
-                let tab = self.tab.clone();
+                let tab = self.shown_tab_id().to_owned();
                 self.confirm_action("tab.close", "tab", &tab);
             }
-            MenuAction::CloseOtherTabs => {
+            // The others are the ordinary tabs: a window tab in front leaves them be.
+            MenuAction::CloseOtherTabs if !self.window_tab_front() => {
                 let tab = self.tab.clone();
                 self.confirm_action("tab.close_others", "tab", &tab);
             }
+            MenuAction::CloseOtherTabs => {}
             MenuAction::CloseWorkspace => {
                 let workspace = self.workspace.clone();
                 self.confirm_action("workspace.close", "workspace", &workspace);

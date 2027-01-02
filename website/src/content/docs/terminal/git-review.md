@@ -101,7 +101,7 @@ A comment on removed lines whose diff base has since moved (you committed, or sw
 
 ### Review in the wide view
 
-**Not in release 1.0.0.** Click **⤢** above an open file, press **W** in the line cursor, or choose **Review Changes** in the command palette. The view opens over the terminal panes and the right panel. Your panes keep running and keep their sizes, and while the view is open nothing you type, paste or compose goes to a terminal. Press **Esc** or the close button to leave.
+**Not in release 1.0.0.** Click **⤢** above an open file, press **W** in the line cursor, or choose **Review Changes** in the command palette. It opens as a tab named **Review**, with the project and its number of files under the name, one for each project; asking again goes to it. The tab covers the terminal panes and the right panel, which are there again with the tab before. Your panes keep running and keep their sizes, and while the tab is in front nothing you type, paste or compose goes to a terminal. Comments you have not sent and the one you are writing are kept when you go to another tab or close Review. **Cmd+W** or the tab’s close button closes it; **Esc** only ends a selection.
 
 It lists the changed files (and files that only have comments) beside the diff. **Unified** shows one column; **Side by side** shows the old lines beside the new ones and needs a wide window. Dragging, the comment box and **Send** work as in the panel. In a narrow window the file list gives way to **‹** and **›** buttons.
 

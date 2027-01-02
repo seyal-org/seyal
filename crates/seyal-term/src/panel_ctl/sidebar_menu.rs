@@ -1,4 +1,5 @@
 use super::panels::run_now::{NowButtonKind, NowRowKind, RunAction, now_summary, run_segments};
+use super::run_mismatch::RunMismatch;
 use super::*;
 
 impl App {
@@ -8,6 +9,24 @@ impl App {
         }
         let anchor = self.logical_pointer();
         let geometry = self.geometry();
+        // A right press on a row of Recently Closed gives the list ⌘K gives.
+        if self.overlay == Overlay::Palette {
+            if self
+                .pick
+                .as_ref()
+                .is_some_and(|pick| pick.closed.is_some() && pick.menu.is_none())
+            {
+                let [_, _, width, height] = geometry.viewport;
+                if let Some(crate::app::popover::PaletteHit::Row(index)) =
+                    crate::app::popover::palette_hit(self, width, height, anchor)
+                {
+                    self.selected = index;
+                    self.open_row_actions();
+                    self.force_dirty = true;
+                }
+            }
+            return;
+        }
         if self.overlay == Overlay::Workspaces {
             // A workspace row of the title-bar dropdown has the workspace menu.
             let dropdown =
@@ -19,6 +38,19 @@ impl App {
             return;
         }
         if !matches!(self.overlay, Overlay::None | Overlay::WorkspaceMenu) {
+            return;
+        }
+        if let Some(rect) = geometry.right_panel.filter(|rect| contains(*rect, anchor))
+            && self.panels.run_evidence.is_none()
+            && self.panels.content_mode() == RightMode::Activity
+        {
+            let layout = right_layout(rect, RightMode::Activity, self.panels.act_rows().len());
+            let items = self.panels.act_items();
+            if let Some(row) = act_hit(&items, self.panels.act_first, layout.list, anchor)
+                && self.open_activity_run_menu(row)
+            {
+                self.sync();
+            }
             return;
         }
         let width = geometry.viewport[2];
@@ -112,7 +144,7 @@ impl App {
         true
     }
 
-    fn workspace_directory(&self, id: &str) -> Option<&std::path::Path> {
+    pub(super) fn workspace_directory(&self, id: &str) -> Option<&std::path::Path> {
         self.last_layout["model"]["workspaces"]
             .as_array()?
             .iter()
@@ -143,6 +175,9 @@ impl App {
         in_text: bool,
     ) {
         use super::panels::{SidebarMenu, SidebarMenuAction::*};
+        if let NavigationTarget::Pane(id) = &target {
+            self.pick_pane(id);
+        }
         self.commands.menu_pick = match &target {
             NavigationTarget::Pane(id) if in_text => self.output_pick(id),
             _ => None,
@@ -154,14 +189,7 @@ impl App {
         let tabs_in_titlebar = self.panels.tabs_titlebar;
         let actions = match &target {
             NavigationTarget::Workspace(id) => {
-                let mut actions = vec![RenameWorkspace];
-                if cfg!(unix) && self.workspace_directory(id).is_some() {
-                    actions.push(RevealDirectory);
-                }
-                actions.push(CopyWorkspaceId);
-                actions.extend((0..super::panels::SWATCHES).map(Color));
-                actions.push(CustomColor);
-                actions.push(CloseWorkspace);
+                let actions = self.row_menu_actions(&target);
                 let slot = self.last_layout["model"]["workspaces"]
                     .as_array()
                     .and_then(|all| all.iter().position(|w| w["id"] == id.as_str()));
@@ -179,10 +207,8 @@ impl App {
                 }
                 actions
             }
-            NavigationTarget::Tab(_) => vec![
-                RenameTab,
-                MoveTab,
-                CloseOtherTabs,
+            // A window tab has a fixed name, belongs to no layout and cannot be moved to a pane.
+            NavigationTarget::Tab(id) if crate::app::window_tabs::is_window_id(id) => vec![
                 CloseTab,
                 if tabs_in_titlebar {
                     MoveTabsToSidebar
@@ -190,6 +216,7 @@ impl App {
                     MoveTabsToTitleBar
                 },
             ],
+            NavigationTarget::Tab(_) => self.row_menu_actions(&target),
             NavigationTarget::Pane(id) if in_text => [
                 Some(CopySelection),
                 Some(GiveToAgent),
@@ -205,43 +232,7 @@ impl App {
             .into_iter()
             .flatten()
             .collect(),
-            NavigationTarget::Pane(id) => {
-                let mut actions = vec![
-                    RenamePane,
-                    MovePaneToTab,
-                    SetObjective,
-                    ViewObjective,
-                    ClearObjective,
-                ];
-                if self
-                    .panels
-                    .pane_metadata(id)
-                    .is_some_and(|row| row.agent.is_some())
-                {
-                    actions.push(HandoffAgent);
-                } else {
-                    actions.push(GiveToAgent);
-                }
-                if self.transfer_host(id).is_some() {
-                    actions.push(DownloadFromHost);
-                }
-                // A finished, failed or exited outcome the pane shows, which Core lets a person
-                // clear. An outcome nobody can see (a shell command that worked) has nothing to
-                // clear.
-                if let Some(a) = self
-                    .panels
-                    .pane_metadata(id)
-                    .filter(|row| row.attention.key.is_some() && row.shows_outcome())
-                    .map(|row| &row.attention)
-                {
-                    if a.hidden.is_some() {
-                        actions.push(RestoreStatus);
-                    } else {
-                        actions.extend([ClearStatus, SnoozeStatus]);
-                    }
-                }
-                actions
-            }
+            NavigationTarget::Pane(_) => self.row_menu_actions(&target),
             NavigationTarget::Sidebar => vec![
                 NewTab,
                 if self.panels.rail {
@@ -257,20 +248,8 @@ impl App {
             ],
             NavigationTarget::TabTray => vec![MoveTabsToSidebar],
             NavigationTarget::Agent(key) => {
-                run_id = key.strip_prefix("agent:").and_then(|name| {
-                    self.panels
-                        .activity
-                        .agents
-                        .iter()
-                        .find(|agent| agent.name == name)?
-                        .run_id
-                        .clone()
-                });
-                let mut actions = vec![ShowAgentChanges];
-                if run_id.is_some() {
-                    actions.push(ShowAgentRun);
-                }
-                actions
+                run_id = self.agent_run_id(key);
+                self.row_menu_actions(&target)
             }
         };
         self.panels.workspace_menu = Some(SidebarMenu {
@@ -287,7 +266,7 @@ impl App {
     }
 
     /// Stores one `ui.*` choice through `settings.set` and reads the panels again.
-    fn set_ui_choice(&mut self, key: &str, value: &str) {
+    pub(super) fn set_ui_choice(&mut self, key: &str, value: &str) {
         let params = appearance_setting_params(
             key,
             json!(value),
@@ -406,176 +385,6 @@ impl App {
         }
     }
 
-    pub(in crate::app) fn finish_workspace_menu(&mut self, choice: Option<usize>) {
-        use super::panels::SidebarMenuAction::*;
-        let menu = self.panels.workspace_menu.take();
-        self.set_overlay(Overlay::None);
-        if let Some(menu) = menu
-            && let Some(action) = choice.and_then(|i| menu.actions.get(i))
-        {
-            match (action, menu.target) {
-                (RenameWorkspace, NavigationTarget::Workspace(id)) => self.rename_workspace_at(&id),
-                (CustomColor, NavigationTarget::Workspace(id)) => self.change_workspace_color(&id),
-                (Color(n), NavigationTarget::Workspace(id)) => {
-                    let color = super::panels::color_hex(super::panels::swatch_color(
-                        *n,
-                        self.chrome_colors(),
-                    ));
-                    let mut params = json!({"workspace":id,"color":color});
-                    if self.saves_portable_preferences("workspace.defaults") {
-                        params["config"] = json!(true);
-                    }
-                    self.action("workspace.defaults", params);
-                    self.refresh_layout();
-                }
-                (MoveTabsToTitleBar, _) => self.set_ui_choice("ui.tabs", "titlebar"),
-                (MoveTabsToSidebar, _) => self.set_ui_choice("ui.tabs", "sidebar"),
-                (NewTab, _) => self.new_tab(),
-                (CollapseToRail, _) => self.set_sidebar_state("collapsed"),
-                (ExpandSidebar, _) => self.set_sidebar_state("expanded"),
-                (CloseWorkspace, NavigationTarget::Workspace(id)) => {
-                    self.confirm_action("workspace.close", "workspace", &id)
-                }
-                (CopyWorkspaceId, NavigationTarget::Workspace(id)) => {
-                    use crate::clipboard::Clipboard;
-                    let result = crate::clipboard::RealClipboard.set_text(&id);
-                    match result {
-                        Ok(()) => self.confirm("Copied"),
-                        Err(error) => self
-                            .failed("Couldn\u{2019}t copy", format!("The workspace ID: {error}")),
-                    }
-                }
-                (RevealDirectory, NavigationTarget::Workspace(id)) => {
-                    if let Some(path) = self.workspace_directory(&id) {
-                        let outcome = super::links::reveal_directory(path);
-                        if !outcome.done {
-                            self.failed("Couldn\u{2019}t reveal", outcome.text);
-                        }
-                    }
-                }
-                (ShowAgentChanges, NavigationTarget::Agent(key)) => self.open_agent_changes(&key),
-                (ShowAgentRun, NavigationTarget::Agent(_)) => {
-                    if let Some(id) = menu.run_id {
-                        self.open_run_changes(&id);
-                    }
-                }
-                (RenameTab, NavigationTarget::Tab(id)) => self.rename_tab_at(&id),
-                (RenamePane, NavigationTarget::Pane(id)) => self.rename_pane_at(&id),
-                (MoveTab, NavigationTarget::Tab(id)) => {
-                    self.open_move_picker(crate::app::move_pick::Source::Tab(id));
-                }
-                (CloseTab, NavigationTarget::Tab(id)) => {
-                    self.confirm_action("tab.close", "tab", &id)
-                }
-                (CloseOtherTabs, NavigationTarget::Tab(id)) => {
-                    self.confirm_action("tab.close_others", "tab", &id)
-                }
-                (CopySelection, NavigationTarget::Pane(_)) => {
-                    self.copy_selection(&mut crate::clipboard::RealClipboard)
-                }
-                (PasteText, NavigationTarget::Pane(_)) => self.handle_paste(),
-                (FindInPane, NavigationTarget::Pane(_)) => self.open_find(),
-                (SplitPaneRight, NavigationTarget::Pane(id)) => {
-                    self.activate_pane_control(&id, crate::app::chrome::PaneControl::SplitRight)
-                }
-                (SplitPaneDown, NavigationTarget::Pane(id)) => {
-                    self.activate_pane_control(&id, crate::app::chrome::PaneControl::SplitDown)
-                }
-                (ZoomPane, NavigationTarget::Pane(id)) => {
-                    self.activate_pane_control(&id, crate::app::chrome::PaneControl::Zoom)
-                }
-                (ClosePane, NavigationTarget::Pane(id)) => self.request_pane_close(&id),
-                (MovePaneToTab, NavigationTarget::Pane(id)) => {
-                    self.set_overlay(Overlay::Palette);
-                    self.start_palette_action(
-                        "pane.move".to_owned(),
-                        &json!({"name":"pane.move", "preset":{"pane":id}}),
-                        false,
-                    );
-                }
-                (SetObjective, NavigationTarget::Pane(id)) => {
-                    let value = self.call("pane.objective.get", json!({"pane":id}));
-                    let initial = if value["source"] == "manual" {
-                        value["objective"].as_str().unwrap_or("").to_owned()
-                    } else {
-                        String::new()
-                    };
-                    self.ask_sidebar_name(
-                        "pane.objective.set",
-                        "objective",
-                        json!({"pane":id}),
-                        initial,
-                    );
-                }
-                (ViewObjective, NavigationTarget::Pane(id)) => {
-                    let value = self.call("pane.objective.get", json!({"pane":id}));
-                    let objective = value["objective"].as_str().unwrap_or("Nothing noted yet");
-                    let label = if value["source"] == "assignment" {
-                        "Current assignment"
-                    } else if value["historical"] == true {
-                        "What it is for · earlier note"
-                    } else {
-                        "What it is for"
-                    };
-                    self.confirm(format!(
-                        "{label}: {}",
-                        super::panels::plain(objective, 1024)
-                    ));
-                }
-                (ClearObjective, NavigationTarget::Pane(id)) => {
-                    let result = self.call("pane.objective.clear", json!({"pane":id}));
-                    if result.get("error").is_none() {
-                        self.confirm("Note cleared");
-                    } else {
-                        self.note_action_result("pane.objective.clear", &result);
-                    }
-                }
-                (HandoffAgent, NavigationTarget::Pane(id)) => {
-                    if let Some(agent) = self
-                        .panels
-                        .pane_metadata(&id)
-                        .and_then(|row| row.agent.as_ref().map(|a| a.name.clone()))
-                    {
-                        self.open_cross_folder_handoff(&agent, &id);
-                    }
-                }
-                (GiveToAgent, NavigationTarget::Pane(id)) => {
-                    if self.focused != id {
-                        self.terminal_input("pane.focus", json!({"pane": id}));
-                        self.focused = id;
-                    }
-                    self.give_to_agent();
-                }
-                (OpenOutput, NavigationTarget::Pane(id)) => {
-                    if self.focused != id {
-                        self.terminal_input("pane.focus", json!({"pane": id}));
-                        self.focused = id;
-                    }
-                    match self.commands.menu_pick.take() {
-                        Some((session, id)) => self.open_command(&session, id),
-                        None => self.open_chosen_output(),
-                    }
-                }
-                (DownloadFromHost, NavigationTarget::Pane(id)) => self.open_download(&id),
-                (ClearStatus | SnoozeStatus | RestoreStatus, NavigationTarget::Pane(id)) => {
-                    if let Some(key) = self
-                        .panels
-                        .pane_metadata(&id)
-                        .and_then(|row| row.attention.key.clone())
-                    {
-                        if *action == RestoreStatus {
-                            self.restore_attention(&id, &key);
-                        } else {
-                            self.hide_attention(&id, &key, *action == SnoozeStatus);
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        self.sync();
-    }
-
     /// A press inside a panel. True when the panel took it.
     pub(in crate::app) fn panel_click_at_pointer(&mut self) -> bool {
         // Around a card without the keys, the changes panel is still pressed.
@@ -606,7 +415,9 @@ impl App {
                         .navigator
                         .get(i)
                         .filter(|row| {
-                            !self.panels.rail_shown() && !matches!(row, NavigatorRow::Workspace(_))
+                            !self.panels.rail_shown()
+                                && !matches!(row, NavigatorRow::Workspace(_))
+                                && !matches!(row, NavigatorRow::Tab(tab) if tab.window)
                         })
                         .map(NavigatorRow::target);
                     if let Some(target) = rename
@@ -1103,6 +914,15 @@ impl App {
         if !self.panel_unobstructed() {
             return false;
         }
+        // ⌘K on a run row of Activity: the run's menu, as a right press gives.
+        if focus == PanelFocus::Right
+            && self.is_actions_key(key)
+            && self.panels.run_evidence.is_none()
+            && self.panels.content_mode() == RightMode::Activity
+            && self.open_activity_run_menu(self.panels.act_sel)
+        {
+            return true;
+        }
         // Reply and Changes use Left and Right themselves; with Alt they step the run's views.
         if focus == PanelFocus::Right
             && self.modifiers.alt_key()
@@ -1463,27 +1283,4 @@ impl App {
     }
 
     // ----------------------------------------------------------- palette
-}
-
-/// Why a request meant for one run of an agent is not sent: the name is now another run's, or
-/// nothing.
-#[derive(Debug, PartialEq, Eq)]
-pub(in crate::app) enum RunMismatch<'a> {
-    Another(&'a str),
-    NotRunning(&'a str),
-}
-
-impl std::fmt::Display for RunMismatch<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Another(agent) => write!(
-                f,
-                "{agent} is now working on another run. Open that run to ask it for a change."
-            ),
-            Self::NotRunning(agent) => write!(
-                f,
-                "{agent} is not running this work now. Start it again to ask it for a change."
-            ),
-        }
-    }
 }

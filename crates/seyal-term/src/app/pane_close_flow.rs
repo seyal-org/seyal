@@ -8,6 +8,7 @@ use pane_close::{Facts, Focus, Outcome, Plan, ToastButton};
 impl App {
     /// Cmd+W, the header's close button, the palette's Close Pane: the one way a single pane closes.
     pub(super) fn request_pane_close(&mut self, pane: &str) {
+        self.pick_pane(pane);
         let Some(facts) = self.close_facts(pane) else {
             // Nothing is known about the pane (or it is not on screen): ask with the card
             // rather than do nothing.
@@ -41,6 +42,12 @@ impl App {
     fn close_pane_now(&mut self, facts: &Facts, toast: Option<pane_close::Toast>) {
         self.pending_undo = toast.map(|t| (t, Instant::now()));
         let params = json!({"pane":facts.pane,"confirm":true,"close_empty_workspace":facts.closes_workspace});
+        // Refused (a page tab is in front and this pane was not chosen): nothing closes, no notice.
+        if self.page_blocks("pane.close", &params) {
+            self.pending_undo = None;
+            self.refused_in_page();
+            return;
+        }
         self.launch_action("pane.close".into(), params);
         // Without an event loop the action ran in place; with one, its completion shows the toast.
         if self.proxy.is_none() {

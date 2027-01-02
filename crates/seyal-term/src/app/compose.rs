@@ -186,13 +186,7 @@ impl App {
         !inline_rename
             && !matches!(
                 self.overlay,
-                Overlay::WorkspaceMenu
-                    | Overlay::Bell
-                    | Overlay::Workspaces
-                    | Overlay::Sessions
-                    | Overlay::ConnectionsView
-                    | Overlay::ReviewView
-                    | Overlay::OutputView
+                Overlay::WorkspaceMenu | Overlay::Bell | Overlay::Workspaces | Overlay::Sessions
             )
     }
     /// How long a popover takes to appear (240 ms, a dialog 300 ms, both on the spring) or to
@@ -295,13 +289,14 @@ impl App {
         if !chrome::tabs_in_titlebar(self) {
             return;
         }
-        let count = active_workspace_tabs(&self.last_layout).len();
+        let count = self.shown_tabs().len();
         let width = self.geometry().viewport[2];
         let toolbar = Toolbar::new(self, width);
         let Some(strip) = toolbar.strip() else {
             return;
         };
-        if !self.tab_strip.follow_due(&self.tab, count, strip.view[2]) {
+        let shown = self.shown_tab_id().to_owned();
+        if !self.tab_strip.follow_due(&shown, count, strip.view[2]) {
             return;
         }
         let Some(&(start, each)) = strip.spans.get(strip.active) else {
@@ -768,7 +763,7 @@ impl App {
         if let Some(drag) = self.tab_drag.as_ref().filter(|d| d.moved)
             && let Some(to) = drag.to
         {
-            let tabs = active_workspace_tabs(&self.last_layout);
+            let tabs = self.shown_tabs();
             let from = tabs.iter().position(|t| t["id"] == drag.tab);
             let target = tabs.get(to).and_then(|t| t["id"].as_str());
             if let (Some(from), Some(target)) = (from, target)
@@ -895,7 +890,7 @@ impl App {
                 host,
                 &self.host_chip(),
                 self.panels.rail_shown(),
-                self.overlay == Overlay::ConnectionsView
+                self.connections_front()
                     || (self.overlay == Overlay::None && super::scene::contains(host, pointer)),
                 colors,
             );
@@ -1015,6 +1010,20 @@ impl App {
         if self.overlay != Overlay::None || self.cx_open() {
             s.cursor = None;
             draw_overlay(self, &mut chrome, logical_width, logical_height);
+            // A page tab covers the pop-ups drawn before it: they show over it, Undo too.
+            if self.page_front() {
+                // The tab's hover card hangs over the page, beside the row it belongs to.
+                self.draw_hints(&mut chrome, &toolbar, &geometry, colors);
+                popover::draw_pane_close(self, &mut chrome, &geometry);
+                panels::draw_popups(
+                    &mut chrome,
+                    &self.popup_layout(),
+                    pointer,
+                    colors,
+                    Instant::now(),
+                    self.motion_allowed(),
+                );
+            }
         } else if self.pane_drag.is_none()
             && self.resize_drag.is_none()
             && self.float_drag.is_none()

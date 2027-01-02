@@ -134,6 +134,8 @@ impl Runtime {
             "keepalive_secs": p.keepalive_secs, "managed_control": p.managed_control,
             "group": p.group, "tags": p.tags, "favorite": p.favorite, "last_opened_ms": p.last_opened_ms,
             "transport": "ssh", "state": Self::state_name(c), "grants_ending": ending,
+            // A connection being made (by anybody): it is not yet a state, and removal cancels it.
+            "connecting": h.connects.running.get(&p.id).is_some_and(|attempts| !attempts.is_empty()),
             "forward_rules": p.forward_rules.len(), "forwards_open": forwards_open});
         // An imported host: ssh is given the alias, so settings not saved here come from that file.
         if let Some(alias) = &p.ssh_alias {

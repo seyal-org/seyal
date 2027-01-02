@@ -2,9 +2,7 @@
 //! Only the rows in view are built, so the cost does not grow with the size of the output.
 
 use super::output_doc::{Doc, Pos, cells, display, runs};
-use super::output_view::{
-    A11Y_CLOSE, A11Y_COPY, A11Y_FIND, A11Y_HEADER, A11Y_LINE, Body, Geo, OutputView,
-};
+use super::output_view::{A11Y_COPY, A11Y_FIND, A11Y_HEADER, A11Y_LINE, Body, Geo, OutputView};
 use super::*;
 use crate::app::gpu::{UiColor, UiShape, UiText};
 use crate::app::kit::{self, ButtonKind, ButtonState, Radius};
@@ -164,15 +162,6 @@ pub(super) fn draw(
         copy_label,
         ButtonKind::Secondary,
         hot(geo.copy),
-        None,
-        colors,
-    );
-    kit::pill_button(
-        scene,
-        geo.close,
-        "Close",
-        ButtonKind::Secondary,
-        hot(geo.close),
         None,
         colors,
     );
@@ -363,7 +352,7 @@ fn selected_cols(doc: &Doc, seg: super::output_doc::Seg, a: Pos, b: Pos) -> Opti
     (c1 > c0).then_some((c0, c1))
 }
 
-/// A list: the header, Copy, Find and Close as buttons, then the lines in view.
+/// A list: the header, Copy and Find as buttons, then the lines in view.
 pub(super) fn accessible(view: &OutputView) -> panels::AccessiblePanel {
     let mut rows = vec![(
         A11Y_HEADER,
@@ -407,11 +396,6 @@ pub(super) fn accessible(view: &OutputView) -> panels::AccessiblePanel {
         } else {
             "Find in this output".to_owned()
         },
-        false,
-    ));
-    rows.push((
-        A11Y_CLOSE,
-        "Close. Escape closes the view".to_owned(),
         false,
     ));
     match &view.body {

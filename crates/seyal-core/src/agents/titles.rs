@@ -199,13 +199,15 @@ impl Runtime {
         } else {
             None
         };
-        let kind = agent.kind.clone();
+        // The agent's own name: unnamed agents are named after their kind and made unique, so
+        // two of one kind in one folder do not read the same (D2.4).
+        let kind = agent.name.clone();
         drop(agents);
         let assignment = assignment.map(|title| self.scrub_text(&title));
         let fallback = cwd
             .and_then(|cwd| Path::new(cwd).file_name().and_then(|n| n.to_str()))
             .and_then(|folder| short_title(&self.scrub_text(&format!("{kind} in {folder}"))))
-            .or_else(|| short_title(&kind));
+            .or_else(|| short_title(&self.scrub_text(&kind)));
         Some(PaneAgentTitle {
             manual,
             assignment,

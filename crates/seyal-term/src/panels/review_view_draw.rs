@@ -214,23 +214,48 @@ fn head(
     pointer: Point,
     colors: ChromeColors,
 ) {
-    let repo = &state.changes.repo;
-    let title = if repo.is_empty() {
-        "Review".to_owned()
-    } else {
-        format!("Review \u{b7} {}", folder_name(repo))
-    };
     say(
         scene,
         layout.title,
-        &title,
-        13.5,
+        "Review",
+        15.0,
         colors.text,
         Style {
             semibold: true,
             ..REGULAR
         },
     );
+    // The project, its files and the agents they came from, beside the name.
+    let repo = &state.changes.repo;
+    if !repo.is_empty() {
+        let files = state.changes.files.len();
+        let mut agents: Vec<&str> = state
+            .changes
+            .attribution
+            .values()
+            .flat_map(|file| file.contributors.iter().map(|c| c.agent.as_str()))
+            .collect();
+        agents.sort_unstable();
+        agents.dedup();
+        let mut words = format!(
+            "{}, {files} file{}",
+            folder_name(repo),
+            if files == 1 { "" } else { "s" }
+        );
+        if agents.len() > 1 {
+            words.push_str(&format!(" from {} agents", agents.len()));
+        }
+        let at = kit::text_width_w("Review", 15.0, kit::Weight::Semibold) + 12.0;
+        let room = (layout.title[2] - at).max(0.0);
+        say(
+            scene,
+            [layout.title[0] + at, layout.title[1], room, layout.title[3]],
+            &words,
+            13.0,
+            tokens::text_secondary(colors.dark),
+            REGULAR,
+        );
+    }
     if layout.since[2] > 0.0 {
         kit::segmented_sized(
             scene,
@@ -283,18 +308,6 @@ fn head(
             colors,
         );
     }
-    if contains(layout.close, pointer) {
-        fill(scene, layout.close, tokens::hover(colors.dark), 8.0);
-    }
-    crate::app::chrome::icon(
-        scene,
-        [
-            layout.close[0] + layout.close[2] * 0.5,
-            layout.close[1] + layout.close[3] * 0.5,
-        ],
-        crate::app::chrome::Icon::Close,
-        tokens::text_tertiary(colors.dark),
-    );
     fill(
         scene,
         [layout.card[0], layout.card[1] + 40.0, layout.card[2], 1.0],
@@ -334,7 +347,7 @@ fn footer(
         REGULAR,
     );
     // Two at most: the other keys are in the tooltips and the docs.
-    let hints = "Drag over lines to comment \u{b7} Esc close";
+    let hints = "Drag over lines to comment";
     let hint_w = kit::text_width(hints, 12.0) + 8.0;
     if right - hint_w > footer[0] + used + 16.0 {
         say(

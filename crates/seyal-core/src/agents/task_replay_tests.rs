@@ -135,6 +135,37 @@ fn p04_tabs_started_for_agents_in_the_same_folder_have_different_names() {
 }
 
 #[test]
+fn d2_4_two_unnamed_agents_of_one_kind_in_one_folder_are_told_apart_in_the_panel_rows() {
+    let rt = Runtime::new();
+    let dir = crate::test_support::unique_dir("d24-agent-tabs");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut panes = Vec::new();
+    for _ in 0..2 {
+        let started = rt
+            .call(
+                "agent.start",
+                json!({"kind":"generic","argv":["/bin/cat"],"placement":"tab","cwd":dir}),
+            )
+            .unwrap();
+        panes.push(started["pane"].clone());
+    }
+    let rows = rt.panel_titles().unwrap();
+    let titles: Vec<_> = panes
+        .iter()
+        .map(|pane| {
+            rows.iter().find(|row| &row["pane"] == pane).unwrap()["agent_title"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    assert_ne!(titles[0], titles[1], "{titles:?}");
+    assert!(titles[0].starts_with("generic") && titles[1].starts_with("generic-2"), "{titles:?}");
+    let _ = rt.shutdown(Duration::from_secs(2));
+    crate::test_support::remove_own(&dir).unwrap();
+}
+
+#[test]
 fn p04_window_uses_task_title_then_task_words_for_unnamed_agents() {
     let rt = Runtime::new();
     rt.call(

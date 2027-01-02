@@ -78,6 +78,13 @@ keyactions.rs workspace
 keyactions/broadcast.rs workspace
 # Term file owners (Core's architecture checks apply to the entries without comments).
 # crates/seyal-term/src/app/window_report.rs desktop event loop
+# crates/seyal-term/src/app/window_tabs.rs desktop window tabs
+# crates/seyal-term/src/panel_ctl/run_mismatch.rs desktop agents
+# crates/seyal-term/src/app/window_review.rs desktop window tabs
+# crates/seyal-term/src/app/review_tab_tests.rs desktop window tabs
+# crates/seyal-term/src/cx/guard_page_tests.rs desktop window tabs
+# crates/seyal-term/src/app/window_tab_tests.rs desktop window tabs
+# crates/seyal-term/src/app/paste_flow.rs desktop input
 # crates/seyal-term/src/app/whats_new.rs desktop notices
 # crates/seyal-term/src/app/first_steps.rs desktop notices
 # crates/seyal-term/src/app/agent_reports.rs desktop agents
@@ -152,6 +159,8 @@ workflows/actions.rs agents
 workflows/child.rs agents
 workflows/execute.rs agents
 workflows/library.rs agents
+workflows/pane_run.rs agents
+workflows/pane_tests.rs agents
 workflows/records.rs agents
 workflows/save_approval.rs agents
 workflows/target.rs agents
@@ -314,6 +323,9 @@ frozen-dirs
 # seyal-term/src/chrome/status.rs terminal
 # seyal-term/src/panel_ctl/agent_keys.rs terminal
 # seyal-term/src/panel_ctl/sidebar_size.rs terminal
+# seyal-term/src/panel_ctl/row_menu.rs terminal
+# seyal-term/src/panel_ctl/sidebar_actions.rs terminal
+# seyal-term/src/form_build/choices.rs terminal
 # seyal-term/src/panels/pane_rows.rs terminal
 # seyal-term/src/panels/right/activity_draw.rs terminal
 # seyal-term/src/panels/right/activity_groups.rs terminal
@@ -351,6 +363,7 @@ frozen-dirs
 # seyal-term/src/app/give_agent_tests.rs terminal
 # seyal-term/src/app/waiting.rs terminal
 # seyal-term/src/app/waiting_draw.rs terminal
+# seyal-term/src/app/waiting_draw/next_card.rs terminal
 # seyal-term/src/app/waiting_a11y.rs terminal
 # seyal-term/src/app/waiting_tests.rs terminal
 # seyal-term/src/panels/agents/window.rs terminal

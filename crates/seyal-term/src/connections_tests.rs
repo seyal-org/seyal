@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::Overlay;
 use crate::app::cx::hosts::{attach_panes, hosts_from};
 use serde_json::{Value, json};
 
@@ -196,13 +197,14 @@ fn a_press_on_the_chip_opens_connections_at_the_panes_host_and_closes_it_again()
         {"pane":"p1","title":"t","focused":true,"host":"me@alpha.example"}]}));
     app.panels.rows.append(&mut rows);
     app.open_connections_at_focus();
-    assert!(app.overlay == Overlay::ConnectionsView);
+    assert!(app.connections_front());
     assert_eq!(app.cx_selected_host().as_deref(), Some(id.as_str()));
+    // Pressing it again goes to the tab there is: the chip does not close it.
     app.open_connections_at_focus();
-    assert!(app.overlay == Overlay::None);
+    assert!(app.connections_front() && app.window_tabs.ids().len() == 1);
     // A screen reader's press on the chip does the same.
     assert!(app.accessible_chip_click(accesskit::NodeId(A11Y_HOST_CHIP)));
-    assert!(app.overlay == Overlay::ConnectionsView);
+    assert!(app.connections_front());
 }
 
 #[test]

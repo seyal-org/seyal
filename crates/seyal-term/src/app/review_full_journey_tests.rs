@@ -112,7 +112,7 @@ fn comment(app: &mut App, text: &str, words: &str) {
             .as_ref()
             .and_then(|c| c.error.clone())
     );
-    assert!(app.overlay == Overlay::ReviewView, "back to the view");
+    assert!(app.review_front(), "back to the view");
 }
 
 /// Accepts the questions an undo or a put-back asks, the second one when an agent works.
@@ -172,10 +172,7 @@ fn comment_send_fix_since_undo_and_keep_across_a_restart() {
 
     // Opened from the palette.
     app.open_palette_for("Review Changes");
-    assert!(
-        app.overlay == Overlay::ReviewView,
-        "the palette row opens the view"
-    );
+    assert!(app.review_front(), "the palette row opens the view");
     until("the view's diff", || !app.panels.review.tree.is_empty());
 
     comment(&mut app, "+first change", "Check the first change");
@@ -198,7 +195,7 @@ fn comment_send_fix_since_undo_and_keep_across_a_restart() {
             text.contains("Mind the overflow") && text.contains("Check the second change")
         })
     });
-    assert!(app.overlay == Overlay::ReviewView);
+    assert!(app.review_front());
 
     // The agent marks the comments fixed with the command the message gave it, and edits.
     let text = std::fs::read_to_string(&received).unwrap();
@@ -268,7 +265,7 @@ fn comment_send_fix_since_undo_and_keep_across_a_restart() {
     until("the hunk undone", || {
         app.overlay != Overlay::Confirm && app.panels.review.undo.is_some()
     });
-    assert!(app.overlay == Overlay::ReviewView);
+    assert!(app.review_front());
     let file = || std::fs::read_to_string(repo.join("f.txt")).unwrap();
     assert!(!file().contains("line 25 fixed"), "{}", file());
     assert!(file().contains("first change"), "the other hunks stand");

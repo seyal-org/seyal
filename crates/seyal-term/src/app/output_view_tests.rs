@@ -157,7 +157,7 @@ fn the_button_opens_the_whole_output_and_the_words_match_copy_output() {
     });
     pointer_at(&mut app, [open[0] + open[2] * 0.5, open[1] + open[3] * 0.5]);
     app.left_press();
-    assert_eq!(app.overlay, Overlay::OutputView);
+    assert!(app.output_front());
     wait_for(&mut app, "the text", |a| {
         a.commands
             .output
@@ -175,7 +175,7 @@ fn the_button_opens_the_whole_output_and_the_words_match_copy_output() {
 }
 
 #[test]
-fn no_key_reaches_the_shell_while_the_view_is_up_and_escape_closes_find_first() {
+fn no_key_reaches_the_shell_while_the_tab_is_in_front_and_escape_closes_find_only() {
     let Some(mut app) = window() else { return };
     let (session, id) = run(&mut app, "echo shown");
     open(&mut app, &session, id);
@@ -206,15 +206,18 @@ fn no_key_reaches_the_shell_while_the_view_is_up_and_escape_closes_find_first() 
         ModifiersState::empty(),
         None,
     );
-    assert_eq!(app.overlay, Overlay::OutputView, "Escape closed find only");
+    assert!(app.output_front(), "Escape closed find only");
     assert!(app.commands.output.as_ref().unwrap().find.is_none());
+    // Esc never closes a tab: a second one changes nothing, ⌘W closes it.
     key(
         &mut app,
         WinitKey::Named(NamedKey::Escape),
         ModifiersState::empty(),
         None,
     );
-    assert_eq!(app.overlay, Overlay::None);
+    assert!(app.output_front() && app.commands.output.is_some());
+    app.request_close_window_tab("window:output");
+    assert!(!app.output_front());
     assert!(app.commands.output.is_none());
     std::thread::sleep(Duration::from_millis(300));
     let read = app.call("session.read", json!({"session":session}));
@@ -295,7 +298,7 @@ fn find_selection_and_copy_work_on_the_text_and_a_rerun_leaves_the_view_alone() 
     app.force_dirty = true;
     app.sync();
     assert_eq!(text_of(&app), before);
-    assert_eq!(app.overlay, Overlay::OutputView);
+    assert!(app.output_front());
     key(&mut app, WinitKey::Character("a".into()), primary(), None);
     key(&mut app, WinitKey::Character("c".into()), primary(), None);
     assert_eq!(RealClipboard::peek().as_deref(), Some(before.as_str()));
@@ -375,13 +378,16 @@ fn the_view_is_readable_at_the_smallest_window_and_names_its_parts() {
     let panel = app.output_view_accessible();
     let words: Vec<&str> = panel.rows.iter().map(|r| r.1.as_str()).collect();
     assert!(words.iter().any(|w| w.starts_with("Copy All")));
-    assert!(words.iter().any(|w| w.starts_with("Close")));
+    assert!(
+        !words.iter().any(|w| w.starts_with("Close")),
+        "no button of its own"
+    );
     assert!(words.contains(&"one"));
     assert!(panel.rows.iter().any(|r| r.2), "the reader lands on a line");
     assert!(output_view::owns(panel.rows[0].0));
-    // Press Close with the screen reader.
-    app.output_view_accessible_click(output_view::A11Y_CLOSE);
-    assert_eq!(app.overlay, Overlay::None);
+    // The tab's own close (⌘W, its button) closes it.
+    app.request_close_window_tab("window:output");
+    assert!(!app.output_front());
 }
 
 #[test]
@@ -400,11 +406,7 @@ fn the_parts_of_the_view_fit_in_any_rectangle_from_the_smallest_window_up() {
                         && r[1] + r[3] <= rect[1] + rect[3] + 0.01
                 };
                 if width >= 340 {
-                    assert!(inside(g.close) && inside(g.copy) && find_fits, "{width}");
-                    assert!(
-                        g.close[0] >= g.copy[0] + g.copy[2],
-                        "buttons overlap at {width}"
-                    );
+                    assert!(inside(g.copy) && find_fits, "{width}");
                     assert!(g.header[0] + g.header[2] <= g.copy[0] + 0.01, "{width}");
                 }
                 if height >= 400.0 {
@@ -426,6 +428,8 @@ const PALETTE_NAME: &str = "Open Command Output\u{2026}";
 #[test]
 fn the_dropdown_behind_the_arrow_opens_the_output_by_pointer_and_by_keys() {
     let Some(mut app) = window() else { return };
+    // The rows sit where the real font puts them, whichever test ran before.
+    let _ = crate::app::gpu::text_measure::install_system_ui_for_tests();
     run(&mut app, "PROMPT='$ '; PS1='$ '");
     let (session, id) = run(&mut app, "seq 1 3");
     let pane = app.focused.clone();
@@ -463,7 +467,7 @@ fn the_dropdown_behind_the_arrow_opens_the_output_by_pointer_and_by_keys() {
     let last = command_results_draw::row_rect_for_test(menu, rows - 1);
     pointer_at(&mut app, [last[0] + last[2] * 0.5, last[1] + last[3] * 0.5]);
     app.left_press();
-    assert_eq!(app.overlay, Overlay::OutputView);
+    assert!(app.output_front());
     wait_for(&mut app, "the text", |a| {
         a.commands
             .output
@@ -471,7 +475,7 @@ fn the_dropdown_behind_the_arrow_opens_the_output_by_pointer_and_by_keys() {
             .is_some_and(|v| v.doc().is_some())
     });
     assert_eq!(text_of(&app), "1\n2\n3");
-    app.output_close();
+    app.close_window_tab("window:output");
     // By keys: open the dropdown, Up wraps to the last row, Return.
     app.commands.menu = Some(command_results::Menu {
         pane,
@@ -480,7 +484,7 @@ fn the_dropdown_behind_the_arrow_opens_the_output_by_pointer_and_by_keys() {
     });
     assert!(app.command_menu_key(&WinitKey::Named(NamedKey::ArrowUp)));
     assert!(app.command_menu_key(&WinitKey::Named(NamedKey::Enter)));
-    assert_eq!(app.overlay, Overlay::OutputView);
+    assert!(app.output_front());
 }
 
 #[test]
@@ -552,7 +556,7 @@ fn search_the_menu_bar_and_the_right_click_menu_offer_it_only_where_there_is_a_c
     );
     // Picking the palette row opens the chosen or last command.
     app.start_palette_action(PALETTE_NAME.to_owned(), &row, false);
-    assert_eq!(app.overlay, Overlay::OutputView);
+    assert!(app.output_front());
     let _ = (session, id);
 }
 
@@ -568,7 +572,7 @@ fn a_real_finished_command_opens_through_the_edit_menu_entry() {
     });
     assert!(app.menu_state().has_output, "the Edit entry is enabled");
     app.apply_menu_action(menu_model::MenuAction::OpenOutput);
-    assert_eq!(app.overlay, Overlay::OutputView);
+    assert!(app.output_front());
     wait_for(&mut app, "the text", |a| {
         a.commands
             .output
@@ -579,14 +583,9 @@ fn a_real_finished_command_opens_through_the_edit_menu_entry() {
     let view = app.commands.output.as_ref().unwrap();
     assert_eq!(view.command, "printf 'first\\nsecond\\n'");
     assert!(view.result.starts_with("Finished in "));
-    // The terminal behind is as it was, and Esc gives it back.
-    key(
-        &mut app,
-        WinitKey::Named(NamedKey::Escape),
-        ModifiersState::empty(),
-        None,
-    );
-    assert_eq!(app.overlay, Overlay::None);
+    // The terminal behind is as it was, and closing the tab gives it back.
+    app.request_close_window_tab("window:output");
+    assert!(!app.output_front());
     assert!(app.rt.screen(&session).is_some());
 }
 
@@ -703,7 +702,7 @@ fn a_trackpad_moves_by_parts_of_a_row_and_closing_never_waits_for_a_slow_read() 
     assert!(slow.submit(|_| std::thread::sleep(Duration::from_secs(4))));
     app.commands.output.as_mut().unwrap().worker = Some(slow);
     let began = Instant::now();
-    app.output_close();
+    app.close_window_tab("window:output");
     assert!(
         began.elapsed() < Duration::from_millis(500),
         "{:?}",
@@ -719,7 +718,10 @@ fn a_screen_reader_can_press_the_window_controls_while_the_view_is_up() {
     let node = accessibility::A11Y_NEW_TAB;
     assert!(!app.cx_accessible_click(node), "the press goes on");
     assert_eq!(app.overlay, Overlay::None);
-    assert!(app.commands.output.is_none());
+    assert!(
+        app.output_front(),
+        "a press on the window's controls closes no tab"
+    );
 }
 
 #[cfg(target_os = "macos")]
@@ -795,4 +797,174 @@ fn a_command_that_is_no_longer_kept_says_so() {
     app.open_command(&session, id + 1000);
     assert_eq!(app.overlay, Overlay::None);
     assert!(app.commands.output.is_none());
+}
+
+#[test]
+fn opening_an_output_again_goes_to_its_tab_and_nothing_of_it_is_kept_in_the_layout() {
+    let Some(mut app) = window() else { return };
+    let (session, id) = run(&mut app, "echo once");
+    open(&mut app, &session, id);
+    assert_eq!(app.window_tabs.ids(), ["window:output"]);
+    let core = app.core_tab_ids()[0].clone();
+    app.activate_tab(&core);
+    assert!(!app.output_front());
+    open(&mut app, &session, id);
+    assert!(app.output_front());
+    assert_eq!(
+        app.window_tabs.ids(),
+        ["window:output"],
+        "one tab, found again"
+    );
+    assert!(!app.last_layout.to_string().contains("window:"));
+    // A snapshot: a window that starts again has no such tab.
+    let fresh = App::with_runtime(None, Runtime::new());
+    assert!(fresh.window_tabs.is_empty() && fresh.commands.output.is_none());
+}
+
+// ---- the menu bar and the pointer in the Output tab
+
+fn output_tab(app: &mut App, text: &str) {
+    let geo = {
+        let view = output_view::OutputView::new(&fixture_item());
+        app.output_geo(&view)
+    };
+    app.commands.output = Some(fixture_view(text, &geo));
+    app.show_window_tab(window_tabs::WindowTabKind::Output);
+    assert!(app.output_front());
+}
+
+fn tab_app() -> App {
+    let (mut app, _) = super::ui_tests::app_with_real_tabs(1);
+    app.viewport_size = (1280, 720);
+    app.scale = 1.0;
+    app.cell = (8.0, 16.0);
+    app.reduced_motion = true;
+    app.window_focused = true;
+    app
+}
+
+/// A drag that began in the page goes on where the pointer goes: beside the page and outside
+/// the window, it extends the selection, scrolls below the text, and ends at the release.
+#[test]
+fn a_drag_in_the_output_tab_goes_on_outside_the_page_and_ends_anywhere() {
+    let mut app = tab_app();
+    let lines: Vec<String> = (0..400).map(|i| format!("line {i} needle")).collect();
+    output_tab(&mut app, &lines.join("\n"));
+    let geo = geo_now(&app);
+    pointer_at(&mut app, [geo.body[0] + 60.0, geo.body[1] + 40.0]);
+    app.left_press();
+    let at = |app: &mut App, p: Point| {
+        app.cursor_moved(winit::dpi::PhysicalPosition::new(
+            f64::from(p[0]),
+            f64::from(p[1]),
+        ))
+    };
+    let view = |app: &App| {
+        let v = app.commands.output.as_ref().unwrap();
+        (v.sel, v.top.get())
+    };
+    at(&mut app, [geo.body[0] + 200.0, geo.body[1] + 100.0]);
+    let (inside, top) = view(&app);
+    // Beside the page (over the sidebar's place) and outside the window to the left.
+    at(&mut app, [5.0, geo.body[1] + 300.0]);
+    assert_ne!(
+        view(&app).0,
+        inside,
+        "the selection follows past the page's edge"
+    );
+    at(&mut app, [-40.0, geo.body[1] + 300.0]);
+    assert!(view(&app).0.is_some());
+    // Under the text: it scrolls.
+    for i in 0..5 {
+        at(&mut app, [geo.body[0] + 200.0, 725.0 + i as f32]);
+    }
+    assert!(view(&app).1 > top, "it scrolls below the text");
+    app.left_release();
+    let (kept, _) = view(&app);
+    at(&mut app, [geo.body[0] + 100.0, geo.body[1] + 60.0]);
+    assert_eq!(
+        view(&app).0,
+        kept,
+        "after the release a move selects nothing"
+    );
+}
+
+#[cfg(target_os = "macos")]
+mod menu {
+    use super::*;
+    use crate::app::menu_model::{Entry, MenuAction, model};
+    use crate::clipboard::Clipboard;
+
+    fn enabled(app: &App, wanted: MenuAction) -> bool {
+        model(&app.menu_state())
+            .into_iter()
+            .flat_map(|m| m.entries)
+            .find_map(|e| match e {
+                Entry::Item(i) if i.action == wanted => Some(i.enabled),
+                _ => None,
+            })
+            .expect("the item is in the menu")
+    }
+
+    #[test]
+    fn edit_copy_copies_the_output_tab_and_never_reaches_the_hidden_pane() {
+        let mut app = tab_app();
+        output_tab(&mut app, "a b c");
+        assert!(
+            enabled(&app, MenuAction::Copy),
+            "Edit > Copy is on in the Output tab"
+        );
+        assert!(
+            !enabled(&app, MenuAction::Paste),
+            "no text field has the keys: Paste is off"
+        );
+        // Through the menu: the selection of the tab goes to the clipboard.
+        app.commands.output.as_mut().unwrap().select_all();
+        app.apply_menu_action(MenuAction::Copy);
+        assert_eq!(RealClipboard::peek().as_deref(), Some("a b c"));
+        RealClipboard::reset();
+        // The commands that belong to the pane stay off.
+        for action in [
+            MenuAction::CopyOutput,
+            MenuAction::OpenOutput,
+            MenuAction::GiveToAgent,
+        ] {
+            let said = format!("{action:?}");
+            assert!(!enabled(&app, action), "{said}");
+        }
+    }
+
+    #[test]
+    fn edit_paste_fills_a_text_field_of_the_page_and_goes_nowhere_else() {
+        let mut app = tab_app();
+        app.cx_show(crate::app::cx::Show {
+            view: crate::app::cx::View::Manage,
+            host_id: None,
+            page: None,
+            tab: None,
+            group: None,
+            new_host: true,
+            text: None,
+            refused: None,
+        });
+        assert!(app.connections_front());
+        assert!(
+            enabled(&app, MenuAction::Paste),
+            "New Host has a field that has the keys"
+        );
+        assert!(
+            !enabled(&app, MenuAction::Copy),
+            "nothing of the page to copy"
+        );
+        RealClipboard.set_text("ops@10.0.4.21").unwrap();
+        app.apply_menu_action(MenuAction::Paste);
+        RealClipboard::reset();
+        let mut scene = crate::app::gpu::UiScene::default();
+        let size = app.geometry().viewport;
+        app.cx_draw_under(&mut scene, size[2], size[3]);
+        assert!(
+            scene.texts().iter().any(|t| t.text.contains("10.0.4.21")),
+            "the address is in the form"
+        );
+    }
 }

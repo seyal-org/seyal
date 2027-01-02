@@ -1,5 +1,5 @@
 use super::{
-    App, Overlay, PaneView, Value, active_workspace_tabs,
+    App, Overlay, PaneView, Value,
     appearance::{HeaderDensity, PaneSignals, Status},
     gpu,
     gpu::{Motion, UiColor, UiScene, UiShape, UiText},

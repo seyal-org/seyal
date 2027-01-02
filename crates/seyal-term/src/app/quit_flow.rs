@@ -43,6 +43,9 @@ impl App {
     /// The window's close button (or the menu's Quit while it is mapped to closing).
     pub(super) fn window_close_requested(&mut self, el: &ActiveEventLoop) {
         self.revert_open_preview();
+        if self.ask_before_leaving("close") {
+            return;
+        }
         // A window that hosts its own runtime (`--local`) takes its shells with it: nothing to ask.
         if !self.rt.is_remote() && !self.snapshot_mode {
             el.exit();

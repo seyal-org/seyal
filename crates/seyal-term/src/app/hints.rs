@@ -381,7 +381,7 @@ impl App {
     /// What the pointer rests on, for the tooltip and the card.
     fn dwell_targets(&self) -> (Option<Tip>, Option<String>) {
         if self.overlay != Overlay::None
-            || self.cx_open()
+            || self.cx_layer_open()
             || self.pane_drag.is_some()
             || self.resize_drag.is_some()
             || self.float_drag.is_some()
@@ -589,7 +589,7 @@ impl App {
         geometry: &scene::Geometry,
         colors: ChromeColors,
     ) {
-        if self.overlay != Overlay::None || self.cx_open() {
+        if self.overlay != Overlay::None || self.cx_layer_open() {
             return;
         }
         if self.hints.hold.shown().is_some() {
@@ -733,9 +733,7 @@ impl App {
 
     /// The 1-based position of a tab among the active workspace's tabs.
     fn tab_ordinal(&self, id: &str) -> Option<u8> {
-        let at = active_workspace_tabs(&self.last_layout)
-            .iter()
-            .position(|tab| tab["id"] == id)?;
+        let at = self.shown_tabs().iter().position(|tab| tab["id"] == id)?;
         u8::try_from(at + 1).ok().filter(|n| *n <= 9)
     }
 

@@ -83,7 +83,7 @@ impl App {
                 (text, laid.controls)
             });
         // The wide view covers the right panel: a screen reader meets the view instead.
-        let right = geometry.right_panel.is_some() && self.overlay != Overlay::ReviewView;
+        let right = geometry.right_panel.is_some() && !self.review_front();
         let mut panel_nodes = panels::accessible_panels(&self.panels, right, ids);
         if right {
             panel_nodes.extend(panels::accessible_review(&self.panels));
@@ -184,11 +184,12 @@ impl App {
         } else {
             ids.clear_navigation();
         }
-        let accessible_tabs: Vec<AccessibleTab> = active_workspace_tabs(&self.last_layout)
+        let accessible_tabs: Vec<AccessibleTab> = self
+            .shown_tabs()
             .iter()
             .enumerate()
             .filter_map(|(index, tab)| {
-                let selected = tab["id"] == self.tab.as_str();
+                let selected = tab["id"] == self.shown_tab_id();
                 Some(AccessibleTab {
                     key: tab["id"].as_str()?.to_owned(),
                     label: super::tab_jump::title_of(self, tab, index),

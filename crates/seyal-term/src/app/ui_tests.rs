@@ -1056,6 +1056,8 @@ fn pane_context_menu_renames_the_clicked_pane_without_switching_workspaces() {
             panels::SidebarMenuAction::ViewObjective,
             panels::SidebarMenuAction::ClearObjective,
             panels::SidebarMenuAction::GiveToAgent,
+            panels::SidebarMenuAction::ConfigureRecovery,
+            panels::SidebarMenuAction::ClosePane,
         ]
     );
     // A menu opened with the pointer shows no lens: the first key shows it, the next acts.

@@ -534,7 +534,6 @@ pub(super) fn run(app: &mut App, at: usize) {
         Act::Remove => remove(app, &host),
         Act::Core(item) => {
             if let Kind::Host(core) = &menu.kind {
-                app.cx_keep_under();
                 app.query.clear();
                 app.pick = None;
                 app.set_overlay(super::Overlay::Palette);
