@@ -229,6 +229,7 @@ const STORES: &[&str] = &[
     "history",
     "workflows",
     "workflow-runs.json",
+    "workflow-results",
     "workflow-trust.json",
     "keybindings.json",
     "session-hwm",
