@@ -104,6 +104,8 @@ pub(super) struct State {
     /// `commands_finished` of the session when `chosen` was set: a newer command ends the choice.
     pub chosen_at: u64,
     pub menu: Option<Menu>,
+    /// The Open Output view while it is up (`output_view`).
+    pub output: Option<super::output_view::OutputView>,
     /// What the accessibility tree says about the strip now (set when it is drawn).
     pub a11y: Option<super::command_results_a11y::Shown>,
 }
@@ -337,6 +339,8 @@ impl App {
             });
         } else if contains(laid.again, point) {
             self.run_again(&target.view.pane, &session, id);
+        } else if laid.open.is_some_and(|r| contains(r, point)) {
+            self.open_output(&session, &target.item);
         } else {
             return false;
         }
@@ -497,29 +501,7 @@ impl App {
         id: Option<u64>,
         part: Part,
     ) -> Result<Copied, seyal_protocol::ErrorBody> {
-        let mut params = json!({"session":session,"part":part.wire()});
-        if let Some(id) = id {
-            params["id"] = json!(id);
-        }
-        let mut joined = String::new();
-        let mut first: Option<Value> = None;
-        loop {
-            let reply = self.rt.call("session.copy_command", params.clone())?;
-            joined += reply["text"].as_str().unwrap_or("");
-            let next = reply["next_offset"].as_u64();
-            first.get_or_insert_with(|| reply.clone());
-            let Some(offset) = next else { break };
-            params["id"] = reply["result"]["id"].clone();
-            params["offset"] = json!(offset);
-            params["revision"] = reply["revision"].clone();
-        }
-        let first = first.unwrap_or(Value::Null);
-        Ok(Copied {
-            lines: first["lines"].as_u64().unwrap_or(0) as usize,
-            beginning_gone: first["beginning_gone"].as_bool().unwrap_or(false),
-            text: joined,
-            command: None,
-        })
+        read_all(&mut |m, p| self.rt.call(m, p), session, id, part)
     }
 
     /// Puts one part of a command on the clipboard and says what was copied.
@@ -574,6 +556,39 @@ impl App {
         );
         self.finish_paste(session.to_owned(), Some(text), result);
     }
+}
+
+/// The one read of a command's text: Copy Output, Run Again and Open Output all use it. `call`
+/// is the window's own or a worker's.
+pub(super) fn read_all(
+    call: &mut dyn FnMut(&str, Value) -> backend::CallResult,
+    session: &str,
+    id: Option<u64>,
+    part: Part,
+) -> Result<Copied, seyal_protocol::ErrorBody> {
+    let mut params = json!({"session":session,"part":part.wire()});
+    if let Some(id) = id {
+        params["id"] = json!(id);
+    }
+    let mut joined = String::new();
+    let mut first: Option<Value> = None;
+    loop {
+        let reply = call("session.copy_command", params.clone())?;
+        joined += reply["text"].as_str().unwrap_or("");
+        let next = reply["next_offset"].as_u64();
+        first.get_or_insert_with(|| reply.clone());
+        let Some(offset) = next else { break };
+        params["id"] = reply["result"]["id"].clone();
+        params["offset"] = json!(offset);
+        params["revision"] = reply["revision"].clone();
+    }
+    let first = first.unwrap_or(Value::Null);
+    Ok(Copied {
+        lines: first["lines"].as_u64().unwrap_or(0) as usize,
+        beginning_gone: first["beginning_gone"].as_bool().unwrap_or(false),
+        text: joined,
+        command: None,
+    })
 }
 
 pub(super) const PARTS: [Part; 3] = [Part::Output, Part::Command, Part::Both];

@@ -352,3 +352,8 @@ frozen-dirs
 # seyal-term/src/app/waiting_draw.rs terminal
 # seyal-term/src/app/waiting_a11y.rs terminal
 # seyal-term/src/app/waiting_tests.rs terminal
+# seyal-term/src/app/output_doc.rs terminal
+# seyal-term/src/app/output_doc_tests.rs terminal
+# seyal-term/src/app/output_view.rs terminal
+# seyal-term/src/app/output_view_draw.rs terminal
+# seyal-term/src/app/output_view_tests.rs terminal
