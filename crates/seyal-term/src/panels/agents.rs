@@ -18,6 +18,9 @@ pub(in crate::app) const AGENTS_HEADER: f32 = 34.0;
 /// least it keeps (for as much content) when the tab list is long. A section at this height is
 /// "automatic": it follows its content. Any other saved height was dragged and is kept.
 pub(in crate::app) const AGENTS_DEFAULT: f32 = 224.0;
+/// The most a list of many leads and questions makes the section grow to keep them in view; a
+/// longer one shows those that need the person first and scrolls.
+const AGENTS_PINNED_MAX: f32 = 420.0;
 /// The least the open section keeps: an agent row and padding.
 const MIN_BODY: f32 = AGENT_ROW + PAD + 4.0;
 /// Two lines, with the full location available from the row card.
@@ -30,18 +33,75 @@ pub(super) const ROW_INSET: f32 = 8.0;
 const RAIL_ROW: f32 = 44.0;
 /// The most the rail's section keeps while the tab list is long (agents and "+N").
 const RAIL_MIN_ROWS: usize = 4;
+/// The most rows the rail's section grows to for its leads and questions.
+const RAIL_PINNED_ROWS: usize = 9;
 /// The least the tab list keeps, whatever the section wants: a heading and two rows.
 const TABS_KEEP: f32 = 130.0;
+/// The least the tab list keeps when the section needs the room for its leads and questions: a
+/// heading and one row.
+const TABS_KEEP_LEAST: f32 = 88.0;
 /// The rail's least: three items, the "+N" tile and the "+", so its agents (two
 /// items and their own "+N" tile) share a short window with the tabs instead of taking it.
 const RAIL_TABS_KEEP: f32 = 306.0;
 /// The line under an overflowing list that says how many rows are out of view.
 const MORE_CUE: f32 = 20.0;
+/// The row of a request's finished agents.
+const FOLD_ROW: f32 = 32.0;
+/// A lead with tasks has a line under its two for the bar of its tasks.
+const TASK_BAR_LINE: f32 = 14.0;
 /// How far the divider's grab area reaches above and below the section's top edge.
 const GRAB: f32 = 5.0;
 
+#[path = "agents/parts.rs"]
+mod parts;
+#[path = "agents/rail.rs"]
+mod rail;
+#[path = "agents/window.rs"]
+mod window;
+#[cfg(test)]
+pub(in crate::app) use parts::heading_counts;
+use rail::draw_rail_agent;
+pub(in crate::app) use rail::rail_more_tile;
+
+/// A row of the list: an agent (its index in `activity.agents`), or the fold of a request's
+/// finished agents (see [`Item::fold`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) struct Item(pub usize);
+
+const FOLD_BIT: usize = 1 << (usize::BITS - 1);
+const CLOSE_BIT: usize = 1 << (usize::BITS - 2);
+
+impl Item {
+    /// The row that holds the finished agents of the request led by agent `lead`.
+    pub(in crate::app) fn fold(lead: usize) -> Self {
+        Self(lead | FOLD_BIT)
+    }
+
+    /// The row that folds the opened request of `lead` again.
+    pub(in crate::app) fn close(lead: usize) -> Self {
+        Self(lead | CLOSE_BIT)
+    }
+
+    /// The lead whose request this row folds, when it is a fold row.
+    pub(in crate::app) fn folded_lead(self) -> Option<usize> {
+        (self.0 & FOLD_BIT != 0).then_some(self.0 & !FOLD_BIT)
+    }
+
+    /// The lead whose opened request this row folds again, when it is a closing row.
+    pub(in crate::app) fn closing_lead(self) -> Option<usize> {
+        (self.0 & CLOSE_BIT != 0).then_some(self.0 & !CLOSE_BIT)
+    }
+
+    /// The lead of either kind of fold row.
+    pub(in crate::app) fn fold_lead(self) -> Option<usize> {
+        self.folded_lead().or(self.closing_lead())
+    }
+
+    /// The agent this row is, when it is an agent row.
+    pub(in crate::app) fn agent(self) -> Option<usize> {
+        (self.0 & (FOLD_BIT | CLOSE_BIT) == 0).then_some(self.0)
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(in crate::app) struct AgentsLayout {
@@ -56,8 +116,12 @@ pub(in crate::app) struct AgentsLayout {
     /// The "N more" cue under a list that overflows (the rail's "+N" tile): where, and how many
     /// rows are out of view.
     pub more: Option<(Rect, usize)>,
+    /// How many of the rows out of view need the person.
+    pub more_asking: usize,
     /// How many rows there are, and how many are shown.
     pub entries: usize,
+    /// The first row of the scrolling part of the list.
+    pub first: usize,
     pub visible: usize,
     pub rail: bool,
 }
@@ -173,14 +237,21 @@ impl PanelsState {
 
     /// Every agent row with a key that stays the same while it lives (for a screen reader).
     pub(in crate::app) fn activity_items(&self) -> Vec<(String, Item)> {
-        self.activity
-            .tree
-            .iter()
-            .map(|&index| {
-                (
-                    format!("agent:{}", self.activity.agents[index].name),
-                    Item(index),
-                )
+        self.agent_rows()
+            .into_iter()
+            .filter_map(|item| match (item.folded_lead(), item.closing_lead()) {
+                (Some(lead), _) => Some((
+                    format!("agent-done:{}", self.activity.agents.get(lead)?.name),
+                    item,
+                )),
+                (_, Some(lead)) => Some((
+                    format!("agent-open:{}", self.activity.agents.get(lead)?.name),
+                    item,
+                )),
+                _ => Some((
+                    format!("agent:{}", self.activity.agents.get(item.0)?.name),
+                    item,
+                )),
             })
             .collect()
     }
@@ -192,16 +263,21 @@ impl PanelsState {
         }
         AGENTS_HEADER
             + self
-                .activity
-                .tree
-                .iter()
-                .map(|&index| self.agent_row_height(index))
+                .agent_rows()
+                .into_iter()
+                .map(|item| self.item_height(item))
                 .sum::<f32>()
             + PAD
     }
 
+    /// How many rows the list has (a fold counts as one).
     pub(in crate::app) fn agents_count(&self) -> usize {
-        self.activity.tree.len()
+        self.agent_rows().len()
+    }
+
+    /// How many agents there are, folded ones too: the number in the heading.
+    pub(in crate::app) fn agent_total(&self) -> usize {
+        self.activity.agents.len()
     }
 
     /// Splits the sidebar into the tab list on top and the section under it. The section is the
@@ -231,7 +307,19 @@ impl PanelsState {
                     group: &|index| self.is_group(index),
                 },
             );
-            let keep = needed.min(if rail { RAIL_TABS_KEEP } else { TABS_KEEP });
+            // A long list gives its leads and questions the room before the tabs keep theirs.
+            let pinned = if rail {
+                0.0
+            } else {
+                self.agents_pinned_height().min(AGENTS_PINNED_MAX)
+            };
+            let keep = needed.min(if rail {
+                RAIL_TABS_KEEP
+            } else if pinned > h - TABS_KEEP {
+                TABS_KEEP_LEAST
+            } else {
+                TABS_KEEP
+            });
             let ceiling = (h - keep).max(0.0);
             let least = if rail {
                 (RAIL_ROW + 14.0).min(h)
@@ -240,9 +328,15 @@ impl PanelsState {
             };
             let content = self.agents_content_height();
             let floor = if rail {
-                RAIL_MIN_ROWS as f32 * RAIL_ROW + 14.0
+                // Its leads and questions, a row and the "+N" tile, when they fit.
+                let pinned = self
+                    .agent_rows()
+                    .into_iter()
+                    .filter(|&item| self.row_info(item).pinned)
+                    .count();
+                ((RAIL_MIN_ROWS.max(pinned + 2)).min(RAIL_PINNED_ROWS)) as f32 * RAIL_ROW + 14.0
             } else {
-                AGENTS_DEFAULT
+                AGENTS_DEFAULT.max(self.agents_pinned_height().min(AGENTS_PINNED_MAX))
             };
             let dragged = !rail && (self.agents_height - AGENTS_DEFAULT).abs() > 0.5;
             let wanted = if dragged {
@@ -277,12 +371,29 @@ impl PanelsState {
                 ]);
                 return layout;
             }
-            let room = (((h - 10.0) / RAIL_ROW).floor() as usize).max(1);
-            let total = agents.len();
+            let slots = (((h - 10.0) / RAIL_ROW).floor() as usize).max(1);
+            let items: Vec<Item> = self.agent_rows();
+            let infos: Vec<window::RowInfo> = items
+                .iter()
+                .map(|&item| {
+                    let mut info = self.row_info(item);
+                    info.height = RAIL_ROW;
+                    info
+                })
+                .collect();
             // A list that does not fit gives its last slot to a "+N" tile.
-            let overflow = total > room && room > 1;
-            let shown = if overflow { room - 1 } else { room };
-            let first = self.agents_first.min(total.saturating_sub(shown));
+            let overflow = items.len() > slots && slots > 1;
+            let keyed = self
+                .agent_keyboard
+                .as_ref()
+                .and_then(|selected| items.iter().position(|&item| self.selects(selected, item)));
+            let view = window::view(
+                &infos,
+                self.agents_first,
+                slots as f32 * RAIL_ROW,
+                if overflow { RAIL_ROW } else { 0.0 },
+                keyed,
+            );
             let slot_rect = |slot: usize| {
                 [
                     x + 9.0,
@@ -291,17 +402,17 @@ impl PanelsState {
                     RAIL_ROW,
                 ]
             };
-            for (slot, &index) in agents.iter().skip(first).take(shown).enumerate() {
-                layout.rows.push((slot_rect(slot), Item(index)));
+            for (slot, &at) in view.shown.iter().enumerate() {
+                layout.rows.push((slot_rect(slot), items[at]));
             }
-            layout.visible = layout.rows.len();
-            if overflow {
-                let hidden = total - layout.visible;
-                if hidden > 0 {
-                    layout.more = Some((slot_rect(shown), hidden));
-                }
+            layout.visible = view.window;
+            layout.first = view.first;
+            let total = items.len();
+            if overflow && view.hidden > 0 {
+                layout.more = Some((slot_rect(view.shown.len()), view.hidden));
+                layout.more_asking = self.hidden_detail(&items, &view.shown);
             }
-            layout.entries = total;
+            layout.entries = view.entries.max(total.min(view.entries));
             return layout;
         }
         layout.header = [x, y, w, AGENTS_HEADER];
@@ -317,57 +428,106 @@ impl PanelsState {
         let body_top = y + AGENTS_HEADER;
         let body_bottom = (y + h - PAD).max(body_top);
         let row_rect = |top, height| [x + ROW_INSET, top, (w - 2.0 * ROW_INSET).max(0.0), height];
-        let mut cursor = body_top;
         let room = body_bottom - body_top;
-        let total = agents.len();
-        let heights: Vec<f32> = agents.iter().map(|&i| self.agent_row_height(i)).collect();
-        let overflow = heights.iter().sum::<f32>() > room;
+        let items = self.agent_rows();
+        let infos: Vec<window::RowInfo> = items.iter().map(|&item| self.row_info(item)).collect();
+        layout.entries = items.len();
+        let overflow = infos.iter().map(|r| r.height).sum::<f32>() > room;
         let cue = if overflow && room >= AGENT_ROW + MORE_CUE {
             MORE_CUE
         } else {
             0.0
         };
-        // How many rows from `first` fit; rows differ in height.
-        let fit = |first: usize| {
-            let mut used = 0.0;
-            let mut count = 0;
-            for height in &heights[first..] {
-                if used + height > room - cue {
-                    break;
-                }
-                used += height;
-                count += 1;
-            }
-            count
-        };
-        let mut first = self.agents_first.min(total.saturating_sub(1));
-        let mut shown = fit(first);
-        while first > 0 && first + shown == total && first - 1 + fit(first - 1) == total {
-            first -= 1;
-            shown = fit(first);
-        }
-        for (&index, &height) in agents.iter().zip(&heights).skip(first).take(shown) {
-            layout.rows.push((row_rect(cursor, height), Item(index)));
+        let keyed = self.agent_keyboard.as_ref().and_then(|selected| {
+            items.iter().position(|item| {
+                item.agent()
+                    .and_then(|i| self.activity.agents.get(i))
+                    .is_some_and(|agent| selected.matches(agent))
+            })
+        });
+        let view = window::view(&infos, self.agents_first, room, cue, keyed);
+        let mut cursor = body_top;
+        for &at in &view.shown {
+            let height = infos[at].height;
+            layout.rows.push((row_rect(cursor, height), items[at]));
             cursor += height;
         }
-        layout.visible = layout.rows.len();
-        if cue > 0.0 {
-            layout.more = Some((row_rect(cursor, cue), total - layout.visible));
+        layout.visible = view.window;
+        layout.first = view.first;
+        layout.entries = view.entries;
+        if cue > 0.0 && view.hidden > 0 {
+            layout.more = Some((row_rect(cursor, cue), view.hidden));
+            layout.more_asking = self.hidden_detail(&items, &view.shown);
         }
         layout
     }
 
+    /// What the section needs so that its leads and the agents that need the person, one more
+    /// row and the "N more" line all fit: a long list keeps them in view without being dragged.
+    fn agents_pinned_height(&self) -> f32 {
+        let rows = self.agent_rows();
+        let pinned: f32 = rows
+            .iter()
+            .map(|&item| self.row_info(item))
+            .filter(|info| info.pinned)
+            .map(|info| info.height)
+            .sum();
+        AGENTS_HEADER + pinned + AGENT_ROW + MORE_CUE + PAD
+    }
+
+    /// How many of the rows not in `shown` need the person.
+    fn hidden_detail(&self, items: &[Item], shown: &[usize]) -> usize {
+        let mut asking = 0;
+        for (at, &item) in items.iter().enumerate() {
+            if shown.contains(&at) {
+                continue;
+            }
+            if let Some(agent) = item.agent().and_then(|i| self.activity.agents.get(i)) {
+                asking += usize::from(self.pinned_for_you(agent));
+            }
+        }
+        asking
+    }
+
+    fn row_info(&self, item: Item) -> window::RowInfo {
+        let height = self.item_height(item);
+        let Some(agent) = item.agent().and_then(|i| self.activity.agents.get(i)) else {
+            return window::RowInfo {
+                height,
+                pinned: false,
+                urgent: false,
+            };
+        };
+        let urgent = self.pinned_for_you(agent);
+        window::RowInfo {
+            height,
+            // The lead, one that needs the person, and the one whose pane the person is in.
+            pinned: self.is_lead(agent) || urgent || self.agent_is_in_focused_pane(agent),
+            urgent,
+        }
+    }
+
+    fn item_height(&self, item: Item) -> f32 {
+        match item.agent() {
+            Some(index) => self.agent_row_height(index),
+            None => FOLD_ROW,
+        }
+    }
+
     /// The row's height: the agent's own two lines, plus one while it works away.
     fn agent_row_height(&self, index: usize) -> f32 {
-        if self
-            .activity
-            .agents
-            .get(index)
-            .is_some_and(|agent| self.agent_away(agent).is_some())
-        {
+        let Some(agent) = self.activity.agents.get(index) else {
+            return AGENT_ROW;
+        };
+        let base = if self.agent_away(agent).is_some() {
             AGENT_AWAY_ROW
         } else {
             AGENT_ROW
+        };
+        if agent.owned_tasks.is_some() {
+            base + TASK_BAR_LINE
+        } else {
+            base
         }
     }
 
@@ -394,6 +554,63 @@ impl PanelsState {
     fn agent_away_line(&self, agent: &AgentNode) -> Option<String> {
         let away = self.agent_away(agent)?;
         Some(away[..1].to_uppercase() + &away[1..])
+    }
+
+    /// The second line of a row: the agent's role (else its own name when the title is another),
+    /// then what its kind calls itself. A kind that only says it is custom or generic gives way
+    /// to the agent's own name.
+    pub(in crate::app) fn agent_second_line(&self, agent: &AgentNode, base_title: &str) -> String {
+        let role = self
+            .activity
+            .roles
+            .get(&agent.name)
+            .map(String::as_str)
+            .filter(|role| !self.role_is_seyals_word(agent, role))
+            .or_else(|| self.is_lead(agent).then_some("lead"));
+        let own = (!base_title.eq_ignore_ascii_case(&agent.name)).then_some(agent.name.as_str());
+        let kind = self
+            .activity
+            .kind_labels
+            .get(&agent.name)
+            .cloned()
+            .or_else(|| agent_kind(agent))
+            .filter(|kind| !matches!(kind.to_lowercase().as_str(), "custom" | "generic"))
+            .filter(|kind| !base_title.eq_ignore_ascii_case(kind));
+        let who = role.or(own);
+        match (who, kind) {
+            (Some(who), Some(kind)) if !who.eq_ignore_ascii_case(&kind) => format!("{who}, {kind}"),
+            (_, Some(kind)) => kind,
+            (Some(who), None) => who.to_owned(),
+            (None, None) => String::new(),
+        }
+    }
+
+    /// A role that is one of Seyal's own words (a state, or "lead" for an agent that leads
+    /// nothing) would read as if Seyal said it.
+    fn role_is_seyals_word(&self, agent: &AgentNode, role: &str) -> bool {
+        const WORDS: &[&str] = &[
+            "needs you",
+            "working",
+            "waiting",
+            "approval",
+            "awaiting input",
+            "background",
+            "running",
+            "succeeded",
+            "completed",
+            "done",
+            "finished",
+            "failed",
+            "on hold",
+            "idle",
+            "exited",
+            "lost",
+            "stale",
+            "unknown",
+            "blocked",
+        ];
+        let lower = role.trim().to_lowercase();
+        WORDS.contains(&lower.as_str()) || (lower == "lead" && !self.is_lead(agent))
     }
 
     /// The agent kind and its workspace, then its branch and claimed subagent count.
@@ -552,6 +769,28 @@ impl PanelsState {
             };
             details.push(format!("In this state for {amount} {unit}"));
         }
+        if let Some(run) = self.run_for_agent(agent) {
+            if let Some((_, asked)) = run.submission_generation.and_then(|generation| {
+                run.prompt_excerpts
+                    .iter()
+                    .find(|(current, _)| *current == generation)
+            }) {
+                details.push(format!("Asked · {asked}"));
+            }
+            if let Some(now) = run.reported_activity.as_ref().or(agent.message.as_ref()) {
+                details.push(format!("Now · {now}"));
+            }
+            if let Some(plan) = &run.reported_plan {
+                details.push(format!("Then · {plan}"));
+            }
+        } else {
+            if let Some(task) = self.asked_of(agent) {
+                details.push(format!("Asked · {task}"));
+            }
+            if let Some(message) = &agent.message {
+                details.push(format!("Now · {message}"));
+            }
+        }
         let pane = agent
             .place
             .as_ref()
@@ -589,27 +828,11 @@ impl PanelsState {
         if !agent.subagents.is_empty() {
             details.push(format!("Subagents · {}", agent.subagents.len()));
         }
-        if let Some(run) = self.run_for_agent(agent) {
-            if let Some((_, asked)) = run.submission_generation.and_then(|generation| {
-                run.prompt_excerpts
-                    .iter()
-                    .find(|(current, _)| *current == generation)
-            }) {
-                details.push(format!("Asked · {asked}"));
-            }
-            if let Some(now) = run.reported_activity.as_ref().or(agent.message.as_ref()) {
-                details.push(format!("Now · {now}"));
-            }
-            if let Some(plan) = &run.reported_plan {
-                details.push(format!("Then · {plan}"));
-            }
-        } else if let Some(message) = &agent.message {
-            details.push(format!("Now · {message}"));
-        }
         if let Some(question) = pane
             .and_then(|pane| pane.wait.as_ref())
             .filter(|wait| wait.kind == WaitKind::Input)
             .and_then(|wait| wait.detail.as_deref())
+            .or_else(|| self.activity.questions.get(&agent.name).map(String::as_str))
         {
             details.push(format!("Question · {question}"));
         }
@@ -617,6 +840,16 @@ impl PanelsState {
             tasks.append_details(&mut details);
         }
         details
+    }
+
+    /// What the agent was asked, as its lead's task list says: the task the lead gave it.
+    fn asked_of(&self, agent: &AgentNode) -> Option<&str> {
+        let lead = self
+            .activity
+            .agents
+            .iter()
+            .find(|other| Some(&other.name) == agent.parent.as_ref())?;
+        lead.owned_tasks.as_ref()?.asked_of(&agent.name)
     }
 
     /// Where a thing runs, as the person names it: workspace, tab and pane.
@@ -789,6 +1022,20 @@ impl PanelsState {
             let at = self.activity.agents.iter().position(|a| a.name == name)?;
             labels.get(at).cloned()
         };
+        if let Some(lead) = item.closing_lead() {
+            let done = self.folded_agents(lead).len();
+            return Some(format!(
+                "Fold the {done} finished agents of the request of {} again, activate to fold them",
+                label_of(&self.activity.agents.get(lead)?.name).unwrap_or_default()
+            ));
+        }
+        if let Some(lead) = item.folded_lead() {
+            let done = self.folded_agents(lead).len();
+            return Some(format!(
+                "{done} agents done in the request of {}, folded, activate to show them",
+                label_of(&self.activity.agents.get(lead)?.name).unwrap_or_default()
+            ));
+        }
         let index = item.0;
         let agent = self.activity.agents.get(index)?;
         let (state, _) = self.agent_state_words(agent);
@@ -815,6 +1062,35 @@ impl PanelsState {
             .collect::<Vec<_>>()
             .join(", "),
         )
+    }
+
+    /// Whether the keyboard selection is the row `item`.
+    pub(in crate::app) fn selects(&self, selected: &AgentSelection, item: Item) -> bool {
+        match item.fold_lead() {
+            Some(lead) => self
+                .activity
+                .agents
+                .get(lead)
+                .is_some_and(|agent| selected.is_fold_of(agent)),
+            None => self
+                .activity
+                .agents
+                .get(item.0)
+                .is_some_and(|agent| selected.matches(agent)),
+        }
+    }
+
+    /// The keyboard selection that stands for the row `item`.
+    pub(in crate::app) fn selection_of(&self, item: Item) -> AgentSelection {
+        match item.fold_lead() {
+            Some(lead) => AgentSelection::folded(&self.activity.agents[lead]),
+            None => AgentSelection::new(&self.activity.agents[item.0]),
+        }
+    }
+
+    /// The heading of the section in words: the agents, how many need the person, how many failed.
+    pub(in crate::app) fn agent_heading_words(&self) -> Option<String> {
+        (self.agent_total() > 0).then(|| parts::heading_words(self))
     }
 
     pub(in crate::app) fn item_place(&self, item: Item) -> Option<&Place> {
@@ -971,15 +1247,25 @@ pub(in crate::app) fn draw_agents(
         t2,
         true,
     );
-    let count = state.agents_count();
+    let count = state.agent_total();
     if count > 0 {
+        let number = count.to_string();
+        let number_w =
+            crate::app::kit::text_width_w(&number, 12.0, crate::app::kit::Weight::Regular);
+        let at = hx + 14.0 + title_w + 10.0;
         label(
             scene,
-            [hx + 14.0 + title_w + 10.0, hy + 8.0, 30.0, 18.0],
-            &count.to_string(),
+            [at, hy + 8.0, number_w + 4.0, 18.0],
+            &number,
             12.0,
             t2,
             false,
+        );
+        parts::draw_heading_counts(
+            scene,
+            [at + number_w + 12.0, hy, hx + hw - 28.0, hh],
+            state,
+            colors,
         );
     }
     icon(
@@ -994,9 +1280,21 @@ pub(in crate::app) fn draw_agents(
     );
     let labels = state.agent_labels();
     for &(rect, item) in &layout.rows {
-        draw_row(
-            scene, rect, item, state, &labels, pointer, colors, appearance,
-        );
+        if let Some(lead) = item.fold_lead() {
+            parts::draw_fold_row(
+                scene,
+                rect,
+                lead,
+                item.closing_lead().is_some(),
+                state,
+                pointer,
+                colors,
+            );
+        } else {
+            draw_row(
+                scene, rect, item, state, &labels, pointer, colors, appearance,
+            );
+        }
     }
     if let Some((rect, hidden)) = layout.more
         && hidden > 0
@@ -1004,7 +1302,7 @@ pub(in crate::app) fn draw_agents(
         label(
             scene,
             [rect[0] + 6.0, rect[1] + 2.0, rect[2] - 12.0, rect[3] - 2.0],
-            &format!("{hidden} more"),
+            &more_words(hidden, layout.more_asking),
             12.0,
             t2,
             false,
@@ -1012,70 +1310,13 @@ pub(in crate::app) fn draw_agents(
     }
 }
 
-/// What did not fit on the rail: a tile that counts it, centred in `rect`.
-pub(in crate::app) fn rail_more_tile(
-    scene: &mut UiScene,
-    rect: Rect,
-    hidden: usize,
-    colors: ChromeColors,
-) {
-    use crate::app::tokens;
-    let size = crate::app::icon_metrics::TILE_RAIL;
-    let tile = [
-        rect[0] + (rect[2] - size) * 0.5,
-        rect[1] + (rect[3] - size.min(rect[3])) * 0.5,
-        size,
-        size.min(rect[3]),
-    ];
-    shape(scene, tile, 9.0, tokens::tray(colors.dark), NONE);
-    scene.text(UiText {
-        rect: tile,
-        text: format!("+{hidden}"),
-        size: 12.0,
-        color: tokens::text_on_tray(colors.dark),
-        weight: true,
-        align_center: true,
-        ..Default::default()
-    });
-}
-
-fn draw_rail_agent(
-    scene: &mut UiScene,
-    rect: Rect,
-    item: Item,
-    state: &PanelsState,
-    pointer: Point,
-    colors: ChromeColors,
-    appearance: &super::super::appearance::Appearance,
-) {
-    use crate::app::tokens;
-    let Some(agent) = state.activity.agents.get(item.0) else {
-        return;
-    };
-    if state.show_typing_outline(agent) {
-        crate::app::kit::row_focus_ring(scene, rect, colors);
-    } else if contains(rect, pointer) {
-        shape(scene, rect, 12.0, tokens::row_hover(colors.dark), NONE);
+/// "9 more", and of those how many need the person when any do.
+fn more_words(hidden: usize, asking: usize) -> String {
+    if asking == 0 {
+        format!("{hidden} more")
+    } else {
+        format!("{hidden} more ({asking} need you)")
     }
-    let process = agent_tile(state, agent);
-    let status = PanelsState::agent_status(agent)
-        .map(|status| crate::app::kit::lifecycle_mark(status).unwrap_or(status));
-    let size = crate::app::icon_metrics::TILE_RAIL;
-    let at = [
-        rect[0] + (rect[2] - size) * 0.5,
-        rect[1] + (rect[3] - size) * 0.5,
-    ];
-    // The rail carries the shared state silhouette.
-    super::draw::tile(
-        scene,
-        at,
-        size,
-        Some(&process),
-        status,
-        colors.sidebar,
-        colors,
-        appearance,
-    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1124,21 +1365,13 @@ fn draw_row(
     let t2 = tokens::text_secondary(colors.dark);
     let title = labels.get(item.0).map_or("", String::as_str);
     let base_title = title.split(super::SEPARATOR).next().unwrap_or(title);
-    let name = (!base_title.eq_ignore_ascii_case(&agent.name)).then_some(agent.name.as_str());
-    let kind = agent_kind(agent).filter(|kind| !base_title.eq_ignore_ascii_case(kind));
-    let mut detail = match (name, kind) {
-        (Some(name), Some(kind)) if !kind.eq_ignore_ascii_case(name) => format!("{name}, {kind}"),
-        (_, Some(kind)) => kind,
-        (Some(name), None) => name.to_owned(),
-        (None, None) => String::new(),
-    };
-    if let Some(note) = state.folded_note(agent) {
-        detail = if detail.is_empty() {
-            note
-        } else {
-            format!("{note} · {detail}")
-        };
-    } else if let Some(progress) = state.task_progress(agent) {
+    let mut detail = state.agent_second_line(agent, base_title);
+    if let Some(progress) = state.task_progress(agent).filter(|_| {
+        agent
+            .owned_tasks
+            .as_ref()
+            .is_none_or(|t| t.count <= super::owned_tasks::BAR_OVER)
+    }) {
         detail = if detail.is_empty() {
             progress
         } else {
@@ -1179,16 +1412,7 @@ fn draw_row(
         colors,
     );
     scene.text(UiText {
-        rect: [
-            text_x,
-            y + 23.0,
-            full_w,
-            if agent.owned_tasks.is_some() {
-                15.0
-            } else {
-                17.0
-            },
-        ],
+        rect: [text_x, y + 23.0, full_w, 17.0],
         text: kit::fit_end(&detail, subtitle_size, Weight::Regular, full_w),
         color: muted,
         size: subtitle_size,
@@ -1204,10 +1428,10 @@ fn draw_row(
             ..UiText::default()
         });
     }
-    super::owned_tasks::draw_segments(
+    super::owned_tasks::draw_bar(
         scene,
         agent,
-        [text_x, y + AGENT_ROW - 5.0, full_w, 2.0],
+        [text_x, y + rect[3] - 11.0, full_w, 3.0],
         colors,
     );
 }

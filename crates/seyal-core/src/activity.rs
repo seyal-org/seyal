@@ -845,6 +845,18 @@ impl Runtime {
                 })
                 .collect()
         };
+        // The name a kind gives itself in its profile ("display"), for the row's second line.
+        let kind_labels: HashMap<String, String> = self.x_inner(|i| {
+            i.manifest
+                .active
+                .manifest
+                .kinds
+                .iter()
+                .filter_map(|(kind, entry)| {
+                    Some((kind.clone(), entry.profile.as_ref()?.display.clone()?))
+                })
+                .collect()
+        });
         let mut items: Vec<Value> = agents
             .iter()
             .map(|x| {
@@ -896,6 +908,18 @@ impl Runtime {
                     "current_dir": current_dir, "exited": x["process"]["exited"],
                     "repo_count": x["repos"].as_array().map_or(0, Vec::len) as u64
                         + x["repos_more"].as_u64().unwrap_or(0)});
+                // Additive: the role the agent was started with and its kind's own name.
+                if let Some(role) = x["role"].as_str().map(|r| plain(r, 48)).filter(|r| !r.is_empty()) {
+                    row["role"] = json!(role);
+                }
+                if let Some(label) = x["kind"]
+                    .as_str()
+                    .and_then(|k| kind_labels.get(k))
+                    .map(|l| plain(l, 48))
+                    .filter(|l| !l.is_empty())
+                {
+                    row["kind_label"] = json!(label);
+                }
                 // Not in the layout: `pane` is null as in 1.0.0, the id held for it is additive.
                 if let Some(held) = x["held_pane"].as_str() {
                     row["held_pane"] = json!(held);

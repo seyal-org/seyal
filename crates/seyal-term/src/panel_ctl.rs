@@ -493,9 +493,12 @@ impl App {
                 let value = self.call("run.list", json!({"limit":20}));
                 activity.runs = super::panels::parse_runs(&value);
             }
-            if activity != self.panels.activity {
-                self.panels.activity = activity;
-                self.panels.fold_finished_requests();
+            let held = self.agent_list_held();
+            let (changed, clock_only) = self.panels.receive_activity(activity, held);
+            if clock_only && self.activity_clock_is_shown() {
+                self.force_dirty = true;
+            }
+            if changed {
                 if let Some(run_id) = selected_run.as_deref()
                     && let Some(index) = self
                         .panels
@@ -509,6 +512,10 @@ impl App {
             }
             if rows != self.panels.rows {
                 self.pane_rows_replaced(rows);
+                self.force_dirty = true;
+            }
+            // The pane rows came after the list: a finished agent in the focused pane is a row.
+            if self.panels.refold_for_selection() {
                 self.force_dirty = true;
             }
         }
@@ -1069,6 +1076,10 @@ impl App {
     /// even when another pane is zoomed over it.
     /// A click on a row of the Agents section takes the person there.
     pub(super) fn activate_agent_item(&mut self, item: super::panels::AgentItem) {
+        if self.panels.item_has_ended(item) {
+            self.announce("That agent ended".to_owned());
+            return;
+        }
         if self.panels.open_folded_request(item) {
             self.force_dirty = true;
             self.sync();

@@ -49,6 +49,7 @@ impl App {
     pub(super) fn move_pointer(&mut self, position: (f64, f64)) {
         let old = self.logical_pointer();
         self.pointer = position;
+        self.agent_list_pointer_moved();
         if self.overlay == Overlay::ChooseLayout {
             return;
         }
@@ -709,6 +710,13 @@ pub(super) fn drop_edge(x: f32, y: f32) -> &'static str {
 
 impl App {
     pub(super) fn left_press(&mut self) {
+        self.left_press_on_drawn_rows();
+        // The click ran on the rows that are drawn; now it ends the pointer's hold on them.
+        self.panels.end_pointer_hold();
+        self.settle_agent_list();
+    }
+
+    fn left_press_on_drawn_rows(&mut self) {
         if self.overlay == Overlay::ChooseLayout {
             let [x, y] = self.logical_pointer();
             let (progress, opening) = self.popover_progress(Instant::now());

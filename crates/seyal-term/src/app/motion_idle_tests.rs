@@ -96,3 +96,73 @@ fn reduce_motion_stops_the_working_mark_too() {
     );
     assert!(!app.motion_allowed());
 }
+
+#[test]
+fn twenty_working_agents_draw_no_frames_in_ten_seconds() {
+    let (mut app, _) = app_with_real_tabs(1);
+    watched(&mut app, true);
+    agent(&mut app, "w0", "working");
+    settle(&mut app);
+    let one = frames_asked(&mut app, 60);
+    for i in 1..20 {
+        agent(&mut app, &format!("w{i}"), "working");
+    }
+    settle(&mut app);
+    // About ten seconds of ticks at the pace the loop asks, with no output in any pane.
+    let twenty = frames_asked(&mut app, 600);
+    assert_eq!(app.panels.activity.agents.len(), 20);
+    assert_eq!(
+        (one, twenty),
+        (0, 0),
+        "frames asked in ten seconds with no output: one agent, twenty agents"
+    );
+}
+
+#[test]
+fn the_agents_list_draws_no_spinning_mark_for_a_working_agent() {
+    use crate::app::panels::agents;
+    let (mut app, _) = app_with_real_tabs(1);
+    watched(&mut app, true);
+    for i in 0..20 {
+        agent(&mut app, &format!("w{i}"), "working");
+    }
+    settle(&mut app);
+    // The list's marks are fixed shapes: two scenes a moment apart are the same.
+    let sidebar = app.geometry().left_panel.expect("sidebar");
+    let draw = |app: &App| {
+        let mut scene = crate::app::gpu::UiScene::default();
+        let colors = crate::app::appearance::Appearance::default().colors(true, false);
+        let layout = app.panels.sidebar_view(sidebar).agents;
+        agents::draw_agents(
+            &mut scene,
+            &layout,
+            &app.panels,
+            [0.0, 0.0],
+            colors,
+            &crate::app::appearance::Appearance::default(),
+        );
+        let shapes: Vec<_> = scene.shapes().into_iter().cloned().collect();
+        let texts: Vec<String> = scene
+            .texts()
+            .iter()
+            .map(|t| format!("{} {:?}", t.text, t.rect))
+            .collect();
+        (shapes, texts)
+    };
+    let first = draw(&app);
+    std::thread::sleep(Duration::from_millis(250));
+    let later = draw(&app);
+    assert!(
+        first.0 == later.0 && first.1 == later.1,
+        "the list's marks stand still"
+    );
+    // The same comparison does see a change: one agent asks something.
+    app.call("agent.report", json!({"agent":"w3","state":"blocked"}));
+    app.refresh_layout();
+    app.refresh_panels();
+    let changed = draw(&app);
+    assert!(
+        first.0 != changed.0 || first.1 != changed.1,
+        "the comparison can tell scenes apart"
+    );
+}

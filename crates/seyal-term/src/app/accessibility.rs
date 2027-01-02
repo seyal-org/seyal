@@ -1174,6 +1174,19 @@ impl AccessibilityIds {
         }
         // The pinned Agents section.
         let labels = state.agent_labels();
+        if let Some(words) = state.agent_heading_words() {
+            // The heading of the section; it has no action, so no key of an agent row names it.
+            let target = NavigationTarget::Agent("agents-heading".into());
+            let id = previous.remove(&target).unwrap_or_else(|| {
+                let id = A11Y_NAVIGATION + 2 + self.next_navigation;
+                self.next_navigation += 1;
+                id
+            });
+            if id < A11Y_NAVIGATION_LIMIT {
+                rows.push((id, words, false));
+                self.navigation.insert(target, id);
+            }
+        }
         for (key, item) in state.activity_items() {
             let Some(text) = state.item_description_with(item, &labels) else {
                 continue;

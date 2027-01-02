@@ -359,6 +359,11 @@ frozen-dirs
 # seyal-term/src/app/waiting_draw/next_card.rs terminal
 # seyal-term/src/app/waiting_a11y.rs terminal
 # seyal-term/src/app/waiting_tests.rs terminal
+# seyal-term/src/panels/agents/window.rs terminal
+# seyal-term/src/panels/agents/parts.rs terminal
+# seyal-term/src/panels/tests/many_agents_tests.rs terminal
+# seyal-term/src/panels/agents/rail.rs terminal
+# seyal-term/src/app/panel_tests/agent_list.rs terminal
 # seyal-term/src/app/output_doc.rs terminal
 # seyal-term/src/app/output_doc_tests.rs terminal
 # seyal-term/src/app/output_view.rs terminal

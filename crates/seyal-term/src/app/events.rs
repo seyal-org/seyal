@@ -827,6 +827,10 @@ impl ApplicationHandler<UserEvent> for App {
             self.result = None;
             self.force_dirty = true;
         }
+        // A hold on the Agents rows that has ended (the pointer's time ran out, the keys left)
+        // settles before the frame is built, so what is drawn and what a click hits are the same
+        // rows. It costs nothing while no list is held.
+        self.settle_agent_list();
         if !self.health_pending
             && self.health.due(Instant::now())
             && let Some(proxy) = self.proxy.clone()
@@ -1031,6 +1035,10 @@ impl ApplicationHandler<UserEvent> for App {
                 .map(|(_, at)| *at + Duration::from_millis(900))
                 .filter(|deadline| *deadline > now)
                 .map_or(next, |deadline| next.min(deadline));
+            // The pointer's hold on the Agents rows runs out (it settled before the frame).
+            let next = self
+                .agent_list_hold_due()
+                .map_or(next, |due| next.min(due.max(now)));
             let next = match self.panel_refresh_due() {
                 Some(due) if due <= now => {
                     self.refresh_panels();

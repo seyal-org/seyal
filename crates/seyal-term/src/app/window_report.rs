@@ -4,6 +4,7 @@ impl App {
     /// The window gained or lost the keyboard.
     pub(in crate::app) fn window_focus_changed(&mut self, focused: bool) {
         self.window_focused = focused;
+        self.settle_agent_list();
         self.force_dirty |= !self.panels.activity.agents.is_empty();
         self.hints_modifiers_changed();
         if focused {

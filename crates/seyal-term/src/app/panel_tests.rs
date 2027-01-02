@@ -605,6 +605,8 @@ fn unread_mail_updates_the_bell_badge_focuses_its_pane_and_clears_after_ack() {
     }
 }
 
+#[path = "panel_tests/agent_list.rs"]
+mod agent_list;
 #[path = "panel_tests/bell_legacy.rs"]
 mod bell_legacy;
 #[path = "panel_tests/hidden_agent.rs"]
