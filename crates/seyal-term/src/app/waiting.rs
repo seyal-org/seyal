@@ -378,7 +378,7 @@ impl App {
     }
 
     /// Reads the messages not sent for agents that are gone, and says so once: the first time a
-    /// newest message is seen, and never again at the next start (`notice.claim` keeps that).
+    /// newest message is seen, and never again at the next start (Core keeps that in `waiting.json`).
     fn waiting_ask_gone(&mut self) {
         self.waiting.gone_stale = false;
         self.waiting.gone_asked = true;

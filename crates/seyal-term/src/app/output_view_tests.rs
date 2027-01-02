@@ -495,6 +495,8 @@ fn search_the_menu_bar_and_the_right_click_menu_offer_it_only_where_there_is_a_c
             .unwrap()
             .contains("No command has reported")
     );
+    // The menu bar exists on macOS only.
+    #[cfg(target_os = "macos")]
     assert!(!app.menu_state().has_output);
     // Typing "output" finds it; browsing or other words do not list it.
     let found = |app: &App, q: &str| {
@@ -504,6 +506,7 @@ fn search_the_menu_bar_and_the_right_click_menu_offer_it_only_where_there_is_a_c
     };
     assert!(found(&app, "output") && found(&app, "command output"));
     assert!(!found(&app, "copy") && !found(&app, ""));
+    #[cfg(target_os = "macos")]
     let entry = |state: &menu_model::MenuState| {
         menu_model::model(state)
             .into_iter()
@@ -516,8 +519,11 @@ fn search_the_menu_bar_and_the_right_click_menu_offer_it_only_where_there_is_a_c
             })
             .expect("the Edit entry")
     };
-    let (title, enabled) = entry(&app.menu_state());
-    assert!(!enabled && title.contains("no finished command"), "{title}");
+    #[cfg(target_os = "macos")]
+    {
+        let (title, enabled) = entry(&app.menu_state());
+        assert!(!enabled && title.contains("no finished command"), "{title}");
+    }
     let pane = app.focused.clone();
     app.sidebar_menu_for_target(accessibility::NavigationTarget::Pane(pane.clone()));
     let before = app.panels.workspace_menu.as_ref().unwrap().actions.clone();
@@ -531,9 +537,12 @@ fn search_the_menu_bar_and_the_right_click_menu_offer_it_only_where_there_is_a_c
     });
     let row = palette_row(&app, PALETTE_NAME).unwrap();
     assert_eq!(row["available"], true);
-    assert!(app.menu_state().has_output);
-    let (title, enabled) = entry(&app.menu_state());
-    assert!(enabled && title == "Open Command Output");
+    #[cfg(target_os = "macos")]
+    {
+        assert!(app.menu_state().has_output);
+        let (title, enabled) = entry(&app.menu_state());
+        assert!(enabled && title == "Open Command Output");
+    }
     app.show_sidebar_menu_in_text_for_test(&pane);
     let actions = app.panels.workspace_menu.as_ref().unwrap().actions.clone();
     app.finish_workspace_menu(None);
