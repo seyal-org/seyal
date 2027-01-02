@@ -13,7 +13,11 @@ runs:
     # One channel from here to the bundle: the build reads it, so a change rebuilds the workspace.
     - shell: bash
       run: echo "SEYAL_CHANNEL=dev" >> "$GITHUB_ENV"
+    # The runner's login shell is the bash 3.2 of macOS, which cannot report its finished commands. The tests start
+    # the shell that macOS gives every new account.
     - shell: bash
+      env:
+        SHELL: /bin/zsh
       run: scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins
     - shell: bash
       run: scripts/test.sh --release --locked --no-fail-fast -p seyal-core --test workspace_names

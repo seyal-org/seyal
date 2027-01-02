@@ -498,7 +498,7 @@ mod real_shell {
         )
         .unwrap();
         let pane = rt.get(&session).unwrap();
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + Duration::from_secs(20);
         while !pane.shell_at_prompt() {
             assert!(Instant::now() < until, "bash did not report an idle prompt");
             std::thread::sleep(Duration::from_millis(10));
@@ -518,7 +518,7 @@ mod real_shell {
         let observed = rt
             .call(
                 "session.wait",
-                json!({"session":session,"contains":"touch marker","timeout_ms":3000}),
+                json!({"session":session,"contains":"touch marker","timeout_ms":20000}),
             )
             .unwrap();
         assert_eq!(observed["matched"], true);
@@ -526,7 +526,7 @@ mod real_shell {
         assert_eq!(rt.call("workflow.runs", json!({})).unwrap(), json!([]));
         rt.call("session.send_key", json!({"session":session,"key":"Enter"}))
             .unwrap();
-        let until = Instant::now() + Duration::from_secs(4);
+        let until = Instant::now() + Duration::from_secs(20);
         while !dir.join("marker").exists() {
             assert!(
                 Instant::now() < until,

@@ -22,6 +22,24 @@ fn reporting_window() -> Option<App> {
     Some(window())
 }
 
+/// A window on a login shell that reports its finished commands, with or without their text: zsh,
+/// or a bash of 4.4 or later. The bash 3.2 of macOS cannot, by design; the test is then reported as
+/// skipped.
+fn output_window() -> Option<App> {
+    let shell = std::env::var("SHELL").unwrap_or_default();
+    let reports = shell.ends_with("zsh")
+        || shell.ends_with("bash")
+            && std::process::Command::new(&shell)
+                .args(["-c", "((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404))"])
+                .status()
+                .is_ok_and(|status| status.success());
+    if !reports {
+        crate::test_support::skipped("the login shell does not report its finished commands");
+        return None;
+    }
+    Some(window())
+}
+
 fn wait_for(app: &mut App, what: &str, mut done: impl FnMut(&mut App) -> bool) {
     let end = Instant::now() + Duration::from_secs(15);
     while Instant::now() < end {
@@ -131,7 +149,9 @@ fn the_keys_copy_the_last_output() {
 #[test]
 fn ten_thousand_lines_are_copied_whole() {
     RealClipboard::reset();
-    let mut app = window();
+    let Some(mut app) = output_window() else {
+        return;
+    };
     let (session, id) = run(&mut app, "seq 1 10000");
     app.copy_part(&session, Some(id), command_results::Part::Output);
     let text = RealClipboard::peek().unwrap();
@@ -174,7 +194,9 @@ fn a_fresh_pane_has_no_buttons_and_no_chosen_command() {
 
 #[test]
 fn the_buttons_show_on_the_pointed_command_and_cover_no_text() {
-    let mut app = window();
+    let Some(mut app) = output_window() else {
+        return;
+    };
     short_prompt(&mut app);
     let (session, _) = run(&mut app, "echo hello-buttons");
     let pane = app.focused.clone();
@@ -313,7 +335,9 @@ fn a_two_line_theme_with_a_right_prompt_leaves_only_the_command_and_its_output()
 #[test]
 fn a_400_letter_line_in_a_60_column_pane_comes_back_as_one_line() {
     RealClipboard::reset();
-    let mut app = window();
+    let Some(mut app) = output_window() else {
+        return;
+    };
     let session = app.active_session().unwrap().to_owned();
     // Shrink the window until the pane is 60 columns or fewer wide.
     for width in (300..800).rev().step_by(8) {
@@ -340,7 +364,9 @@ fn a_400_letter_line_in_a_60_column_pane_comes_back_as_one_line() {
 #[test]
 fn output_above_the_scrollback_limit_says_the_beginning_is_gone() {
     RealClipboard::reset();
-    let mut app = window();
+    let Some(mut app) = output_window() else {
+        return;
+    };
     app.call(
         "settings.set",
         json!({"key":"term.scrollback_bytes","value":100_000}),
@@ -360,7 +386,9 @@ fn output_above_the_scrollback_limit_says_the_beginning_is_gone() {
 
 #[test]
 fn a_full_screen_program_shows_no_strip_and_no_key_copies() {
-    let mut app = window();
+    let Some(mut app) = output_window() else {
+        return;
+    };
     run(&mut app, "echo before");
     let session = app.active_session().unwrap().to_owned();
     let pane = app.focused.clone();
@@ -461,7 +489,9 @@ fn the_strip_is_three_named_buttons_with_a_press_action_and_the_menu_rows_too() 
 fn a_chord_the_person_bound_is_not_taken_for_copying_a_command() {
     use winit::keyboard::{Key as WinitKey, ModifiersState};
     RealClipboard::reset();
-    let mut app = window();
+    let Some(mut app) = output_window() else {
+        return;
+    };
     run(&mut app, "echo mine");
     let mods = if cfg!(target_os = "macos") {
         ModifiersState::SUPER | ModifiersState::ALT | ModifiersState::SHIFT
@@ -503,7 +533,9 @@ fn a_key_with_nothing_to_copy_is_not_consumed() {
 
 #[test]
 fn the_strip_never_goes_under_a_popped_out_pane() {
-    let mut app = window();
+    let Some(mut app) = output_window() else {
+        return;
+    };
     short_prompt(&mut app);
     let (session, _) = run(&mut app, "echo hello-buttons");
     let pane = app.focused.clone();
@@ -553,7 +585,9 @@ fn a_running_command_is_not_the_same_screen_as_the_finished_one() {
 
 #[test]
 fn a_frame_makes_no_core_call_for_the_list_and_draws_nothing_it_is_unsure_of() {
-    let mut app = window();
+    let Some(mut app) = output_window() else {
+        return;
+    };
     let (session, _) = run(&mut app, "echo one");
     let (_, items) = listed(&mut app, &session);
     assert_eq!(items.len(), 1);
