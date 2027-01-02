@@ -11,7 +11,7 @@ use crate::app::{App, Overlay, UiScene};
 const FILE: &str = "set -g prefix C-a\nbind c new-window\nbind % split-window -h\nbind -n M-Left select-pane -L\nbind -n C-c copy-mode\nbind r run-shell 'date'\nrun-shell ~/.tmux/plugins/tpm/tpm\n";
 
 fn open() -> App {
-    let mut app = App::with_runtime(None, seyal_core::runtime::Runtime::new());
+    let mut app = App::with_runtime(None, crate::app::Runtime::new());
     app.snapshot_mode = true;
     app.animations = false;
     app.viewport_size = (1300, 820);

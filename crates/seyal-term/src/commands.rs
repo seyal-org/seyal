@@ -154,10 +154,18 @@ const NAMED_BINDING_KEYS: &[(&str, NamedKey)] = &[
     ("pagedown", NamedKey::PageDown),
     ("backspace", NamedKey::Backspace),
     ("delete", NamedKey::Delete),
+    ("f1", NamedKey::F1),
     ("f2", NamedKey::F2),
     ("f3", NamedKey::F3),
     ("f4", NamedKey::F4),
+    ("f5", NamedKey::F5),
+    ("f6", NamedKey::F6),
+    ("f7", NamedKey::F7),
+    ("f8", NamedKey::F8),
+    ("f9", NamedKey::F9),
+    ("f10", NamedKey::F10),
     ("f11", NamedKey::F11),
+    ("f12", NamedKey::F12),
 ];
 
 pub(super) fn named_binding_key(name: &str) -> Option<NamedKey> {

@@ -1219,15 +1219,7 @@ impl App {
                     "pane.focus_directional",
                     json!({"pane":self.focused,"direction":direction}),
                 ),
-                CopyMode => {
-                    self.copy_sessions =
-                        multifocus_copy_sessions(&self.last_layout, &self.views, &self.focused);
-                    for session in &self.copy_sessions {
-                        let _ = self.rt.call("copymode.enter", json!({"session":session}));
-                    }
-                    self.copy_mode = !self.copy_sessions.is_empty();
-                    self.force_dirty = true;
-                }
+                CopyMode => self.start_copy_mode(),
                 WorkspaceSlot(slot) => {
                     self.action("workspace.activate_slot", json!({"slot":slot}));
                 }

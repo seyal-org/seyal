@@ -144,9 +144,9 @@ impl App {
             .unwrap_or_else(|e| e.into_inner())
             .get(method)
             .is_some_and(|params| {
-                params
-                    .iter()
-                    .any(|p| p.name == id && p.required && p.kind == "string")
+                params.iter().any(|p| {
+                    p.name == id && p.required && matches!(p.kind.as_str(), "string" | "any")
+                })
             })
     }
 

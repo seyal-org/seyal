@@ -61,7 +61,9 @@ fn a_binding_gains_only_the_ids_its_action_requires() {
                     continue;
                 }
                 let fits = args.iter().any(|a| {
-                    a["name"] == key.as_str() && a["required"] == true && a["type"] == "string"
+                    a["name"] == key.as_str()
+                        && a["required"] == true
+                        && matches!(a["type"].as_str(), Some("string" | "any"))
                 });
                 if !fits || stored["all"] == true {
                     wrong.push(format!("{method} {stored} gained {key}"));

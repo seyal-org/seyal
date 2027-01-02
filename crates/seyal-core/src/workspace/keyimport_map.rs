@@ -77,6 +77,20 @@ fn flags(args: &[String], takes: &str) -> Flags {
     f
 }
 
+/// Whether the command names a window or pane other than the current one (`-t`, `-s`): Seyal
+/// would act on the wrong one, so such a key is left out.
+fn names_a_target(args: &[String]) -> bool {
+    args.iter().any(|a| {
+        a == "-t"
+            || a == "-s"
+            || (a.len() > 2
+                && (a.starts_with("-t") || a.starts_with("-s"))
+                && a[2..].starts_with(|c: char| ":.%$@+-".contains(c) || c.is_ascii_digit()))
+    })
+}
+
+const TARGET_WHY: &str = "names another window or pane, and Seyal would act on the wrong one";
+
 fn direction(f: &Flags) -> Option<(&'static str, &'static str)> {
     [
         ('L', ("left", "Pane to the left")),
@@ -94,6 +108,45 @@ fn direction(f: &Flags) -> Option<(&'static str, &'static str)> {
 pub(crate) fn map_command(words: &[String], base_index: i64) -> Mapped {
     let name = words[0].as_str();
     let args = &words[1..];
+    // Commands that act on the current window or pane. An explicit target is left out for them
+    // (select-window and select-pane read theirs).
+    if matches!(
+        name,
+        "new-window"
+            | "neww"
+            | "split-window"
+            | "splitw"
+            | "kill-pane"
+            | "killp"
+            | "kill-window"
+            | "killw"
+            | "next-window"
+            | "next"
+            | "previous-window"
+            | "prev"
+            | "last-window"
+            | "last"
+            | "last-pane"
+            | "lastp"
+            | "resize-pane"
+            | "resizep"
+            | "break-pane"
+            | "breakp"
+            | "copy-mode"
+            | "rename-window"
+            | "renamew"
+            | "next-layout"
+            | "nextl"
+            | "previous-layout"
+            | "prevl"
+            | "select-layout"
+            | "selectl"
+            | "detach-client"
+            | "detach"
+    ) && names_a_target(args)
+    {
+        return left(&format!("Runs {name}"), TARGET_WHY);
+    }
     match name {
         "new-window" | "neww" => {
             let f = flags(args, "cnFtTe");
@@ -158,11 +211,15 @@ pub(crate) fn map_command(words: &[String], base_index: i64) -> Mapped {
                 act("Last pane", "pane.focus_previous", json!({}))
             } else {
                 match f.value('t').map(|t| t.trim_start_matches([':', '.'])) {
-                    Some("+") => act("Next pane", "pane.cycle", json!({"direction": "next"})),
+                    Some("+") => act(
+                        "Next pane",
+                        "pane.cycle",
+                        json!({"direction": "next", "wrap": true}),
+                    ),
                     Some("-") => act(
                         "Previous pane",
                         "pane.cycle",
-                        json!({"direction": "previous"}),
+                        json!({"direction": "previous", "wrap": true}),
                     ),
                     _ => left("Pick a pane", "names a pane Seyal cannot pick by key"),
                 }
@@ -193,7 +250,16 @@ pub(crate) fn map_command(words: &[String], base_index: i64) -> Mapped {
                 left("Rename the window", "sets a fixed name")
             }
         }
-        "next-layout" | "nextl" => act("Next layout", "layout.template.cycle", json!({})),
+        "next-layout" | "nextl" => act(
+            "Next layout",
+            "layout.template.cycle",
+            json!({"direction": "next"}),
+        ),
+        "previous-layout" | "prevl" => act(
+            "Previous layout",
+            "layout.template.cycle",
+            json!({"direction": "previous"}),
+        ),
         "select-layout" | "selectl" => {
             let f = flags(args, "t");
             match f.rest.first().map(String::as_str) {
@@ -206,7 +272,16 @@ pub(crate) fn map_command(words: &[String], base_index: i64) -> Mapped {
                 ),
             }
         }
-        "detach-client" | "detach" => act("Detach", "window.close", json!({})),
+        "detach-client" | "detach" => {
+            if flags(args, "tEs").has('a') {
+                left(
+                    "Detach the other clients",
+                    "detaches the other clients, not this window",
+                )
+            } else {
+                act("Detach", "window.close", json!({}))
+            }
+        }
         "send-prefix" => left(
             "Send the prefix to the program",
             "built in: press the prefix twice",
@@ -245,8 +320,8 @@ fn select_window(args: &[String], base_index: i64) -> Mapped {
     }
     let target = f.value('t').unwrap_or("").trim_start_matches([':', '=']);
     match target {
-        "+" => act("Next window", "tab.navigate", json!({"direction": "next"})),
-        "-" => act(
+        "+" | "+1" => act("Next window", "tab.navigate", json!({"direction": "next"})),
+        "-" | "-1" => act(
             "Previous window",
             "tab.navigate",
             json!({"direction": "previous"}),

@@ -1092,7 +1092,9 @@ mod tests {
             (true, "ctrl+b cmd+shift+p x", false),
             (true, "ctrl+b ctrl+cmd+f", false),
             (true, "ctrl+b ctrl+escape", false),
-            (true, "ctrl+b f12", false),
+            // F1 to F12 are reachable now; F13 is not.
+            (true, "ctrl+b f13", false),
+            (true, "ctrl+b f12", true),
             (true, "ctrl+b insert", false),
             (true, "ctrl+b delete", true),
             (true, "ctrl+b cmd+w", true),

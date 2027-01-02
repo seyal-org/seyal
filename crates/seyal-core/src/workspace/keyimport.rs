@@ -253,9 +253,23 @@ fn is_separator(word: &str) -> bool {
 }
 
 fn parse_tmux(text: &str, out: &mut Parsed) {
+    // `base-index` counts wherever it stands in the file: it is read before any key.
     let mut base_index: i64 = 0;
     let mut block_until: Option<usize> = None;
     let lines = logical_lines(text);
+    for (_, line) in &lines {
+        if let Ok(words) = words(line.trim())
+            && matches!(
+                words.first().map(String::as_str),
+                Some("set" | "set-option" | "set-window-option" | "setw")
+            )
+            && let Some(at) = words.iter().position(|w| w == "base-index")
+            && let Some(Ok(b)) = words.get(at + 1).map(|v| v.parse::<i64>())
+            && (0..=1000).contains(&b)
+        {
+            base_index = b;
+        }
+    }
     let mut iter = lines.into_iter().peekable();
     while let Some((n, line)) = iter.next() {
         let trimmed = line.trim();
@@ -416,7 +430,7 @@ fn tmux_bind(n: usize, line: &str, args: &[String], base_index: i64, out: &mut P
     };
     let (chord, target) = match chord {
         Ok(c) => (c, target),
-        Err(why) => (String::new(), Err(why)),
+        Err(why) => (String::new(), Err(why.into())),
     };
     out.binds.push(Bind {
         line: n,
@@ -453,7 +467,7 @@ const NAMED_KEYS: &[(&str, &str)] = &[
 
 /// A tmux key name in Seyal's form (`C-a` is `ctrl+a`, `M-Left` is `alt+left`). Upper-case
 /// letters become `shift+letter`. Meta is the option key, never the command key.
-pub(crate) fn tmux_key(key: &str) -> Result<String, String> {
+pub(crate) fn tmux_key(key: &str) -> Result<String, Box<str>> {
     let mut rest = key;
     let (mut ctrl, mut alt, mut shift) = (false, false, false);
     loop {
@@ -498,7 +512,7 @@ pub(crate) fn tmux_key(key: &str) -> Result<String, String> {
     } else if lower.starts_with("mouse") || lower.starts_with("wheel") || lower == "any" {
         return Err("a mouse key, which Seyal does not read".into());
     } else {
-        return Err(format!("{key:?} is not a key Seyal knows"));
+        return Err(format!("{key:?} is not a key Seyal knows").into());
     };
     let mut chord = String::new();
     for (on, n) in [(ctrl, "ctrl"), (alt, "alt"), (shift, "shift")] {
@@ -645,7 +659,7 @@ mod tests {
     #[test]
     fn nothing_is_run_or_followed_and_each_line_says_why() {
         let p = tmux(
-            "run-shell 'rm -rf ~'\nif-shell 'test -f x' 'bind z zoom'\nsource-file ~/.other\nset -g @plugin 'tmux-plugins/tpm'\nrun '~/.tmux/plugins/tpm/tpm'\nbind r run-shell 'date'\nbind R source-file ~/.tmux.conf\n",
+            "run-shell 'echo hello'\nif-shell 'test -f x' 'bind z zoom'\nsource-file ~/.other\nset -g @plugin 'tmux-plugins/tpm'\nrun '~/.tmux/plugins/tpm/tpm'\nbind r run-shell 'date'\nbind R source-file ~/.tmux.conf\n",
         );
         assert!(p.prefixes.is_empty());
         assert_eq!(p.left_out.len(), 5, "{:?}", p.left_out);
@@ -755,5 +769,60 @@ mod tests {
                 .reason
                 .contains("[keys]")
         );
+    }
+
+    #[test]
+    fn base_index_counts_wherever_it_stands_and_relative_windows_are_next_and_previous() {
+        let p = tmux(
+            "bind 3 select-window -t :3\nset -g base-index 1\nbind g select-window -t +1\nbind h select-window -t -1\n",
+        );
+        assert_eq!(p.binds[0].target.as_ref().unwrap().params["index"], 2);
+        assert_eq!(
+            p.binds[1].target.as_ref().unwrap().params["direction"],
+            "next"
+        );
+        assert_eq!(
+            p.binds[2].target.as_ref().unwrap().params["direction"],
+            "previous"
+        );
+    }
+
+    #[test]
+    fn a_command_with_an_explicit_target_or_for_the_other_clients_is_left_out() {
+        let p = tmux(
+            "bind a detach-client -a\nbind b kill-window -t 3\nbind c kill-pane -t :.2\nbind d split-window -t :1\nbind e new-window -t 2\nbind f kill-pane\n",
+        );
+        for bind in &p.binds[..5] {
+            assert!(bind.target.is_err(), "{:?} is left out", bind.key);
+        }
+        assert!(
+            p.binds[0]
+                .target
+                .as_ref()
+                .unwrap_err()
+                .contains("other clients")
+        );
+        assert!(
+            p.binds[1]
+                .target
+                .as_ref()
+                .unwrap_err()
+                .contains("wrong one")
+        );
+        assert!(
+            p.binds[5].target.is_ok(),
+            "a command for the current pane is mapped"
+        );
+    }
+
+    #[test]
+    fn next_layout_sends_its_direction_and_panes_go_round() {
+        let p = tmux("bind a next-layout\nbind b select-pane -t :.+\nbind c select-pane -t :.-\n");
+        assert_eq!(
+            p.binds[0].target.as_ref().unwrap().params["direction"],
+            "next"
+        );
+        assert_eq!(p.binds[1].target.as_ref().unwrap().params["wrap"], true);
+        assert_eq!(p.binds[2].target.as_ref().unwrap().params["wrap"], true);
     }
 }

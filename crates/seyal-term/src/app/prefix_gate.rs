@@ -228,3 +228,7 @@ impl App {
 #[cfg(test)]
 #[path = "prefix_gate_tests.rs"]
 mod prefix_gate_tests;
+
+#[cfg(test)]
+#[path = "prefix_keys_tests.rs"]
+mod prefix_keys_tests;

@@ -4,7 +4,7 @@ use super::*;
 use crate::app::ui_tests::{render_until, screen_text_of, serve_for_window_tests, window_on};
 use keyboard::KeyInput;
 
-fn press(app: &mut App, mods: ModifiersState, key: WinitKey) {
+pub(super) fn press(app: &mut App, mods: ModifiersState, key: WinitKey) {
     app.modifiers = mods;
     app.handle_key(&KeyInput {
         logical: key.clone(),

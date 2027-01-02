@@ -26,12 +26,27 @@ impl App {
     /// before they destroy run their own confirmation, unless the binding stores `confirm:true`.
     /// Rename actions open their inline field, as they do from the palette.
     pub(super) fn run_user_binding(&mut self, action: &str, params: &Value) {
+        // A key bound to the set form of zoom has no value to set: it is the toggle, as it was meant
+        // (the keys written by earlier builds say `pane.zoom` with no `on`).
+        if action == "pane.zoom" && params.get("on").is_none() {
+            return self.run_user_binding("pane.zoom_toggle", params);
+        }
         if action == pick::recently_closed::REOPEN_LAST {
             self.reopen_last_closed();
             return;
         }
         if action == "window.close" {
             self.close_this_window();
+            return;
+        }
+        if action == "session.search"
+            && (params.is_null() || params.as_object().is_some_and(|params| params.is_empty()))
+        {
+            self.open_pane_search();
+            return;
+        }
+        if action == "copymode.enter" && params["session"].is_null() {
+            self.start_copy_mode();
             return;
         }
         if action == "help.keys" {
@@ -86,6 +101,18 @@ impl App {
             }
             _ => self.action(action, params),
         }
+    }
+
+    /// The window's copy mode on the focused pane (and the panes typed into with it): Core
+    /// enters it for each session and the window takes the keys from then on.
+    pub(super) fn start_copy_mode(&mut self) {
+        self.copy_sessions =
+            multifocus_copy_sessions(&self.last_layout, &self.views, &self.focused);
+        for session in &self.copy_sessions {
+            let _ = self.rt.call("copymode.enter", json!({"session":session}));
+        }
+        self.copy_mode = !self.copy_sessions.is_empty();
+        self.force_dirty = true;
     }
 
     /// The binding's params as an object, with each id the action requires (its pane, tab,

@@ -147,8 +147,8 @@ pub struct Registry {
 }
 
 /// A prefix chord in Seyal's form, or why it cannot be one.
-pub(crate) fn parse_prefix_chord(raw: &str) -> Result<String, String> {
-    normalize_chord(raw, false)
+pub(crate) fn parse_prefix_chord(raw: &str) -> Result<String, Box<str>> {
+    normalize_chord(raw, false).map_err(Into::into)
 }
 
 #[cfg(test)]
