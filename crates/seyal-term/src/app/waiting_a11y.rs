@@ -36,14 +36,21 @@ pub(super) fn shown(app: &App) -> Option<Shown> {
     for (i, msg) in content.items.iter().take(MOST).enumerate() {
         let n = i + 1;
         let said = panels::plain(&msg.text, 200);
+        let said = if msg.maybe_sent {
+            format!("may have been sent. {said}")
+        } else {
+            said
+        };
         for (b, button) in Button::ALL.iter().enumerate() {
             let label = match button {
+                Button::Edit if msg.unsent => format!("Edit message {n}, not sent: {said}"),
                 Button::Edit => format!("Edit message {n}: {said}"),
                 Button::SendNow
                     if app
                         .waiting
                         .sending
-                        .contains(&(content.agent.clone(), msg.id)) =>
+                        .iter()
+                        .any(|(a, _, id)| *a == content.agent && *id == msg.id) =>
                 {
                     format!("Send Now, message {n}, sending")
                 }
@@ -73,7 +80,7 @@ pub(super) fn shown(app: &App) -> Option<Shown> {
             if content.items.is_empty() {
                 "None left".to_owned()
             } else {
-                content.why.title().to_owned()
+                super::waiting::title_of(content.why, &content.items).to_owned()
             }
         ),
         rows,

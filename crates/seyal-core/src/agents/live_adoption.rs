@@ -479,6 +479,17 @@ pub(crate) fn restore_for_accepted_sessions(
     }
     drop(inner);
     drop(agents);
+    // Tasks whose agent came through the handoff are not "after a restart": their agent is the
+    // same one, and Try Again keeps checking that it is.
+    rt.x_team(|t| {
+        for task in t.tasks.values_mut() {
+            if accepted.contains(task.child_session.as_str())
+                && let Some(e) = task.ext.as_mut()
+            {
+                e.cold_restored = false;
+            }
+        }
+    });
     super::task_live_text::restore(rt, adoption.task_text, &accepted)
 }
 
@@ -708,7 +719,33 @@ mod tests {
                 .is_err()
         );
         assert!(rt.agents.locked().is_empty());
+        rt.x_team(|t| {
+            t.tasks.insert(
+                "t1".into(),
+                crate::agents::team::Task {
+                    parent: "client".into(),
+                    child: "adopted".into(),
+                    parent_session: String::new(),
+                    child_session: "adopt-session".into(),
+                    depth: 1,
+                    status: "failed".into(),
+                    result: None,
+                    created_ms: 1,
+                    summary: String::new(),
+                    delivery: "restored".into(),
+                    kind: "task",
+                    ext: Some(Box::new(crate::agents::task::TaskExt {
+                        cold_restored: true,
+                        ..Default::default()
+                    })),
+                },
+            );
+        });
         restore_for_accepted_sessions(&rt, receipt, &["adopt-session".into()]).unwrap();
+        assert!(
+            !rt.x_team(|t| t.tasks["t1"].ext.as_ref().unwrap().cold_restored),
+            "an agent that came through a handoff is not a restart's"
+        );
         let agents = rt.agents.locked();
         let agent = agents.get("adopted").unwrap();
         assert_eq!(agent.run, run);

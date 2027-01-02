@@ -330,7 +330,7 @@ const META: &[Meta] = &[
     // general: Startup
     m("core.restore", "general", "Startup", "Restore layout on start", "Recreate the saved layout, with fresh shells, when the service starts.").o(&[("on", "On"), ("off", "Off")]),
     m("core.restore_card", "general", "Startup", "Offer to resume programs", "After a restart, ask before starting any program that can be resumed."),
-    m("shell.program", "general", "Startup", "Shell", "The program new panes start. Empty uses your login shell.").c(Control::Select).src("shells"),
+    m("shell.program", "general", "Startup", "Shell", "The program new panes start: a full path, or a name on PATH. Empty uses your login shell.").c(Control::Select).src("shells"),
     // general: Connections (CONN-004): the one human switch; labels live in the config file.
     m("connections.revoke_close_panes", "general", "Connections", "Close agent panes on revoke", "Also close the panes an agent opened when its access ends."),
     m("connections.protection", "general", "Connections", "Protect production targets", "Ask before a multi-line paste or broadcast into a protected pane, such as prod.").x("Labels come from the [environments.<name>] tables of the config file; only prod is protected unless you change it. Agents need a grant that includes protected targets. Typing is never interrupted. Off turns every protection off and keeps the labels."),
@@ -438,7 +438,7 @@ const META: &[Meta] = &[
     // workspaces: Splits
     m("layout.autobalance", "workspaces", "Splits", "Keep panes balanced", "All tabs: share space equally after a split, close or move. A tab can differ (tab menu)."),
     m("mux.minimum_pane_cells", "workspaces", "Splits", "Smallest pane size", "A pane cannot be resized below this many columns and rows. Typical: 8.").u("cells").hidden(),
-    m("mux.drop_preview_delay_ms", "workspaces", "Splits", "Drop preview delay", "How long a dragged pane rests over a spot before Seyal shows where it would land. Typical: 150 ms.").u("ms").hidden(),
+    m("mux.drop_preview_delay_ms", "workspaces", "Splits", "Drop preview delay", "Kept for old config files; it has no effect. A dragged pane shows where it would land at once.").u("ms").hidden(),
     // workspaces: Zoom
     m("mux.zoom_focus", "workspaces", "Zoom", "Focus while zoomed", "What focusing another pane does while one is zoomed.").c(Control::Select),
     // shortcuts: Sequences

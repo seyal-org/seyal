@@ -347,6 +347,8 @@ impl Runtime {
                             }
                         }
                         "layout" => {
+                            // Messages that wait for agents that the layout brought back.
+                            problems.extend(self.erase_waiting());
                             // Frozen first, under the layout write lock (see `core.stop discard`).
                             let _writes = self.save_written.locked();
                             self.refuse_layout_if_handed_off()?;

@@ -91,6 +91,11 @@ pub(super) fn prepare(text: &str) -> Lines {
     out
 }
 
+/// Whether giving an unsent message erased it: its whole text went to an agent that was there.
+fn whole_kept(give: &Give, timing: Timing) -> bool {
+    timing != Timing::New && give.chosen.cut == 0
+}
+
 /// How an agent takes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Timing {
@@ -141,6 +146,8 @@ pub(super) struct Give {
     pub repo: Option<String>,
     /// Where the lines come from, when the pane is marked (D12.3).
     pub origin: Option<String>,
+    /// The message that was not sent that these lines are: it is removed once they were given.
+    pub unsent: Option<(String, u64)>,
 }
 
 fn word(n: usize, one: &str, many: &str) -> String {
@@ -388,6 +395,17 @@ impl App {
         }
     }
 
+    /// Send to Another Agent on a message that was not sent: the same card, on its text. The
+    /// message is erased once the text was given, not before.
+    pub(super) fn give_unsent(&mut self, agent: &str, id: u64, text: &str) {
+        self.open_give(prepare(text), None);
+        if let Some(form) = self.form.as_mut()
+            && let Kind::Give(give) = &mut form.kind
+        {
+            give.unsent = Some((agent.to_owned(), id));
+        }
+    }
+
     fn open_give(&mut self, chosen: Lines, whole: Option<Lines>) {
         if chosen.total == 0 {
             return self.confirm("There is nothing to give");
@@ -418,6 +436,7 @@ impl App {
             new_kinds,
             repo,
             origin,
+            unsent: None,
         };
         let agents = self.call("agent.list", json!({}));
         let choices = agent_choices(&agents, &give);
@@ -535,6 +554,17 @@ impl App {
             .map_or_else(|| "a new agent".into(), |n| panels::plain(n, 48));
         match self.rt.call(method, params) {
             Ok(_) => {
+                // The message is erased only once its whole text was typed or queued for an agent
+                // that was there: a cut text, or a new agent whose prompt is typed later, keeps it.
+                let whole = whole_kept(give, timing);
+                if let Some((agent, id)) = give.unsent.as_ref().filter(|_| whole) {
+                    let _ = self
+                        .rt
+                        .call("agent.queue_remove", json!({"agent": agent, "id": id}));
+                    self.waiting
+                        .gone
+                        .retain(|g| !(g.agent == *agent && g.id == *id));
+                }
                 self.form = None;
                 self.set_overlay(Overlay::None);
                 self.confirm(match method {
@@ -542,6 +572,11 @@ impl App {
                     "agent.start" => "Started a new agent in its own copy".to_owned(),
                     _ => format!("Gave it to {who}"),
                 });
+                if give.unsent.is_some() && !whole_kept(give, timing) {
+                    self.confirm(
+                        "The original stays in the notification centre until you remove it",
+                    );
+                }
                 self.force_dirty = true;
             }
             Err(e) => self.give_refused(

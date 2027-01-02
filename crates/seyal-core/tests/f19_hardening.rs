@@ -363,6 +363,19 @@ fn case_variants_and_every_entry_the_runtime_creates_in_its_state_directory_are_
     // No action writes `themes/` on this build; one theme file is laid down by hand.
     std::fs::create_dir_all(state.join("themes")).unwrap();
     std::fs::write(state.join("themes/x.json"), "{}").unwrap();
+    // Written only while a message waits for an agent, so it is laid down by hand too, with a copy
+    // as Seyal sets a damaged one aside.
+    for file in ["waiting.json", "waiting.json.corrupt-1-1"] {
+        std::fs::write(state.join(file), "{}").unwrap();
+        assert_eq!(
+            code(rt.call(
+                "script.args",
+                json!({"origin": "t", "file": state.join(file).to_str().unwrap()})
+            )),
+            "denied",
+            "{file}"
+        );
+    }
     let first_file = |d: &std::path::Path| -> Option<PathBuf> {
         let mut todo = vec![d.to_path_buf()];
         while let Some(x) = todo.pop() {

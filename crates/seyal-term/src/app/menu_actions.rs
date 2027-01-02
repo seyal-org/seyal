@@ -14,6 +14,7 @@ impl App {
         let mut state = MenuState {
             edits: macos_menu::edit_labels(self.rt.restarts()),
             has_pane: !self.focused.is_empty(),
+            has_output: self.output_available(),
             tabs: active_workspace_tabs(&self.last_layout).len(),
             workspaces,
             blocked_agents: self.blocked_agent_count(),
@@ -152,11 +153,13 @@ impl App {
             MenuAction::UndoEdit => self.launch_action("edit.undo".into(), json!({})),
             MenuAction::RedoEdit => self.launch_action("edit.redo".into(), json!({})),
             MenuAction::RecentlyClosed => self.open_palette_for(pick::recently_closed::LIST),
+            MenuAction::Copy if self.overlay == Overlay::OutputView => self.output_copy(false),
             MenuAction::Copy => self.copy_selection(&mut crate::clipboard::RealClipboard),
             MenuAction::CopyOutput => self.copy_chosen_command(command_results::Part::Output),
             MenuAction::CopyCommandAndOutput => {
                 self.copy_chosen_command(command_results::Part::Both)
             }
+            MenuAction::OpenOutput => self.open_chosen_output(),
             MenuAction::GiveToAgent => self.give_to_agent(),
             MenuAction::Paste => self.handle_paste(),
             MenuAction::CloseTab => {

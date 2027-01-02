@@ -6,7 +6,7 @@
 //! header opens the same list as a popover.
 
 use super::command_place;
-use super::waiting::{Button, MOST, Msg, SHOWN, Why};
+use super::waiting::{self, Button, MOST, Msg, SHOWN, Why};
 use super::*;
 use crate::app::kit::{self, Radius};
 use std::collections::HashMap;
@@ -461,7 +461,7 @@ fn draw_surface(app: &App, scene: &mut UiScene, s: &Surface, colors: ChromeColor
         let words = if s.content.items.is_empty() {
             "Nothing is waiting for this agent"
         } else {
-            s.content.why.title()
+            waiting::title_of(s.content.why, &s.content.items)
         };
         chrome::label(scene, title, words, SIZE, colors.text, true);
     }
@@ -493,7 +493,12 @@ fn draw_surface(app: &App, scene: &mut UiScene, s: &Surface, colors: ChromeColor
             colors.muted,
             false,
         );
-        chrome::label(scene, row.text, &msg.text, SIZE, colors.text, false);
+        let said = if msg.maybe_sent {
+            format!("May have been sent: {}", msg.text)
+        } else {
+            msg.text.clone()
+        };
+        chrome::label(scene, row.text, &said, SIZE, colors.text, false);
         for (i, button) in Button::ALL.iter().enumerate() {
             let rect = row.buttons[i];
             let off = *button == Button::SendNow && refuses;
@@ -507,7 +512,8 @@ fn draw_surface(app: &App, scene: &mut UiScene, s: &Surface, colors: ChromeColor
                 && app
                     .waiting
                     .sending
-                    .contains(&(s.content.agent.clone(), msg.id));
+                    .iter()
+                    .any(|(a, _, id)| *a == s.content.agent && *id == msg.id);
             let ink = if off || sending { dim } else { colors.accent };
             chrome::label(
                 scene,

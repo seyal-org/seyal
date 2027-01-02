@@ -297,7 +297,10 @@ impl App {
             if e["kind"] == "host.transfer" {
                 self.transfer_event(e);
             }
-            if e["kind"] == "config.reloaded" {
+            // A wrong shell.program is a config issue too, and it can be set while the window is open.
+            if e["kind"] == "config.reloaded"
+                || (e["kind"] == "settings.changed" && e["data"]["key"] == "shell.program")
+            {
                 self.config_note();
             }
             // A pack switched, or a change held for approval was raised or answered: an open

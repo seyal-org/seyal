@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use super::{now_ms, req_str, task::is_terminal};
 use crate::runtime::{CallResult, Runtime, err};
+use crate::sync::LockExt;
 
 /// Statuses a person may try again: the task ended without a result and was not stopped on
 /// purpose.
@@ -64,12 +65,30 @@ impl Runtime {
                 (Some("task"), true) => (true, None),
                 (Some("task"), false) => (
                     false,
-                    Some("Seyal restarted and no longer has the text of this task"),
+                    Some(
+                        "Seyal restarted and no longer has the text of this task. Turn on runs.save_text to keep it across restarts",
+                    ),
                 ),
                 _ => (
                     false,
                     Some("only a task can be tried again; give it again instead"),
                 ),
+            };
+            // A task from before a restart goes to the agent that has that name now.
+            let child = self.x_team(|i| {
+                i.tasks
+                    .get(id)
+                    .filter(|t| t.ext.as_ref().is_some_and(|e| e.cold_restored))
+                    .map(|t| t.child.clone())
+            });
+            let (possible, reason) = match child {
+                Some(child) if possible && !self.agents.locked().contains_key(&child) => (
+                    false,
+                    Some(
+                        "The agent that had this task is not running since Seyal restarted; give it to another agent",
+                    ),
+                ),
+                _ => (possible, reason),
             };
             row["retry"] = json!({"possible": possible, "why": reason});
             // The text goes only to a person, who may give it to another agent.
