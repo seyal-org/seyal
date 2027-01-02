@@ -125,6 +125,7 @@ impl App {
 
     /// Runs the action of a chosen menu item.
     pub(super) fn run_menu_action(&mut self, el: &ActiveEventLoop, action: MenuAction) {
+        self.prefix_cancel();
         match action {
             MenuAction::CloseWindow => self.window_close_requested(el),
             MenuAction::HideApp => el.hide_application(),

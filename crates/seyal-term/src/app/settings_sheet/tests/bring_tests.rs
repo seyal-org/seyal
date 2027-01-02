@@ -86,7 +86,7 @@ fn opening_reads_nothing_and_the_plan_shows_each_key_before_anything_changes() {
     let rows = b.rows();
     assert_eq!(rows[0].caps.len(), 2);
     assert_eq!(rows[0].caps[1], "c");
-    assert_eq!(rows[0].does, "New Tab");
+    assert_eq!(rows[0].does, "New tab");
     assert!(
         rows.iter()
             .any(|r| r.status == RowStatus::InUse && r.why == "Moves one word")
@@ -202,7 +202,7 @@ fn a_screen_reader_gets_the_title_the_sentence_every_row_and_named_controls() {
     assert!(
         notes
             .iter()
-            .any(|n| n.contains("In Seyal: New Tab") && n.ends_with("Works"))
+            .any(|n| n.contains("In Seyal: New tab") && n.ends_with("Works"))
     );
     assert!(
         notes
@@ -301,4 +301,136 @@ fn closing_the_window_from_a_binding_asks_first_when_it_runs_its_own_runtime() {
         "a window that hosts its shells asks before it closes"
     );
     assert!(app.quit.is_some() || app.overlay == Overlay::Quit);
+}
+
+#[test]
+fn undo_on_the_done_page_does_not_undo_a_later_change_of_something_else() {
+    let (mut app, _) = open_with(FILE, "undo-rev");
+    app.settings_activate(Target::Bring(BringTarget::Apply));
+    assert!(bound(&app, "ctrl+a c"));
+    app.call(
+        "settings.set",
+        json!({"key": "term.font_size", "value": 17}),
+    );
+    app.settings_activate(Target::Bring(BringTarget::Undo));
+    let b = bring(&app);
+    assert!(!b.undone, "it did not say the keys were back");
+    assert!(
+        b.note
+            .as_deref()
+            .is_some_and(|n| n.contains("Something else was changed"))
+    );
+    assert!(bound(&app, "ctrl+a c"), "the keys are still there");
+    assert_eq!(
+        app.call("settings.get", json!({"key": "term.font_size"}))["value"],
+        17,
+        "the other setting was not undone"
+    );
+}
+
+#[test]
+fn the_undo_of_a_reset_in_settings_does_not_undo_a_later_change_either() {
+    let mut app = open();
+    app.call(
+        "keys.bind",
+        json!({"chord": "ctrl+alt+8", "action": "pane.zoom"}),
+    );
+    app.settings_reset_shortcuts();
+    assert!(!bound(&app, "ctrl+alt+8"));
+    app.call(
+        "settings.set",
+        json!({"key": "term.font_size", "value": 18}),
+    );
+    app.settings_activate(Target::Undo);
+    assert!(!bound(&app, "ctrl+alt+8"), "nothing was undone");
+    assert_eq!(
+        app.call("settings.get", json!({"key": "term.font_size"}))["value"],
+        18
+    );
+}
+
+#[test]
+fn each_key_says_what_it_will_do_with_its_parameters() {
+    let text = "set -g base-index 1\nbind % split-window -h\nbind '\"' split-window -v\nbind P select-pane -t :.-\nbind -n M-Left select-pane -L\nbind 3 select-window -t :3\nbind e select-window -t :$\nbind d detach-client\nbind l last-window\n";
+    let (app, _) = open_with(text, "words");
+    let says: Vec<(String, String)> = bring(&app)
+        .rows()
+        .iter()
+        .map(|r| (r.file.clone(), r.does.clone()))
+        .collect();
+    let does = |file: &str| says.iter().find(|(f, _)| f == file).unwrap().1.clone();
+    assert_eq!(does("Split left and right"), "Split right");
+    assert_eq!(does("Split top and bottom"), "Split down");
+    assert_eq!(does("Previous pane"), "Previous pane");
+    assert_eq!(does("Pane to the left"), "Pane to the left");
+    assert_eq!(does("Go to window 3"), "Tab 3");
+    assert_eq!(
+        does("Go to the last window in the list"),
+        "Last tab in the list"
+    );
+    assert_eq!(does("Detach"), "Close the window, work goes on");
+    assert_eq!(
+        does("Back to the last window"),
+        "Back to the last tab you were on"
+    );
+    // "Already runs" uses the same words.
+    let mut app = open();
+    app.call(
+        "keys.bind",
+        json!({"chord": "ctrl+a %", "action": "pane.split", "params": {"dir": "right"}}),
+    );
+    app.bring_open();
+    app.bring_read(
+        &file("words2", "set -g prefix C-a\nbind % split-window -v\n"),
+        false,
+    );
+    let row = bring(&app).rows().remove(0);
+    assert!(row.why.contains("Already runs Split right"), "{}", row.why);
+}
+
+#[test]
+fn a_file_that_only_sets_the_prefix_is_not_called_empty_and_can_be_applied() {
+    let (mut app, _) = open_with("set -g prefix C-a\n", "prefix-only");
+    assert!(summary(bring(&app)).contains("sets the prefix key"));
+    assert_eq!(bring(&app).to_use(), 0);
+    assert_eq!(bring(&app).plan["counts"]["applies"], true);
+    app.settings_activate(Target::Bring(BringTarget::Apply));
+    assert!(matches!(bring(&app).phase, Phase::Done));
+    assert_eq!(app.call("keys.list", json!({}))["prefixes"][0], "ctrl+a");
+    // Only the server switch, on a file with no keys.
+    let (mut app, _) = open_with("", "server-only");
+    assert_eq!(bring(&app).plan["counts"]["applies"], false);
+    app.settings_activate(Target::Bring(BringTarget::Server));
+    assert_eq!(bring(&app).plan["counts"]["applies"], true);
+    app.settings_activate(Target::Bring(BringTarget::Apply));
+    assert_eq!(
+        app.call("settings.get", json!({"key": "keys.prefix_on_server"}))["value"],
+        true
+    );
+}
+
+#[test]
+fn an_old_could_not_read_note_goes_and_a_refused_prefix_has_its_own_words() {
+    let mut app = open();
+    app.bring_open();
+    app.bring_read("/no/such/file", false);
+    assert!(bring(&app).note.is_some());
+    let path = file("note", FILE);
+    app.bring_read(&path, false);
+    assert!(
+        bring(&app).note.is_none(),
+        "a good plan clears the old note"
+    );
+    app.bring_mut().unwrap().prefix = Some("ctrl+bogus".into());
+    app.bring_replan();
+    let b = bring(&app);
+    assert!(b.prefix.is_none(), "the refused prefix is dropped");
+    assert!(
+        b.note
+            .as_deref()
+            .is_some_and(|n| n.contains("cannot be the prefix")),
+        "{:?}",
+        b.note
+    );
+    assert!(matches!(b.phase, Phase::Plan));
 }

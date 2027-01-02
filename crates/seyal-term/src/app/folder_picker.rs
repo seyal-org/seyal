@@ -36,6 +36,16 @@ pub(super) fn choose(_start: &str) -> Option<String> {
 /// when cancelled or when the platform has no chooser.
 #[cfg(all(target_os = "macos", not(test)))]
 pub(super) fn choose_file(start: &str) -> Option<String> {
+    let dir = std::path::Path::new(start)
+        .parent()
+        .filter(|p| p.is_dir())
+        .and_then(|d| d.to_str());
+    choose_file_in(dir, false)
+}
+
+/// Asks for a file, starting in `dir` (a folder), with hidden files shown when `hidden` is set.
+#[cfg(all(target_os = "macos", not(test)))]
+pub(super) fn choose_file_in(dir: Option<&str>, hidden: bool) -> Option<String> {
     use objc2::MainThreadMarker;
     use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
     use objc2_foundation::{NSString, NSURL};
@@ -44,9 +54,9 @@ pub(super) fn choose_file(start: &str) -> Option<String> {
     panel.setCanChooseDirectories(false);
     panel.setCanChooseFiles(true);
     panel.setAllowsMultipleSelection(false);
+    panel.setShowsHiddenFiles(hidden);
     panel.setPrompt(Some(&NSString::from_str("Choose")));
-    let dir = std::path::Path::new(start).parent().filter(|p| p.is_dir());
-    if let Some(dir) = dir.and_then(|d| d.to_str()) {
+    if let Some(dir) = dir {
         let url = NSURL::fileURLWithPath_isDirectory(&NSString::from_str(dir), true);
         panel.setDirectoryURL(Some(&url));
     }

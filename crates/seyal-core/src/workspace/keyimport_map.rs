@@ -144,7 +144,11 @@ pub(crate) fn map_command(words: &[String], base_index: i64) -> Mapped {
             "tab.navigate",
             json!({"direction": "previous"}),
         ),
-        "last-window" | "last" => act("Last window", "tab.history", json!({"direction": "back"})),
+        "last-window" | "last" => act(
+            "Back to the last window",
+            "tab.history",
+            json!({"direction": "back"}),
+        ),
         "select-window" | "selectw" => select_window(args, base_index),
         "select-pane" | "selectp" => {
             let f = flags(args, "tTP");
@@ -233,7 +237,11 @@ fn select_window(args: &[String], base_index: i64) -> Mapped {
         );
     }
     if f.has('l') {
-        return act("Last window", "tab.history", json!({"direction": "back"}));
+        return act(
+            "Back to the last window",
+            "tab.history",
+            json!({"direction": "back"}),
+        );
     }
     let target = f.value('t').unwrap_or("").trim_start_matches([':', '=']);
     match target {
@@ -243,11 +251,15 @@ fn select_window(args: &[String], base_index: i64) -> Mapped {
             "tab.navigate",
             json!({"direction": "previous"}),
         ),
-        "^" => act("First window", "tab.select", json!({"index": 0})),
-        "$" => act("Last window", "tab.select", json!({"last": true})),
+        "^" => act("Go to the first window", "tab.select", json!({"index": 0})),
+        "$" => act(
+            "Go to the last window in the list",
+            "tab.select",
+            json!({"last": true}),
+        ),
         n => match n.parse::<i64>() {
             Ok(v) if v >= base_index && v - base_index < 64 => act(
-                &format!("Window {v}"),
+                &format!("Go to window {v}"),
                 "tab.select",
                 json!({"index": v - base_index}),
             ),
@@ -271,4 +283,49 @@ pub(crate) fn terminal_use(setting: &str, chord: &str) -> Option<String> {
         let c = super::keys::normalize_in("global", c.trim()).ok()?;
         (c == chord).then(|| note.trim().to_string())
     })
+}
+
+/// What a key will do, in the words a person uses for it. The same words are used for a key
+/// already bound ("Already runs ..."). An action without words here keeps its general title.
+pub(crate) fn describe(action: &str, params: &Value) -> Option<String> {
+    let dir = params["dir"]
+        .as_str()
+        .or_else(|| params["direction"].as_str());
+    Some(
+        match (action, dir) {
+            ("tab.create", _) => "New tab",
+            ("pane.split", Some("right")) => "Split right",
+            ("pane.split", Some("down")) => "Split down",
+            ("pane.close", _) => "Close the pane",
+            ("tab.close", _) => "Close the tab",
+            ("pane.zoom" | "pane.zoom_toggle", _) => "Make the pane large",
+            ("pane.focus_directional", Some("left")) => "Pane to the left",
+            ("pane.focus_directional", Some("right")) => "Pane to the right",
+            ("pane.focus_directional", Some("up")) => "Pane above",
+            ("pane.focus_directional", Some("down")) => "Pane below",
+            ("pane.cycle", Some("previous")) => "Previous pane",
+            ("pane.cycle", _) => "Next pane",
+            ("pane.focus_previous", _) => "Back to the last pane",
+            ("tab.navigate", Some("previous")) => "Previous tab",
+            ("tab.navigate", _) => "Next tab",
+            ("tab.history", _) => "Back to the last tab you were on",
+            ("tab.select", _) if params["last"] == true => "Last tab in the list",
+            ("tab.select", _) => {
+                return params["index"].as_u64().map(|i| format!("Tab {}", i + 1));
+            }
+            ("pane.break_out", _) => "Move the pane to a tab of its own",
+            ("window.close", _) => "Close the window, work goes on",
+            ("help.keys", _) => "List the keys",
+            ("layout.choose", _) => "Choose a layout",
+            ("layout.template.cycle", _) => "Next saved layout",
+            ("copymode.enter", _) => "Copy mode",
+            ("tab.rename", _) => "Rename the tab",
+            ("workspace.rename", _) => "Rename the workspace",
+            ("session.search", _) => "Search the terminal",
+            ("pane.balance", _) => "Even out the panes",
+            ("pane.rotate_split", _) => "Rotate the split",
+            _ => return None,
+        }
+        .to_owned(),
+    )
 }

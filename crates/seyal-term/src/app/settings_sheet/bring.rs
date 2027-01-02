@@ -64,6 +64,8 @@ pub(in crate::app) struct Bring {
     /// The first row shown.
     first: usize,
     note: Option<String>,
+    /// The edit history's revision right after the keys were written, so Undo undoes only them.
+    revision: Option<u64>,
     result: Option<Value>,
     undone: bool,
 }
@@ -103,6 +105,7 @@ impl Bring {
             server_now: false,
             first: 0,
             note: None,
+            revision: None,
             result: None,
             undone: false,
         }
@@ -237,6 +240,9 @@ fn summary(b: &Bring) -> String {
     let file = tilde(&b.path);
     if keys == 0 {
         let lines = b.plan["left_out"].as_array().map_or(0, Vec::len);
+        if lines == 0 && b.plan["prefix"]["changes"] == true {
+            return format!("{file} has no keys of its own. It sets the prefix key.");
+        }
         return if lines == 0 {
             format!("{file} is empty, so there is nothing to bring.")
         } else {
@@ -342,6 +348,7 @@ impl App {
                     .filter_map(|t| t.as_str().map(str::to_owned))
                     .collect();
                 b.phase = Phase::Plan;
+                b.note = None;
                 b.path = path.to_owned();
                 b.plan = plan;
                 b.server_now = server_now;
@@ -352,13 +359,25 @@ impl App {
                     b.take.clear();
                 }
                 b.browse = None;
-                let works = b.to_use() > 0;
+                let works = b.plan["counts"]["applies"] == true;
                 if refocus {
                     self.bring_focus(if works {
                         BringTarget::Apply
                     } else {
                         BringTarget::Cancel
                     });
+                }
+            }
+            Err(e) if keep && b.prefix.is_some() && e.code == "invalid_params" => {
+                let refused = b.prefix.take().unwrap_or_default();
+                let words = format!(
+                    "{} cannot be the prefix ({}). The earlier prefix is kept.",
+                    pretty_chord(&refused),
+                    e.message
+                );
+                self.bring_plan(path, true, false);
+                if let Some(b) = self.bring_mut() {
+                    b.note = Some(words);
                 }
             }
             Err(e) => {
@@ -400,6 +419,10 @@ impl App {
                     b.note = None;
                     b.first = 0;
                 }
+                let revision = self.edit_revision();
+                if let Some(b) = self.bring_mut() {
+                    b.revision = revision;
+                }
                 self.bring_refresh_keys();
                 self.bring_focus(BringTarget::Undo);
             }
@@ -421,13 +444,25 @@ impl App {
     }
 
     fn bring_undo(&mut self) {
-        let result = self.rt.call("edit.undo", json!({}));
+        // Only the change made here: if anything else was changed since, Undo would undo that.
+        let expected = self.bring_mut().and_then(|b| b.revision);
+        let params = match expected {
+            Some(r) => json!({"expected_revision": r}),
+            None => json!({}),
+        };
+        let result = self.rt.call("edit.undo", params);
         self.bring_refresh_keys();
         if let Some(b) = self.bring_mut() {
             match result {
                 Ok(_) => {
                     b.undone = true;
                     b.note = Some("Your keys are back as they were.".into());
+                }
+                Err(e) if e.code == "conflict" => {
+                    b.note = Some(
+                        "Something else was changed after these keys, so Undo here would undo that instead. Use Undo in the Edit menu to go back step by step."
+                            .into(),
+                    );
                 }
                 Err(e) => b.note = Some(format!("Could not undo: {}", e.message)),
             }
@@ -439,8 +474,9 @@ impl App {
     fn bring_another(&mut self) {
         #[cfg(all(target_os = "macos", not(test)))]
         {
-            let start = std::env::var("HOME").unwrap_or_default();
-            if let Some(path) = crate::app::folder_picker::choose_file(&start) {
+            let home = std::env::var("HOME").unwrap_or_default();
+            // The home folder, with the hidden files shown: the usual file is a dotfile.
+            if let Some(path) = crate::app::folder_picker::choose_file_in(Some(&home), true) {
                 self.bring_read(&path, false);
             }
         }
@@ -895,13 +931,16 @@ fn draw_plan(out: &mut Out, sheet: &SettingsSheet, b: &Bring, area: UiRect, k: f
             true,
         );
         let n = b.to_use();
-        let label = if n == 0 {
+        let applies = b.plan["counts"]["applies"] == true;
+        let label = if n == 0 && applies {
+            "Use the Setting".to_owned()
+        } else if n == 0 {
             "Nothing to Use".to_owned()
         } else {
             format!("Use {n} {}", if n == 1 { "Key" } else { "Keys" })
         };
         let r = [x + w - 150.0, bar_y + 12.0, 150.0, 34.0];
-        if n == 0 {
+        if n == 0 && !applies {
             out.disabled_button(r, &label, Target::Bring(BringTarget::Apply));
         } else {
             out.button(r, &label, Target::Bring(BringTarget::Apply), true, true);

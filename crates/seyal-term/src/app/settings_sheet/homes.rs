@@ -20,6 +20,8 @@ pub(in crate::app) struct KeysUndo {
     /// The bindings right after the change this undoes (see `fingerprint`): Undo replays only
     /// while the keys still are exactly these, so it never overwrites a newer change.
     after: Vec<String>,
+    /// The edit history's revision right after the change, so Undo undoes only it.
+    revision: Option<u64>,
 }
 
 /// The chords, contexts and actions of a `keys.list`, sorted, to tell whether keys changed.
@@ -68,6 +70,7 @@ impl KeysUndo {
                 .collect(),
             reset: Vec::new(),
             after: Vec::new(),
+            revision: None,
         }
     }
 
@@ -191,7 +194,15 @@ impl App {
         }
     }
 
-    fn homes_notice(&mut self, text: impl Into<String>, undo: Option<KeysUndo>) {
+    /// The revision of the edit history: what an Undo asks for, so it never undoes a later change.
+    pub(super) fn edit_revision(&self) -> Option<u64> {
+        self.rt.call("edit.history", json!({})).ok()?["revision"].as_u64()
+    }
+
+    fn homes_notice(&mut self, text: impl Into<String>, mut undo: Option<KeysUndo>) {
+        if let Some(keys) = undo.as_mut() {
+            keys.revision = self.edit_revision();
+        }
         if let Some(sheet) = self.settings_sheet.as_mut() {
             sheet.notice = Some(text.into());
             sheet.undo = undo.map(|keys| Undo {
@@ -370,8 +381,16 @@ impl App {
         .any(|label| last.ends_with(label));
         let mut problem = None;
         if ours {
-            if let Err(e) = self.rt.call("edit.undo", json!({})) {
-                problem = Some(e.message);
+            let params = match undo.revision {
+                Some(r) => json!({"expected_revision": r}),
+                None => json!({}),
+            };
+            if let Err(e) = self.rt.call("edit.undo", params) {
+                problem = Some(if e.code == "conflict" {
+                    "another change came after it: use Undo in the Edit menu".to_owned()
+                } else {
+                    e.message
+                });
             }
         } else {
             problem = Some("another change came after it: use Undo in the Edit menu".to_owned());

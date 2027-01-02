@@ -11,7 +11,7 @@ pub(crate) enum Interrupt {
     Click,
     FocusLost,
     /// Composed text: dead keys, an input method.
-    Text,
+    Text(String),
     Key {
         repeat: bool,
         chord: Option<String>,
@@ -137,7 +137,7 @@ impl App {
                 ..
             } => Interrupt::Click,
             WindowEvent::Focused(false) => Interrupt::FocusLost,
-            WindowEvent::Ime(Ime::Commit(_)) => Interrupt::Text,
+            WindowEvent::Ime(Ime::Commit(t)) => Interrupt::Text(t.clone()),
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 let pressed = press_of(&event.logical_key);
                 let mods = commands::mods_of(self.modifiers);
@@ -158,9 +158,26 @@ impl App {
                 self.prefix_cancel();
                 false
             }
-            // Composed text (dead keys, an input method) is not half a sequence: it ends the wait
-            // and is not typed.
-            Interrupt::Text => self.prefix_cancel(),
+            // One composed character (a dead key, an accent) is the next key. Anything longer is
+            // text: it ends the wait and is typed, never swallowed.
+            Interrupt::Text(text) => {
+                if self.pending_key_sequence.is_none() {
+                    return false;
+                }
+                if text.chars().count() == 1 {
+                    let key = WinitKey::Character(text.as_str().into());
+                    self.handle_key(&KeyInput {
+                        logical: key.clone(),
+                        bare: key,
+                        text: Some(text),
+                        repeat: false,
+                    });
+                    true
+                } else {
+                    self.prefix_cancel();
+                    false
+                }
+            }
             Interrupt::Key {
                 repeat: true,
                 chord,

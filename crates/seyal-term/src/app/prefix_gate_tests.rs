@@ -233,18 +233,32 @@ fn a_paste_ends_the_wait() {
 }
 
 #[test]
-fn composed_text_ends_the_wait_and_is_not_typed() {
+fn one_composed_character_is_the_next_key_and_longer_text_is_typed_not_swallowed() {
     let mut app = waiting();
     assert!(
-        app.prefix_interrupt(Interrupt::Text),
-        "the text is consumed, not typed"
+        app.prefix_interrupt(Interrupt::Text("c".into())),
+        "a single composed character is the key after the prefix"
+    );
+    app.refresh_layout();
+    assert_eq!(app.active_workspace_name(), "Made");
+    let mut app = waiting();
+    assert!(
+        !app.prefix_interrupt(Interrupt::Text("hello".into())),
+        "longer text is typed as usual"
     );
     the_wait_is_over_and_a_later_letter_does_nothing(app);
     let mut idle = prefix_app();
-    assert!(
-        !idle.prefix_interrupt(Interrupt::Text),
-        "with no wait the text is typed as before"
-    );
+    assert!(!idle.prefix_interrupt(Interrupt::Text("x".into())));
+}
+
+#[test]
+fn a_paste_from_the_menu_or_a_dropped_file_ends_the_wait() {
+    let mut app = waiting();
+    app.handle_paste();
+    the_wait_is_over_and_a_later_letter_does_nothing(app);
+    let mut app = waiting();
+    app.dropped_file(std::path::Path::new("/nonexistent/file.txt"));
+    the_wait_is_over_and_a_later_letter_does_nothing(app);
 }
 
 #[test]

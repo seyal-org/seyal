@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::keyimport::{Bind, Format, MAX_BYTES, Parsed, Table, parse};
-use super::keyimport_map::terminal_use;
+use super::keyimport_map::{describe, terminal_use};
 use super::keys::{Binding, MAX_USER, key_refused, normalize_in, parse_prefix_chord};
 use crate::access;
 use crate::runtime::{CallResult, Runtime, err, params, spec_of};
@@ -117,7 +117,10 @@ impl Plan {
             "left_out": self.left_out,
             "counts": {"keys": self.rows.len(), "works": self.count(Status::Works),
                 "in_use": self.count(Status::InUse), "left_out": self.count(Status::LeftOut),
-                "to_use": self.to_use()},
+                "to_use": self.to_use(),
+                "applies": self.to_use() > 0
+                    || self.result != self.current
+                    || self.choices.server.is_some()},
             "choices": {"take": self.choices.take, "prefix": self.choices.prefix,
                 "prefix_on_server": self.choices.server}})
     }
@@ -220,6 +223,11 @@ fn same_params(a: &Value, b: &Value) -> bool {
         if v.is_null() { json!({}) } else { v.clone() }
     };
     norm(a) == norm(b)
+}
+
+/// What `action` with `params` does, in plain words.
+fn says(action: &str, params: &Value) -> String {
+    describe(action, params).unwrap_or_else(|| title_of(action))
 }
 
 fn title_of(action: &str) -> String {
@@ -467,7 +475,7 @@ fn row_of(b: &Bind, first: &str, all: &super::keys::Effective, terminal: &str) -
         row.reason = "the ⌘ keys stay as they are".into();
         return row;
     }
-    row.does = title_of(&target.action);
+    row.does = says(&target.action, &target.params);
     row.action = target.action.clone();
     row.params = target.params.clone();
     row.status = Status::Works;
@@ -476,7 +484,7 @@ fn row_of(b: &Bind, first: &str, all: &super::keys::Effective, terminal: &str) -
             row.unchanged = true;
         } else {
             row.status = Status::InUse;
-            row.reason = format!("Already runs {}", title_of(&bound.action));
+            row.reason = format!("Already runs {}", says(&bound.action, &bound.params));
         }
     } else if b.table == Table::Root
         && let Some(note) = terminal_use(terminal, &chord)

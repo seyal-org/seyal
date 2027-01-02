@@ -148,6 +148,7 @@ impl App {
     }
 
     pub(super) fn handle_paste(&mut self) {
+        self.prefix_cancel();
         if self.overlay == Overlay::ChooseLayout {
             if self.layout_picker_editable_line().is_some()
                 && let Ok(text) = crate::clipboard::RealClipboard.get_text()

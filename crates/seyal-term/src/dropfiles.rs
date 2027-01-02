@@ -94,6 +94,7 @@ impl App {
 
     /// A file was dropped on the window.
     pub(super) fn dropped_file(&mut self, path: &Path) {
+        self.prefix_cancel();
         if self.overlay == Overlay::ChooseLayout || self.cx_drop(Some(path)) {
             return;
         }
