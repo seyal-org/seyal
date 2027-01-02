@@ -476,6 +476,9 @@ mod real_shell {
     fn workflow_actions_type_only_leaves_command_unsubmitted_in_a_real_shell() {
         let dir = unique_dir("workflow-type");
         std::fs::create_dir_all(&dir).unwrap();
+        // A prompt of its own: the usual one holds the machine's name, and a long name would break
+        // the typed line in the middle of the words the test looks for.
+        std::fs::write(dir.join(".bash_profile"), "PS1='$ '\n").unwrap();
         let rt = Runtime::try_with_state(Some(dir.join("layout.json"))).unwrap();
         let bash =
             crate::platform::find_on_path("bash").expect("bash for the shell integration test");
