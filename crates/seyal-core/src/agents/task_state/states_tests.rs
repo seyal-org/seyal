@@ -550,11 +550,12 @@ fn the_seven_state_words_say_needs_you_never_needs_input() {
     }
 }
 
-/// D8.1: all seven states are reached through real tasks of a real runtime and read back through
-/// the call the window uses (`agent.delegation`): On hold after a dependency failed, Lost after
-/// a restart orphaned a task.
+/// D8.1: the seven states read back through the call the window uses (`agent.delegation`).
+/// Waiting, and On hold (cancelling the task it waits for) happen for real. Working, Needs you,
+/// Failed, Done and Lost are set on the stored task by hand: a real Lost needs a restart of
+/// Core with the task journal, which this test does not do, so the row stays partly.
 #[test]
-fn d8_1_every_state_is_reached_by_a_real_task_and_read_back_through_agent_delegation() {
+fn d8_1_the_seven_states_read_back_through_agent_delegation() {
     let rt = Runtime::new();
     for name in ["lead", "api", "tests"] {
         rt.call(
@@ -587,6 +588,15 @@ fn d8_1_every_state_is_reached_by_a_real_task_and_read_back_through_agent_delega
         )
     };
     assert_eq!(read(&second), ("waiting".into(), "Waiting".into()));
+    // For real: the task it waits for is cancelled, and it is on hold.
+    rt.call("agent.task_cancel", json!({"task": first}))
+        .unwrap();
+    // Core's watcher moves the waiting task on its next tick.
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while read(&second).0 != "on_hold" && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(read(&second), ("on_hold".into(), "On hold".into()));
     let set = |task: &str, status: &str, restarted: bool| {
         rt.x_team(|team| {
             let task = team.tasks.get_mut(task).unwrap();
@@ -600,13 +610,11 @@ fn d8_1_every_state_is_reached_by_a_real_task_and_read_back_through_agent_delega
         ("running", false, "working", "Working"),
         ("blocked", false, "needs_you", "Needs you"),
         ("failed", false, "failed", "Failed"),
-        ("dependency_failed", false, "on_hold", "On hold"),
         ("done", false, "done", "Done"),
         ("orphaned", true, "lost", "Lost"),
     ] {
         set(&second, status, restarted);
         assert_eq!(read(&second), (id.into(), word.into()), "{status}");
     }
-    let _ = first;
     let _ = rt.shutdown(std::time::Duration::from_secs(2));
 }
