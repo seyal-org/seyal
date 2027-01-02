@@ -813,7 +813,6 @@ fn run(app: &mut App, act: Act, split: bool) {
     if act == Act::Forward {
         let mut form = pods::forward_form(&shown, &row.name);
         form.description = Some(FORWARD_HELP.to_owned());
-        app.cx_keep_under();
         app.form = Some(form);
         app.set_overlay(Overlay::Palette);
         return;

@@ -279,6 +279,7 @@ impl App {
     pub(super) fn surface_has_keys(&mut self) -> bool {
         self.composer_focused()
             || self.cx_open()
+            || self.page_has_keys()
             || self.chip_menu_open()
             || (self.overlay != Overlay::None
                 && (self.overlay != Overlay::Attention || self.attention_focused))
@@ -356,7 +357,9 @@ impl App {
             return;
         }
         if self.is_quit_chord(base) {
-            self.request_quit(quit::Verb::Quit);
+            if !self.ask_before_leaving("quit") {
+                self.request_quit(quit::Verb::Quit);
+            }
             return;
         }
         if self.overlay == Overlay::ChooseLayout {
@@ -378,7 +381,7 @@ impl App {
         if self.window_tab_command(input, base) {
             return;
         }
-        if self.cx_open() {
+        if self.cx_open() || self.page_has_keys() {
             return self.cx_input(input, base);
         }
         if self.strip_has_keys() {
@@ -1001,7 +1004,7 @@ impl App {
             self.popover_transition = None;
             self.force_dirty = true;
         }
-        if self.cx_open() {
+        if self.cx_open() || self.page_has_keys() {
             self.cx_text(&t);
         } else if self.settings_open() {
             self.settings_text(&t);

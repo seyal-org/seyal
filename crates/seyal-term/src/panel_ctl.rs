@@ -519,9 +519,11 @@ impl App {
             self.clamp_panel_scroll();
             return;
         }
-        let repo = focus
-            .as_ref()
-            .and_then(|r| r.repo.clone())
+        // The review in front reads its own project, whatever pane has the focus behind it.
+        let repo = self
+            .review_front_repo()
+            .map(str::to_owned)
+            .or_else(|| focus.as_ref().and_then(|r| r.repo.clone()))
             .unwrap_or_default();
         let focused_pane = self.panels.focused_row().map(|row| row.pane.as_str());
         if self.panels.loading.is_some()
@@ -789,8 +791,7 @@ impl App {
             self.apply_agent_changes(&repo, &value);
             return;
         }
-        let current = self.panels.focused_row().and_then(|r| r.repo.as_deref());
-        if current != Some(repo.as_str()) {
+        if self.review_subject().as_deref() != Some(repo.as_str()) {
             return;
         }
         self.show_reading(&repo, &value);
@@ -808,6 +809,7 @@ impl App {
         }
         self.review_reading(repo, value);
         self.take_changes(reading);
+        self.review_tab_changes(repo);
     }
 
     /// Shows a new reading, keeping the selected and the open file by path.
@@ -1177,7 +1179,7 @@ impl App {
     /// Tells Core the focused pane was looked at, when the window is in front and the pane
     /// changed or its agent finished unseen. Older Cores without the action are fine.
     pub(super) fn mark_focused_seen(&mut self) {
-        if !self.window_focused {
+        if !self.window_focused || self.window_tab_front() {
             return;
         }
         let Some(pane) = self.panels.focused_row().map(|r| r.pane.clone()) else {

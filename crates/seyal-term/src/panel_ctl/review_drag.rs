@@ -30,7 +30,7 @@ fn row_under(strip: &Strip, shown: std::ops::Range<usize>, first: usize, y: f32)
 impl App {
     fn review_drag_context(&self, in_view: bool) -> Option<ReviewDragContext> {
         let (path, lines, split) = if in_view {
-            if self.overlay != Overlay::ReviewView {
+            if !self.review_front() {
                 return None;
             }
             let split = self.panels.review.view.split && self.review_view_layout().split_allowed;

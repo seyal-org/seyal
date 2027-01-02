@@ -9,16 +9,8 @@ impl App {
     /// Runs an action and reports whether Core accepted it. Navigation cards use this to keep a
     /// pending request available when the exact target has moved or disappeared.
     pub(super) fn action_checked(&mut self, n: &str, p: Value) -> bool {
-        // Going to an agent or a pane shows it: a window tab in front makes way.
-        if matches!(
-            n,
-            "agent.focus"
-                | "agent.show"
-                | "pane.focus"
-                | "pane.focus_directional"
-                | "attention.jump"
-        ) {
-            self.leave_window_tab();
+        if self.page_refuses(n) {
+            return false;
         }
         let succeeded = match self.rt.call(n, p) {
             Ok(v) => {

@@ -83,7 +83,7 @@ impl App {
                 (text, laid.controls)
             });
         // The wide view covers the right panel: a screen reader meets the view instead.
-        let right = geometry.right_panel.is_some() && self.overlay != Overlay::ReviewView;
+        let right = geometry.right_panel.is_some() && !self.review_front();
         let mut panel_nodes = panels::accessible_panels(&self.panels, right, ids);
         if right {
             panel_nodes.extend(panels::accessible_review(&self.panels));

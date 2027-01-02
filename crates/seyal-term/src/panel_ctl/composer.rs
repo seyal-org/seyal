@@ -138,7 +138,7 @@ pub(in crate::app) fn composer_takes(
 impl App {
     /// The file whose diff is on screen for the box to sit in.
     fn composer_surface(&self) -> Option<(bool, String)> {
-        if self.overlay == Overlay::ReviewView {
+        if self.review_front() {
             return Some((true, review_model_path(&self.panels)?));
         }
         if !self.panel_unobstructed()
@@ -188,7 +188,7 @@ impl App {
     pub(in crate::app) fn composer_focused(&self) -> bool {
         let closing = matches!(self.popover_transition, Some((_, false)));
         let here = closing
-            || matches!(self.overlay, Overlay::None | Overlay::ReviewView)
+            || self.overlay == Overlay::None
             || (self.overlay == Overlay::Attention && !self.attention_focused);
         here && self.composer_owns()
     }
@@ -514,7 +514,7 @@ impl App {
         else {
             return;
         };
-        if self.overlay == Overlay::ReviewView {
+        if self.review_front() {
             self.view_select_file(index);
         } else {
             self.open_changed_file(index);

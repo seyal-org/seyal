@@ -261,7 +261,7 @@ fn a_paste_does_not_reach_the_pane() {
             assert_eq!(app.cx.quick.field, "");
         }
         // A paste the window started just before, answering now.
-        let session = app.active_session().unwrap().to_owned();
+        let session = app.views[0].session.clone();
         assert!(!app.paste_answered(
             session,
             Some("a\nb".into()),
@@ -492,12 +492,14 @@ fn user_key_bindings_do_not_fire_pane_actions() {
             .unwrap()
             .len();
         chord(&mut app, ModifiersState::CONTROL, "j");
-        // The window's own leader chords are as quiet. In the Connections tab they are the
-        // window's commands about tabs, so only Quick Connect is held to it.
-        if view == View::Quick {
-            for c in ["d", "z", "r", "p", "s", "a", "t", "w"] {
-                chord(&mut app, primary() | ModifiersState::SHIFT, c);
-            }
+        // The window's own leader chords are as quiet. In the Connections tab some of the others
+        // are the window's commands about tabs, so it is held to the pane ones.
+        let leaders: &[&str] = match view {
+            View::Quick => &["d", "z", "r", "p", "s", "a", "t", "w"],
+            View::Manage => &["d", "z", "r"],
+        };
+        for c in leaders {
+            chord(&mut app, primary() | ModifiersState::SHIFT, c);
         }
         assert!(is_up(&app, view), "{view:?}");
         assert_eq!(
@@ -651,7 +653,6 @@ fn a_dialog_the_view_opens_returns_to_the_view() {
     app.reduced_motion = true;
     let show = || Show::parse(&json!({"view":"manage","page":"keys"})).unwrap();
     app.cx_show(show());
-    app.cx_keep_under();
     app.set_overlay(Overlay::Confirm);
     assert!(app.cx_is_under() && !app.cx_open());
     app.set_overlay(Overlay::None);
@@ -910,4 +911,287 @@ fn the_view_covers_every_pane_header_with_and_without_a_title_bar() {
             );
         }
     }
+}
+
+/// The new service answers with other ids for the same tabs, as after a restart.
+fn as_another_service(app: &mut App) {
+    let mut renamed = app.last_layout.to_string();
+    for id in app.core_tab_ids() {
+        renamed = renamed.replace(&format!("\"{id}\""), &format!("\"new-{id}\""));
+    }
+    let layout: Value = serde_json::from_str(&renamed).unwrap();
+    app.apply_layout(layout);
+}
+
+#[test]
+fn a_service_restart_keeps_the_tab_and_its_text_and_no_key_reaches_a_shell() {
+    let mut rec = recording("restart", "");
+    let app = &mut rec.app;
+    show(app, View::Manage);
+    app.cx.panel.drafts.set(
+        "h1",
+        crate::app::cx::panel::fields::Field::User,
+        "ops".into(),
+    );
+    // A different service run: the window asks for its layout again, the events have a gap.
+    app.seen_restarts = u64::MAX;
+    app.sync();
+    press(app, WinitKey::Character("x".into()), Some("x"));
+    app.cx_event(&json!({"seq": 1, "kind": "events.gap"}));
+    press(app, WinitKey::Character("y".into()), Some("y"));
+    as_another_service(app);
+    assert!(
+        app.window_tabs.get("window:connections").is_some(),
+        "it stays in the list"
+    );
+    assert!(app.cx_unsaved(), "what was typed is still there");
+    // Closing it still asks: the text is not lost on the way.
+    app.request_close_window_tab("window:connections");
+    assert_eq!(app.overlay, Overlay::Confirm);
+    app.close_confirm(false);
+    app.activate_tab("window:connections");
+    assert!(app.connections_front() && app.cx_unsaved());
+    app.leave_window_tab();
+    // Only the sentinel, typed after the tab was left, reached the shell.
+    assert_eq!(rec.received(), SENTINEL);
+}
+
+#[test]
+fn a_handoff_keeps_the_tab_in_front_with_its_text_and_no_key_reaches_a_shell() {
+    let mut rec = recording("handoff", "");
+    let app = &mut rec.app;
+    show(app, View::Manage);
+    app.cx.panel.drafts.set(
+        "h1",
+        crate::app::cx::panel::fields::Field::User,
+        "ops".into(),
+    );
+    // The service is replaced by one that keeps the same layout: a gap, the layout again.
+    app.cx_event(&json!({"seq": 1, "kind": "events.gap"}));
+    press(app, WinitKey::Character("x".into()), Some("x"));
+    let same = app.last_layout.clone();
+    app.apply_layout(same);
+    press(app, WinitKey::Character("y".into()), Some("y"));
+    assert!(
+        app.connections_front(),
+        "the same tab is still the shown one"
+    );
+    assert!(app.cx_unsaved());
+    app.leave_window_tab();
+    assert_eq!(rec.received(), SENTINEL);
+}
+
+// ---- the page is in front with nothing over it: what the independent review proved
+
+// ---- review probes: each asserts the SAFE behaviour
+#[test]
+fn a_request_card_over_the_tab_sends_no_key_ime_paste_or_drop_to_a_shell() {
+    let mut rec = recording("zzcard", "");
+    show(&mut rec.app, View::Manage);
+    let app = &mut rec.app;
+    press(app, WinitKey::Character("a".into()), Some("a"));
+    app.call(
+        "request.create",
+        json!({"kind":"pick","title":"t","options":["a","b"]}),
+    );
+    app.reload_pending(false);
+    app.open_attention_if_allowed();
+    assert!(
+        app.overlay == Overlay::Attention,
+        "the card is up over the page"
+    );
+    assert!(!app.attention_focused, "and has not taken the keys");
+    for c in ["r", "m"] {
+        press(app, WinitKey::Character(c.into()), Some(c));
+    }
+    app.ime_commit("ime".into());
+    app.dropped_file(std::path::Path::new("/etc/hostname"));
+    assert!(app.pending_upload.is_none());
+    app.overlay = Overlay::None;
+    app.popover_transition = None;
+    app.cx_reset_for_test();
+    assert_eq!(rec.received(), SENTINEL);
+}
+
+#[test]
+fn a_hidden_tab_that_ends_does_not_pull_the_person_out_of_the_page() {
+    let mut rec = recording("zzexit", "");
+    let ws = rec.app.workspace.clone();
+    let made = rec.app.call(
+        "tab.create",
+        json!({"workspace":ws,"name":"b","argv":["/bin/sh","-c","sleep 30"]}),
+    );
+    rec.app.refresh_layout();
+    assert_eq!(rec.app.tab, made["tab"].as_str().unwrap());
+    show(&mut rec.app, View::Manage);
+    // The shell of the tab behind the page ends.
+    rec.app
+        .call("pane.close", json!({"pane":made["pane"],"confirm":true}));
+    rec.app.reap_empty_tabs();
+    press(&mut rec.app, WinitKey::Character("x".into()), Some("x"));
+    rec.app.cx_reset_for_test();
+    assert_eq!(rec.received(), SENTINEL);
+}
+
+#[test]
+fn menu_and_command_splits_do_not_change_the_hidden_tab() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.viewport_size = (1280, 720);
+    show(&mut app, View::Manage);
+    let n = app.views.len();
+    app.run_command(crate::app::keys::Command::SplitRight);
+    assert_eq!((app.views.len(), app.connections_front()), (n, true));
+}
+
+#[test]
+fn the_palette_does_not_split_the_hidden_pane() {
+    let (mut app, _) = app_with_real_tabs(2);
+    app.viewport_size = (1280, 720);
+    show(&mut app, View::Manage);
+    let n = app.core_tab_ids().len();
+    app.open_palette_for("pane.split");
+    let end = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < end {
+        app.poll_palette();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    if let Some(form) = app.form.clone() {
+        app.run_form(form);
+    }
+    app.refresh_layout();
+    assert_eq!((app.views.len(), app.core_tab_ids().len()), (1, n));
+}
+
+#[test]
+fn the_tab_is_dragged_by_real_press_move_and_release_events() {
+    let (mut app, _) = app_with_real_tabs(2);
+    app.viewport_size = (1280, 720);
+    app.scale = 1.0;
+    app.reduced_motion = true;
+    app.panels.tabs_titlebar = true;
+    show(&mut app, View::Manage);
+    let slots = crate::app::chrome::Toolbar::new(&app, 1280.0).tab_slots();
+    let rect = |id: &str| slots.iter().find(|(_, s)| s == id).unwrap().0;
+    let w = rect("window:connections");
+    let first = slots[0].0;
+    move_to(&mut app, [w[0] + 20.0, w[1] + w[3] * 0.5]);
+    app.left_press();
+    assert!(app.tab_drag.is_some(), "the press starts a drag");
+    for x in [w[0] - 20.0, first[0] + 10.0, first[0] + 4.0] {
+        move_to(&mut app, [x, w[1] + w[3] * 0.5]);
+    }
+    app.left_release();
+    assert_eq!(app.shown_index("window:connections"), Some(0));
+}
+
+#[test]
+fn a_host_added_while_away_is_listed_on_return() {
+    let (mut app, tabs) = app_with_real_tabs(2);
+    app.viewport_size = (1280, 720);
+    show(&mut app, View::Manage);
+    app.activate_tab(&tabs[0]);
+    app.call(
+        "host.add",
+        json!({"label":"zzlate","host":"late.example","user":"ops"}),
+    );
+    app.apply_events(json!([{"seq": 9_100, "kind": "host.added", "data": {}}]));
+    app.activate_tab("window:connections");
+    app.sync();
+    assert!(app.cx.view.data.hosts.iter().any(|h| h.label == "zzlate"));
+}
+
+#[test]
+fn core_is_not_told_the_hidden_tab_is_looked_at() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.viewport_size = (1280, 720);
+    app.window_focused = true;
+    show(&mut app, View::Manage);
+    app.report_attention_focus();
+    assert_eq!(
+        app.alert_focus.as_ref().and_then(|(_, tab)| tab.clone()),
+        None
+    );
+}
+
+#[test]
+fn an_answer_that_comes_while_away_is_taken_and_not_waited_for() {
+    let (mut app, tabs) = app_with_real_tabs(2);
+    app.viewport_size = (1280, 720);
+    show(&mut app, View::Manage);
+    let n = 777_001;
+    app.cx.view.awaiting_contexts = Some(n);
+    app.activate_tab(&tabs[0]);
+    let mut reply = json!({"contexts": []});
+    requests::attach(&mut reply, &requests::tag("view-contexts", n));
+    let taken = app.cx_answered("kube.contexts", &reply);
+    app.activate_tab("window:connections");
+    app.sync();
+    assert!(
+        app.cx.view.awaiting_contexts != Some(n),
+        "swallowed={taken}, still awaited"
+    );
+}
+
+#[test]
+fn the_palette_does_not_close_the_hidden_pane() {
+    let (mut app, tabs) = app_with_real_tabs(1);
+    app.viewport_size = (1280, 720);
+    let ws = app.workspace.clone();
+    app.call(
+        "tab.create",
+        json!({"workspace":ws,"name":"idle","argv":["/bin/sh","-i"]}),
+    );
+    app.refresh_layout();
+    std::thread::sleep(Duration::from_millis(300));
+    show(&mut app, View::Manage);
+    app.open_palette_for("pane.close");
+    let end = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < end {
+        app.poll_palette();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    if let Some(form) = app.form.clone() {
+        app.run_form(form);
+    }
+    app.refresh_layout();
+    assert!(
+        app.core_tab_ids().len() == 2 && app.strip.is_none() && app.connections_front(),
+        "tabs={} strip={} confirm={} front={} {tabs:?}",
+        app.core_tab_ids().len(),
+        app.strip.is_some(),
+        app.confirm.is_some(),
+        app.connections_front()
+    );
+}
+
+#[test]
+fn an_ordinary_tab_dragged_past_the_window_tab_moves_in_the_list() {
+    let (mut app, core) = app_with_real_tabs(2);
+    show(&mut app, View::Manage);
+    app.move_shown_tab("window:connections", 1);
+    assert_eq!(app.shown_index("window:connections"), Some(1));
+    let asked = app.move_shown_tab(&core[0], 1);
+    if let Some(i) = asked {
+        app.call("tab.reorder", json!({"tab":core[0],"index":i}));
+        app.refresh_layout();
+    }
+    assert_eq!(app.shown_index(&core[0]), Some(1), "asked={asked:?}");
+}
+
+#[test]
+fn a_middle_click_closes_the_tab_while_the_page_is_in_front() {
+    let (mut app, _) = app_with_real_tabs(2);
+    app.viewport_size = (1280, 720);
+    app.scale = 1.0;
+    app.panels.tabs_titlebar = true;
+    show(&mut app, View::Manage);
+    let slots = crate::app::chrome::Toolbar::new(&app, 1280.0).tab_slots();
+    let w = slots
+        .iter()
+        .find(|(_, s)| s == "window:connections")
+        .unwrap()
+        .0;
+    move_to(&mut app, [w[0] + 20.0, w[1] + w[3] * 0.5]);
+    app.middle_press();
+    assert!(app.window_tabs.is_empty());
 }

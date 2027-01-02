@@ -1080,7 +1080,6 @@ fn label_of(app: &App, host: &str) -> String {
 
 /// Puts a forward form up over the view.
 fn ask_form(app: &mut App, form: crate::app::form::Form) {
-    app.cx_keep_under();
     app.form = Some(form);
     app.set_overlay(Overlay::Palette);
 }

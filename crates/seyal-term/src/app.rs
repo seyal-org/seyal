@@ -510,8 +510,6 @@ enum Overlay {
     /// Quick Connect (`cx`).
     QuickConnect,
     ChooseLayout,
-    /// The wide review view over the panes.
-    ReviewView,
 }
 const DEFAULT_WORKSPACE_NAME: &str = "Workspace";
 
@@ -1085,6 +1083,8 @@ mod theme_sync;
 #[cfg(test)]
 #[path = "app/theme_sync_tests.rs"]
 mod theme_sync_tests;
+#[path = "app/window_review.rs"]
+mod window_review;
 #[cfg(test)]
 #[path = "app/window_tab_tests.rs"]
 mod window_tab_tests;

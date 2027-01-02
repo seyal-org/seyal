@@ -240,7 +240,7 @@ fn draw_row(
         hint: tab.status.is_none().then_some(hint.as_deref()).flatten(),
         leading: Leading::Tile(TileKind::Process(tab.process.as_deref())),
         status: tab.status,
-        checked: tab.id == app.tab,
+        checked: tab.id == app.shown_tab_id(),
         ..RowSpec::new(&tab.title)
     };
     let state = if selected {

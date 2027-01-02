@@ -535,7 +535,6 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             app.sync();
         } else if step["palette_over_view"].as_bool() == Some(true) {
             // The palette opened from a dialog of the Connections view, which stays under it.
-            app.cx_keep_under();
             app.set_overlay(Overlay::Palette);
             app.query.clear();
             app.reset_palette_items();

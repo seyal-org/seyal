@@ -54,37 +54,15 @@ fn card(
 }
 
 impl App {
-    /// The wide view is up, or under a dialog of its own.
+    /// The wide review is the tab in front (a dialog of its own may be over it).
     pub(in crate::app) fn review_view_up(&self) -> bool {
-        self.overlay == Overlay::ReviewView || self.cx_review_is_under()
+        self.review_front()
     }
 
-    /// Opens the wide review view over the panes, and reads what it shows.
+    /// Opens the review of the focused pane's project as a tab, or goes to the one there is;
+    /// the changes are read and what the tab had on screen comes back (`window_review`).
     pub(in crate::app) fn review_open_view(&mut self) {
-        let repo = self
-            .panels
-            .focused_row()
-            .and_then(|r| r.repo.clone())
-            .unwrap_or_default();
-        self.cx_let_go();
-        // The view shows the checkout: a retained run's or an agent's changes are closed first.
-        self.close_agent_changes();
-        self.panels.review.mode = panels::ReviewMode::Normal;
-        self.set_overlay(Overlay::ReviewView);
-        let view = &mut self.panels.review.view;
-        view.orphan = None;
-        view.first = 0;
-        view.file_first = 0;
-        view.cursor = 0;
-        view.anchor = None;
-        view.comment = None;
-        view.armed = None;
-        view.hover = None;
-        if !repo.is_empty() {
-            self.panels.changes_at = Some(Instant::now());
-            self.request_changes(repo);
-        }
-        self.announce("Review view".to_owned());
+        self.open_review_tab();
         self.force_dirty = true;
         self.sync();
     }
@@ -96,7 +74,7 @@ impl App {
         if self.panels.agent_changes.is_some()
             || self.panels.run_evidence.is_some()
             || repo.is_empty()
-            || self.panels.focused_row().and_then(|r| r.repo.as_ref()) != Some(&repo)
+            || self.review_subject().as_ref() != Some(&repo)
         {
             return;
         }
@@ -163,7 +141,6 @@ impl App {
     }
 
     fn review_show_confirm(&mut self, words: &str) {
-        self.cx_keep_under();
         self.announce(words.to_owned());
         self.set_overlay(Overlay::Confirm);
         self.force_dirty = true;
@@ -287,7 +264,7 @@ impl App {
 
     /// An agent works in the checkout: a second question, naming it.
     fn review_ask_again(&mut self, mut params: Value, message: &str) {
-        if !matches!(self.overlay, Overlay::None | Overlay::ReviewView) {
+        if self.overlay != Overlay::None {
             self.review_status(message.to_owned());
             return;
         }

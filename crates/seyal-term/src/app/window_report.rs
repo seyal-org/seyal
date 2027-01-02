@@ -62,6 +62,7 @@ impl App {
             session: self
                 .views
                 .iter()
+                .filter(|_| !self.window_tab_front())
                 .find(|view| view.pane == self.focused)
                 .map(|view| view.session.clone()),
             gpu: self

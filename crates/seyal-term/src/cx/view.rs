@@ -215,7 +215,7 @@ pub(super) struct Data {
 #[derive(Default)]
 pub(in crate::app) struct State {
     pub(in crate::app::cx) page: Page,
-    data: Data,
+    pub(in crate::app::cx) data: Data,
     /// What is typed in the search field.
     pub(in crate::app) query: String,
     query_edit: crate::app::text_edit::TextEditState,
@@ -240,7 +240,7 @@ pub(in crate::app) struct State {
     searching: bool,
     /// Core's words for why the last thing asked did not happen.
     error: Option<String>,
-    awaiting_contexts: Option<u64>,
+    pub(in crate::app::cx) awaiting_contexts: Option<u64>,
     awaiting_keys: Option<u64>,
     /// The request number of the config's dry run the view's menu waits for.
     awaiting_config: Option<u64>,
@@ -367,6 +367,50 @@ fn show(app: &mut App, params: Value) {
     app.cx_ask(params);
 }
 
+/// The tab comes back to the front: what it lists may have changed while another tab was shown
+/// (events and answers for it are taken meanwhile, but a read may have been lost), so every list
+/// is read again as it was when the page opened. What was typed and chosen stays.
+pub(super) fn returned(app: &mut App) {
+    pages::close_popup(app);
+    pages::reset_keys(app);
+    app.cx.view.awaiting_contexts = None;
+    // A keys read that was on its way while away is not waited for: the list is asked again.
+    app.cx.view.awaiting_keys = None;
+    app.cx.view.data.keys = None;
+    read_all_lists(app);
+    if app.cx.view.page == Page::Keys {
+        need_keys(app);
+    }
+    app.force_dirty = true;
+}
+
+/// Reads everything the page lists: the keys of the list, hosts, typed hosts, labels, the
+/// setting, grants, the state of connected hosts and the Kubernetes contexts.
+fn read_all_lists(app: &mut App) {
+    app.read_list_keys(|app, key| {
+        let reply = call(app, "settings.get", json!({"key": key})).ok()?;
+        reply["value"].as_str().map(str::to_owned)
+    });
+    read_hosts(app);
+    read_typed(app);
+    read_labels(app);
+    read_setting(app);
+    read_grants(app);
+    for id in super::connected(&app.cx.view.data.hosts) {
+        launch(app, super::STATUS, json!({"host_id": id}));
+    }
+    // A request that names a page again needs a fresh kubeconfig.
+    kube_page::reset(app);
+    let n = super::requests::next();
+    app.cx.view.awaiting_contexts = Some(n);
+    launch_asked(
+        app,
+        "kube.contexts",
+        json!({}),
+        super::requests::tag(CONTEXTS_OWNER, n),
+    );
+}
+
 pub(super) fn opened(app: &mut App) {
     // What is shown anew, New Host too, has no page's list left open over it.
     pages::close_popup(app);
@@ -384,28 +428,7 @@ pub(super) fn opened(app: &mut App) {
         stub: before.stub,
         ..State::default()
     };
-    app.read_list_keys(|app, key| {
-        let reply = call(app, "settings.get", json!({"key": key})).ok()?;
-        reply["value"].as_str().map(str::to_owned)
-    });
-    read_hosts(app);
-    read_typed(app);
-    read_labels(app);
-    read_setting(app);
-    read_grants(app);
-    for id in super::connected(&app.cx.view.data.hosts) {
-        launch(app, super::STATUS, json!({"host_id": id}));
-    }
-    // An in-place Manage request keeps the overlay open, but needs a fresh kubeconfig.
-    kube_page::reset(app);
-    let n = super::requests::next();
-    app.cx.view.awaiting_contexts = Some(n);
-    launch_asked(
-        app,
-        "kube.contexts",
-        json!({}),
-        super::requests::tag(CONTEXTS_OWNER, n),
-    );
+    read_all_lists(app);
 
     if let Some(request) = request {
         let view = &mut app.cx.view;
@@ -451,7 +474,8 @@ pub(super) const KEYS_OWNER: &str = "view-keys";
 
 /// A reply to one of the slow reads, or to an action this view launched.
 pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
-    if !app.connections_front() {
+    // An answer is the tab's while it exists, in front or not: it waits for no one.
+    if !app.connections_exists() {
         return false;
     }
     let state = &mut app.cx.view;
@@ -509,12 +533,20 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
 /// A Core event: what is listed may have changed.
 pub(super) fn core_event(app: &mut App, event: &Value) {
     let kind = event["kind"].as_str().unwrap_or("");
-    let ours =
-        kind.starts_with("host.") || kind.starts_with("forward.") || kind.starts_with("token.");
-    if !ours || (!app.connections_front()) {
+    // A gap in the events (a service that restarted or handed over) may hide any change: the
+    // page reads its lists again and keeps what was typed.
+    let gap = kind == crate::app::backend::GAP_KIND;
+    let ours = gap
+        || kind.starts_with("host.")
+        || kind.starts_with("forward.")
+        || kind.starts_with("token.");
+    if !ours || !app.connections_exists() {
         return;
     }
     let lit = menus::lit(app);
+    if gap {
+        read_grants(app);
+    }
     if kind.starts_with("token.") {
         read_grants(app);
     } else {

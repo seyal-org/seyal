@@ -42,7 +42,9 @@ impl Card {
         if let Some(kind) = super::window_tabs::WindowTabKind::from_id(id) {
             return app.window_tabs.get(id).map(|_| Self {
                 title: kind.title(),
-                subtitle: kind.about().to_owned(),
+                subtitle: app
+                    .review_tab_about(id)
+                    .unwrap_or_else(|| kind.about().to_owned()),
                 panes: Vec::new(),
             });
         }

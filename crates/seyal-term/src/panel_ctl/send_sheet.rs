@@ -165,7 +165,7 @@ impl App {
         if self.panels.review.sheet.is_none() {
             return false;
         }
-        if self.overlay == Overlay::ReviewView {
+        if self.review_front() {
             return self.panels.review_bound();
         }
         self.panel_unobstructed()
@@ -178,7 +178,7 @@ impl App {
             return None;
         }
         let held = self.panels.review.sheet.as_ref()?;
-        if self.overlay == Overlay::ReviewView {
+        if self.review_front() {
             let layout = self.review_view_layout();
             let width = WIDE.min(layout.card[2] - 16.0);
             let x = (layout.send[0] + layout.send[2] - width).max(layout.card[0] + 8.0);

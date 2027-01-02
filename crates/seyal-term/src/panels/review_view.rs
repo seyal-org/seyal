@@ -81,7 +81,6 @@ impl ViewState {
 pub(in crate::app) struct ViewLayout {
     pub card: Rect,
     pub title: Rect,
-    pub close: Rect,
     pub send: Rect,
     /// Unified | Split.
     pub mode: Rect,
@@ -138,9 +137,8 @@ impl ViewLayout {
 /// The layout of the view inside `card`.
 pub(in crate::app) fn view_layout(card: Rect, since: bool) -> ViewLayout {
     let [x, y, w, h] = card;
-    let close = [x + w - 8.0 - 26.0, y + 7.0, 26.0, 26.0];
     let send_w = kit::button_width(&send_label(88), None, true) - 6.0;
-    let send = [close[0] - 6.0 - send_w, y + 8.0, send_w, 24.0];
+    let send = [x + w - 12.0 - send_w, y + 8.0, send_w, 24.0];
     let mode = [send[0] - 10.0 - 184.0, y + 8.0, 184.0, 24.0];
     let since_rect = if since {
         let w = since_width();
@@ -177,7 +175,6 @@ pub(in crate::app) fn view_layout(card: Rect, since: bool) -> ViewLayout {
     ViewLayout {
         card,
         title,
-        close,
         send,
         mode,
         since: since_rect,
@@ -304,7 +301,6 @@ pub(in crate::app) fn rows(state: &PanelsState, split: bool, width: f32) -> Vec<
 
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::app) enum ViewHit {
-    Close,
     Send,
     Unified,
     Split,
@@ -338,9 +334,6 @@ pub(in crate::app) fn view_hit(
     state: &PanelsState,
     point: Point,
 ) -> Option<ViewHit> {
-    if contains(layout.close, point) {
-        return Some(ViewHit::Close);
-    }
     if contains(layout.send, point) {
         return Some(ViewHit::Send);
     }
@@ -463,7 +456,6 @@ pub(in crate::app) fn view_node(node: u64, state: &PanelsState) -> Option<ViewHi
         return Some(ViewHit::Box(hit));
     }
     let head = [
-        ViewHit::Close,
         ViewHit::Send,
         ViewHit::Unified,
         ViewHit::Split,
@@ -501,31 +493,30 @@ pub(in crate::app) fn accessible_view(state: &PanelsState, layout: &ViewLayout) 
     let view = &state.review.view;
     let split = view.split && layout.split_allowed;
     let mut out: Vec<(u64, String, bool)> = vec![
-        (A11Y_WIDE + 1, "Close the review view".into(), false),
         (
-            A11Y_WIDE + 2,
+            A11Y_WIDE + 1,
             format!("{} to an agent", send_label(state.review.sendable())),
             false,
         ),
-        (A11Y_WIDE + 3, "Unified".into(), !split),
+        (A11Y_WIDE + 2, "Unified".into(), !split),
     ];
     if layout.split_allowed {
-        out.push((A11Y_WIDE + 4, "Side by side".into(), split));
+        out.push((A11Y_WIDE + 3, "Side by side".into(), split));
     }
     if state.since_known() {
         out.push((
-            A11Y_WIDE + 5,
+            A11Y_WIDE + 4,
             "Show all changes".into(),
             !state.review.show_since,
         ));
         out.push((
-            A11Y_WIDE + 6,
+            A11Y_WIDE + 5,
             "Show changes since you sent".into(),
             state.review.show_since,
         ));
     }
     if state.review.undo.is_some() {
-        out.push((A11Y_WIDE + 7, "Undo the last undo".into(), false));
+        out.push((A11Y_WIDE + 6, "Undo the last undo".into(), false));
     }
     out.extend(super::accessible_sheet(state));
     out.extend(super::accessible_box(state));

@@ -312,3 +312,52 @@ fn a_slot_is_an_ordinary_tab_or_a_window_tab() {
         [Slot::Core(0), Slot::Window(0)]
     );
 }
+
+#[test]
+fn closing_the_last_ordinary_tab_keeps_the_window_while_the_tab_holds_text() {
+    let (mut app, core) = window(1);
+    app.cx_show(manage());
+    app.cx
+        .panel
+        .drafts
+        .set("h1", cx::panel::fields::Field::User, "ops".into());
+    app.call("tab.close", json!({"tab": core[0], "confirm": true}));
+    app.reap_empty_tabs();
+    assert!(!app.close_window, "the text is not lost with the window");
+    assert!(app.window_tabs.get(CONNECTIONS).is_some());
+    // Closing the tab asks, and accepting it closes the window that only it held open.
+    app.request_close_window_tab(CONNECTIONS);
+    assert_eq!(app.overlay, Overlay::Confirm);
+    app.close_confirm(true);
+    assert!(app.close_window);
+}
+
+#[test]
+fn closing_the_last_ordinary_tab_closes_the_window_when_there_is_no_text() {
+    let (mut app, core) = window(1);
+    app.cx_show(manage());
+    app.call("tab.close", json!({"tab": core[0], "confirm": true}));
+    app.reap_empty_tabs();
+    assert!(app.close_window);
+}
+
+#[test]
+fn closing_the_window_or_quitting_asks_about_text_and_only_then() {
+    let (mut app, _) = window(1);
+    app.cx_show(manage());
+    assert!(!app.ask_before_leaving("close"), "no text, no question");
+    app.cx
+        .panel
+        .drafts
+        .set("h1", cx::panel::fields::Field::User, "ops".into());
+    for verb in ["close", "quit", "exit"] {
+        assert!(app.ask_before_leaving(verb), "{verb}");
+        assert_eq!(app.overlay, Overlay::Confirm);
+        app.close_confirm(false);
+        assert!(!app.close_window, "{verb}: cancel keeps the window");
+        assert!(app.cx_unsaved());
+    }
+    app.ask_before_leaving("exit");
+    app.close_confirm(true);
+    assert!(app.close_window);
+}

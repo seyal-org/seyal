@@ -74,7 +74,7 @@ fn view_app() -> App {
     let mut app = review_app();
     listed(&mut app, answer());
     app.review_open_view();
-    assert!(app.overlay == Overlay::ReviewView);
+    assert!(app.review_front());
     app
 }
 
@@ -251,21 +251,18 @@ fn the_keys_move_comment_and_leave_and_a_form_returns_to_the_view() {
     assert_eq!(app.panels.review.view.cursor, 2);
     press(&mut app, NamedKey::Enter);
     assert!(boxed(&app).focused, "written under the line, in the view");
-    assert!(app.overlay == Overlay::ReviewView);
+    assert!(app.review_front());
     // Connections is not up and must not behave as if it were.
     assert!(!app.cx_is_under());
     assert_eq!(app.cx_sidebar_yields(700.0), None);
     press(&mut app, NamedKey::Escape);
-    assert!(app.overlay == Overlay::ReviewView, "back to the view");
+    assert!(app.review_front(), "back to the view");
     app.modifiers = winit::keyboard::ModifiersState::SHIFT;
     press(&mut app, NamedKey::ArrowDown);
     app.modifiers = Default::default();
     assert_eq!(app.panels.review.view.anchor, Some(2));
     press(&mut app, NamedKey::Escape);
-    assert!(
-        app.overlay == Overlay::ReviewView,
-        "Esc clears the selection first"
-    );
+    assert!(app.review_front(), "Esc clears the selection first");
     assert_eq!(app.panels.review.view.anchor, None);
     press(&mut app, NamedKey::Escape);
     assert!(app.overlay == Overlay::None);
@@ -287,7 +284,6 @@ fn a_comment_is_chosen_resolved_and_deleted_from_the_view() {
 #[test]
 fn presses_find_the_controls_of_the_view() {
     let mut app = view_app();
-    let layout = app.review_view_layout();
     // Line press selects, gutter press opens the form.
     let line = row_rect(&app, 3, true);
     click(&mut app, line);
@@ -297,7 +293,7 @@ fn presses_find_the_controls_of_the_view() {
     click(&mut app, gutter);
     assert!(boxed(&app).title().starts_with("Comment on line"));
     app.panels.review.composer = None;
-    assert!(app.overlay == Overlay::ReviewView);
+    assert!(app.review_front());
     // The `@@` row's Undo asks before anything changes, Cancel focused.
     let undo =
         super::super::panels::review_card::buttons(row_rect(&app, 0, true), 0.0, false, false);
@@ -316,23 +312,24 @@ fn presses_find_the_controls_of_the_view() {
     assert_eq!(card.params["hunk"], "@@ -1,4 +1,4 @@");
     assert_eq!(card.params["base"], base());
     assert!(card.params.get("allow_active").is_none());
-    assert!(app.cx_review_is_under());
+    assert!(app.cx_is_under(), "the tab stays under the question");
     app.close_confirm(false);
-    assert!(app.overlay == Overlay::ReviewView);
-    // Head buttons of a comment, and the close button.
+    assert!(app.review_front());
+    // Head buttons of a comment. The tab has no close button of its own in the page: ⌘W and the
+    // tab's button close it.
     let head = view::row_index(&view_rows(&app), 1);
     assert!(head.is_some());
-    click(&mut app, layout.close);
-    assert!(app.overlay == Overlay::None);
+    app.request_close_window_tab(&app.window_tabs.ids()[0].clone());
+    assert!(!app.review_front());
 }
 
 #[test]
-fn a_press_outside_the_view_closes_it_and_goes_on() {
+fn a_press_outside_the_view_closes_no_tab_and_goes_on() {
     let mut app = view_app();
     let sidebar = app.geometry().left_panel.expect("the sidebar");
     point_at(&mut app, sidebar);
     assert!(!app.cx_press());
-    assert!(app.overlay == Overlay::None);
+    assert!(app.review_front(), "the sidebar's press is the sidebar's");
 }
 
 #[test]
@@ -408,7 +405,7 @@ fn an_undo_offers_put_back_and_a_working_agent_is_asked_about_by_name() {
     assert_eq!(card.params["allow_active"], true);
     assert_eq!(card.params["from"], "c");
     app.close_confirm(false);
-    assert!(app.overlay == Overlay::ReviewView);
+    assert!(app.review_front());
     reverted(&mut app, put, json!({"verified":true,"undo":null}));
     assert_eq!(app.panels.review.undo, None);
     assert_eq!(app.panels.review.status.as_deref(), Some("Change put back"));
@@ -471,7 +468,7 @@ fn the_send_sheet_has_an_optional_note_and_stays_in_the_view() {
     // No agent runs here; answer as if one did.
     app.panels.review.sheet = None;
     agents(&mut app);
-    assert!(app.overlay == Overlay::ReviewView);
+    assert!(app.review_front());
     // The only agent of this checkout is chosen, so typing is the message.
     assert_eq!(sheet(&app).to(), "fixer");
     app.composer_text("Please\nfix these");
@@ -485,7 +482,7 @@ fn the_send_sheet_has_an_optional_note_and_stays_in_the_view() {
     assert!(sheet(&app).error.is_some());
     assert_eq!(sheet(&app).message.text(), "Please\nfix these");
     press(&mut app, NamedKey::Escape);
-    assert!(app.panels.review.sheet.is_none() && app.overlay == Overlay::ReviewView);
+    assert!(app.panels.review.sheet.is_none() && app.review_front());
 }
 
 #[test]
@@ -629,7 +626,7 @@ fn opening_the_view_closes_a_retained_run_or_an_agent_view_first() {
         assert_eq!(app.panels.changes_request_id, ticket, "left alone");
         assert_eq!(app.panels.changes.files.len(), 2);
         app.review_open_view();
-        assert!(app.overlay == Overlay::ReviewView);
+        assert!(app.review_front());
         assert!(app.panels.agent_changes.is_none(), "{agent}");
         assert!(app.panels.run_evidence.is_none(), "{agent}");
         assert!(
@@ -777,8 +774,11 @@ fn a_screen_reader_meets_the_header_files_sides_and_comments() {
     let panel = app.review_view_accessible();
     assert!(view::view_owns(panel.id) && super::super::cx::owns(panel.id));
     let words: Vec<&str> = panel.rows.iter().map(|r| r.1.as_str()).collect();
+    assert!(
+        !words.contains(&"Close the review view"),
+        "the tab has the close button, the page none"
+    );
     for want in [
-        "Close the review view",
         "Side by side",
         "File a.rs, M, 2 comments",
         "old side, Removed line 2: two",
@@ -819,7 +819,7 @@ fn the_panel_hint_and_line_cursor_keys_open_the_view_and_ask_to_undo() {
     assert_eq!(app.panels.focus, Some(PanelFocus::Right));
     // Still in the line cursor the question was asked from.
     letter(&mut app, "w");
-    assert!(app.overlay == Overlay::ReviewView);
+    assert!(app.review_front());
     assert_eq!(app.panels.review.mode, ReviewMode::Normal);
     let rect = app.geometry().right_panel.unwrap();
     let body = panel_layout(rect, &app.panels).body;
@@ -859,7 +859,7 @@ fn opening_the_view_keeps_every_pane_size_and_nothing_typed_reaches_a_terminal()
     }
     for c in "secretkeys".chars() {
         let s = c.to_string();
-        if app.overlay != Overlay::ReviewView {
+        if !app.review_front() {
             break;
         }
         // Letters that are view keys are taken too; none goes to a shell.
@@ -1134,4 +1134,147 @@ fn review_attribution_stays_readable_in_both_palettes_and_keyboard_only() {
             .iter()
             .any(|word| word.contains("b.rs · You, or not known"))
     );
+}
+
+// ---------------------------------------------------------------- Review as a tab of the window
+
+use super::window_tabs::WindowTabKind;
+
+/// Every text being written in a comment box, open or kept for its place.
+fn written(app: &App) -> Vec<String> {
+    app.panels
+        .review
+        .composer
+        .iter()
+        .chain(app.composer_drafts.iter())
+        .map(|c| c.editor.text().to_owned())
+        .filter(|text| !text.is_empty())
+        .collect()
+}
+
+fn review_tab_id(app: &App) -> String {
+    app.window_tabs
+        .ids()
+        .into_iter()
+        .find(|id| id.starts_with("window:review:"))
+        .expect("a review tab")
+}
+
+#[test]
+fn a_review_is_a_tab_named_review_one_for_each_project() {
+    let mut app = view_app();
+    let tab = review_tab_id(&app);
+    let core = app.core_tab_ids()[0].clone();
+    app.activate_tab(&core);
+    assert!(!app.review_front());
+    // Asking again, from Expand, search or While you were away, goes to the tab there is.
+    app.review_open_view();
+    assert!(app.review_front());
+    assert_eq!(app.window_tabs.ids(), std::slice::from_ref(&tab));
+    // A second project has a tab of its own, and the two are told apart.
+    app.show_window_tab(WindowTabKind::Review("/work/shop".into()));
+    app.show_window_tab(WindowTabKind::Review("/work/api".into()));
+    assert_eq!(app.window_tabs.ids().len(), 3);
+    app.show_window_tab(WindowTabKind::Review("/work/shop".into()));
+    assert_eq!(app.window_tabs.ids().len(), 3, "one for each project");
+    let names: Vec<String> = app
+        .shown_tabs()
+        .iter()
+        .filter(|tab| tab["window"] == true)
+        .filter_map(|tab| tab["name"].as_str().map(str::to_owned))
+        .collect();
+    assert!(
+        names.contains(&"Review \u{b7} shop".to_owned()),
+        "{names:?}"
+    );
+    assert!(names.contains(&"Review \u{b7} api".to_owned()), "{names:?}");
+    assert!(!app.last_layout.to_string().contains("window:"));
+}
+
+#[test]
+fn the_list_says_the_project_and_the_number_of_files_under_the_name() {
+    let mut app = view_app();
+    app.review_tab_detail("", 6);
+    let detail = app.panels.navigator.iter().find_map(|row| match row {
+        super::super::panels::NavigatorRow::Tab(tab) if tab.window => Some(tab.detail.clone()),
+        _ => None,
+    });
+    assert_eq!(detail, Some(Some("Project, 6 files".to_owned())));
+    app.show_window_tab(WindowTabKind::Review("/work/shop".into()));
+    app.review_tab_detail("/work/shop", 1);
+    assert!(app.panels.navigator.iter().any(
+        |row| matches!(row, super::super::panels::NavigatorRow::Tab(t)
+                if t.detail.as_deref() == Some("shop, 1 file"))
+    ));
+    let card = hover_card::Card::of(&app, &review_tab_id(&app)).expect("a card");
+    assert_eq!(card.title, "Review");
+}
+
+#[test]
+fn a_comment_being_written_survives_a_tab_switch_and_a_close() {
+    let mut app = view_app();
+    press(&mut app, NamedKey::ArrowDown);
+    press(&mut app, NamedKey::ArrowDown);
+    press(&mut app, NamedKey::Enter);
+    assert!(boxed(&app).focused);
+    for c in ["h", "a", "l", "f"] {
+        letter(&mut app, c);
+    }
+    assert_eq!(written(&app), ["half"]);
+    let (file, cursor) = (view::shown_path(&app.panels), app.panels.review.view.cursor);
+    // To an ordinary tab and back: the text, the file and the place are as they were.
+    let tab = review_tab_id(&app);
+    let core = app.core_tab_ids()[0].clone();
+    app.activate_tab(&core);
+    assert!(!app.review_front());
+    assert_eq!(written(&app), ["half"], "kept for its place");
+    assert!(!app.composer_focused(), "its keys went with the person");
+    app.activate_tab(&tab);
+    assert!(app.review_front());
+    assert_eq!(written(&app), ["half"]);
+    assert_eq!(view::shown_path(&app.panels), file);
+    assert_eq!(app.panels.review.view.cursor, cursor);
+    // Closing the tab asks nothing and loses nothing: the text waits for its place.
+    app.request_close_window_tab(&tab);
+    assert!(!app.review_front() && app.window_tabs.is_empty());
+    assert_eq!(written(&app), ["half"]);
+    app.review_open_view();
+    assert_eq!(written(&app), ["half"], "open again");
+}
+
+#[test]
+fn esc_and_a_press_on_the_sidebar_never_close_the_review_and_it_has_no_close_button() {
+    let mut app = view_app();
+    press(&mut app, NamedKey::Escape);
+    press(&mut app, NamedKey::Escape);
+    assert!(
+        app.review_front(),
+        "Esc closes lists and cards, never a tab"
+    );
+    let mut scene = UiScene::default();
+    app.cx_draw(&mut scene, 1400.0, 900.0);
+    assert!(
+        scene
+            .texts()
+            .iter()
+            .all(|t| !t.text.contains("Esc close") && t.text != "Done")
+    );
+    assert!(scene.texts().iter().any(|t| t.text == "Review"));
+}
+
+#[test]
+fn the_side_panel_is_behind_the_review_and_is_there_with_the_tab_before() {
+    let mut app = view_app();
+    let right = app.geometry().right_panel.expect("the side panel");
+    // Behind the page: a press where the panel is, is the page's.
+    point_at(&mut app, right);
+    assert!(app.cx_press(), "the page takes the press over the panel");
+    app.left_release();
+    let core = app.core_tab_ids()[0].clone();
+    app.activate_tab(&core);
+    assert!(!app.review_front());
+    // With the tab before it, the panel is there and is pressed as ever.
+    assert_eq!(app.geometry().right_panel, Some(right));
+    point_at(&mut app, right);
+    assert!(!app.cx_press(), "the page does not take a press any more");
 }

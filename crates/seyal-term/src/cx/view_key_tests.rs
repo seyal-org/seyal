@@ -77,8 +77,7 @@ fn the_reopened_keys_page_and_sidebar_ignore_an_older_reply() {
         if close {
             app.cx_reset_for_test();
         }
-        // Asking for a page again reads it again; a plain ask goes to the tab as it is.
-        app.cx_show(Show::parse(&json!({"view": "manage", "page": "keys"})).expect("a show"));
+        app.cx_show(manage());
         set_page(&mut app, Page::Keys);
         let old = reply(&app, 0, &["/keys/old"]);
         let fresh = reply(&app, 1, &["/keys/current-a", "/keys/current-b"]);

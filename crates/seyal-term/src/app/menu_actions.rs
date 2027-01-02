@@ -13,8 +13,8 @@ impl App {
             .map_or(0, Vec::len);
         let mut state = MenuState {
             edits: macos_menu::edit_labels(self.rt.restarts()),
-            has_pane: !self.focused.is_empty(),
-            tabs: active_workspace_tabs(&self.last_layout).len(),
+            has_pane: !self.focused.is_empty() && !self.window_tab_front(),
+            tabs: self.shown_tabs().len(),
             workspaces,
             blocked_agents: self.blocked_agent_count(),
             notices: self.notices.len(),
@@ -130,8 +130,10 @@ impl App {
             MenuAction::HideApp => el.hide_application(),
             MenuAction::HideOthers => el.hide_other_applications(),
             MenuAction::Quit => {
-                self.revert_open_preview();
-                el.exit();
+                if !self.ask_before_leaving("exit") {
+                    self.revert_open_preview();
+                    el.exit();
+                }
             }
             other => self.apply_menu_action(other),
         }
@@ -141,6 +143,19 @@ impl App {
 
     /// The actions that need nothing from the event loop (the rest are in `run_menu_action`).
     pub(super) fn apply_menu_action(&mut self, action: MenuAction) {
+        // What a menu item does to the focused pane is not done while a window tab is in front.
+        if self.window_tab_front()
+            && matches!(
+                action,
+                MenuAction::Copy
+                    | MenuAction::CopyOutput
+                    | MenuAction::CopyCommandAndOutput
+                    | MenuAction::GiveToAgent
+            )
+        {
+            self.announce("Not available in this tab".to_owned());
+            return;
+        }
         match action {
             MenuAction::OpenSettings => {
                 self.set_overlay(Overlay::None);

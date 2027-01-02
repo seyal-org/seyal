@@ -25,7 +25,7 @@ impl App {
         if self.overlay == Overlay::Palette {
             self.palette_closed();
         }
-        let next = self.cx_leaving(next);
+        self.cx_leaving();
         if next == Overlay::ChooseLayout {
             self.end_layout_picker_gestures();
         }
@@ -53,10 +53,7 @@ impl App {
             self.attention_edit = Default::default();
             self.attention_shown_at = None;
             if self.motion_allowed()
-                && !matches!(
-                    self.overlay,
-                    Overlay::None | Overlay::WorkspaceMenu | Overlay::ReviewView
-                )
+                && !matches!(self.overlay, Overlay::None | Overlay::WorkspaceMenu)
             {
                 self.popover_transition = Some((Instant::now(), false));
             } else {
@@ -70,8 +67,7 @@ impl App {
             }
             self.popover_transition = (self.motion_allowed()
                 && !matches!(next, Overlay::WorkspaceMenu))
-            .then_some((Instant::now(), true))
-            .filter(|_| !matches!(next, Overlay::ReviewView));
+            .then_some((Instant::now(), true));
         }
         self.force_dirty = true;
     }
@@ -208,6 +204,10 @@ impl App {
     pub(super) fn rename_focused(&mut self, action: &str, params: &Value) -> bool {
         if !params.is_null() && !params.as_object().is_some_and(|params| params.is_empty()) {
             return false;
+        }
+        // A window tab in front has no tab or pane of its own to name.
+        if self.window_tab_front() && matches!(action, "tab.rename" | "pane.title") {
+            return true;
         }
         match action {
             "workspace.rename" => self.rename_workspace_prompt(),
@@ -763,7 +763,10 @@ impl App {
                     json!({"key":format!("confirm.{kind}"),"value":false}),
                 );
             }
-            if asked.action == super::window_tabs::CLOSE_ACTION {
+            if asked.action == super::window_tabs::LEAVE_ACTION {
+                let verb = asked.params["verb"].as_str().unwrap_or("close").to_owned();
+                self.leave_now(&verb);
+            } else if asked.action == super::window_tabs::CLOSE_ACTION {
                 if let Some(id) = asked.params["tab"].as_str() {
                     self.close_window_tab(id);
                 }

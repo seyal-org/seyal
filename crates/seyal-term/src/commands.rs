@@ -543,7 +543,8 @@ impl App {
             let _ = self.rt.call("tab.close", json!({"tab":tab,"confirm":true}));
         }
         self.refresh_layout();
-        if layout_is_empty(&self.last_layout) {
+        // A window tab with text not kept keeps the window; closing that tab asks first.
+        if layout_is_empty(&self.last_layout) && !self.window_tabs_hold_text() {
             self.close_window = true;
             self.force_dirty = true;
         }
@@ -551,6 +552,11 @@ impl App {
 
     /// Runs a default-key command. The focused pane and active tab are the targets.
     pub(super) fn run_command(&mut self, command: Command) {
+        // A window tab in front has no pane: what belongs to one is not done to the pane behind.
+        if self.window_tab_front() && !self.page_allows(&command) {
+            self.announce("Not available in this tab".to_owned());
+            return;
+        }
         let focused = self.focused.clone();
         let session = self.active_session().map(str::to_owned);
         match command {
@@ -690,6 +696,10 @@ impl App {
 
     /// Sessions that receive typed input now.
     pub(super) fn input_sessions(&self) -> Vec<String> {
+        // Nothing typed in a window tab reaches a shell, whatever else is on screen.
+        if self.window_tab_front() {
+            return Vec::new();
+        }
         let views: Vec<(&str, &str)> = self
             .views
             .iter()

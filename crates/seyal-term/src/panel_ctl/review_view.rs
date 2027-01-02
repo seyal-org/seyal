@@ -359,10 +359,9 @@ impl App {
         self.panels.review.status = None;
         let visible = self.review_view_layout().visible() as isize;
         match key {
+            // Esc ends a selection; it never closes the tab.
             WinitKey::Named(NamedKey::Escape) => {
-                if self.panels.review.view.anchor.take().is_none() {
-                    self.cx_close();
-                }
+                self.panels.review.view.anchor = None;
             }
             WinitKey::Named(NamedKey::ArrowDown) => self.view_move(true),
             WinitKey::Named(NamedKey::ArrowUp) => self.view_move(false),
@@ -472,7 +471,6 @@ impl App {
         }
         self.panels.review.status = None;
         match hit {
-            ViewHit::Close => self.cx_close(),
             ViewHit::Send => self.review_send(),
             ViewHit::Unified => self.view_mode(false),
             ViewHit::Split => self.view_mode(true),

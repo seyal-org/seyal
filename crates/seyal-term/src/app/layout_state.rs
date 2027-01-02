@@ -144,11 +144,10 @@ impl App {
         let previous_focus = self.focused.clone();
         let previous_tab =
             std::mem::replace(&mut self.tab, t["id"].as_str().unwrap_or("").to_owned());
-        // Another tab or workspace shown by Core is a tab of its own in front.
+        // A tab or workspace Core shows that this window did not ask for (a hidden tab that
+        // ended, an agent's new tab, another window) leaves the window tab in front: it makes way
+        // only for navigation this window started (`window_tabs::navigates`).
         let same_workspace = previous_workspace == self.workspace;
-        if previous_tab != self.tab || !same_workspace {
-            self.window_tabs.leave();
-        }
         self.focused = t["focus"].as_str().unwrap_or("").to_owned();
         if previous_tab != self.tab || previous_focus != self.focused {
             self.clear_run_detail_for_context_change();

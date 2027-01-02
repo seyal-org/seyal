@@ -89,6 +89,9 @@ pub(super) fn tab_subtitle(
     tab: &navigator::TabRow,
     appearance: &super::super::appearance::Appearance,
 ) -> Option<String> {
+    if tab.window {
+        return tab.detail.clone();
+    }
     let folder = tab
         .directory
         .as_deref()

@@ -20,6 +20,9 @@ impl App {
         ]
     }
     pub(super) fn pane_at(&self, pointer: Point) -> Option<(&PaneView, PaneGeometry, Point)> {
+        if self.window_tab_front() {
+            return None;
+        }
         let geometry = self.geometry();
         self.views.iter().rev().find_map(|view| {
             let pane = geometry.view(view);
@@ -147,7 +150,7 @@ impl App {
     }
     /// Middle-click on a tab closes it, after the usual confirmation.
     pub(super) fn middle_press(&mut self) {
-        if self.overlay != Overlay::None || self.cx_open() {
+        if self.overlay != Overlay::None || self.cx_layer_open() {
             return;
         }
         let width = self.geometry().viewport[2];
@@ -725,8 +728,7 @@ impl App {
         if self.composer_press() {
             return;
         }
-        let covered_pane = (self.overlay == Overlay::ReviewView
-            || (self.connections_front() && self.overlay == Overlay::None))
+        let covered_pane = (self.page_front() && self.overlay == Overlay::None)
             && self.pane_at(self.logical_pointer()).is_some();
         if self.cx_press() || covered_pane {
             return;
@@ -888,7 +890,12 @@ impl App {
         if self.form_drag() || self.composer_drag() {
             return;
         }
-        if self.cx_open() {
+        // A drag that began on the tabs, the sidebar or a panel goes on over the page too.
+        let dragging = self.tab_drag.is_some()
+            || self.sidebar_drag.is_some()
+            || self.right_drag.is_some()
+            || self.panels.agents_drag.is_some();
+        if self.cx_takes_pointer() && !dragging {
             return self.cx_hover();
         }
         if self.overlay == Overlay::Confirm {

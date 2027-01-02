@@ -180,7 +180,7 @@ pub(super) fn closed(app: &mut App) {
 
 /// A slow read or action answered. True when it was one of these surfaces'.
 pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
-    if !app.connections_front() {
+    if !app.connections_exists() {
         return false;
     }
     let taken = install_key::answered(app, name, value) || import::answered(app, name, value);

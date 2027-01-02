@@ -44,6 +44,8 @@ pub(in crate::app) struct TabRow {
     pub persistent_disclosure: bool,
     /// A tab of the window, not of Core's layout (`window_tabs`): no panes, no directory.
     pub window: bool,
+    /// What a window tab says under its name (a review: the project and its files).
+    pub detail: Option<String>,
     /// The tilde-abbreviated path of the tab's focused pane.
     pub directory: Option<String>,
     /// The foreground program of the tab's focused pane.
@@ -345,6 +347,7 @@ impl Source<'_> {
                 }),
                 persistent_disclosure,
                 window: false,
+                detail: None,
                 directory: lead
                     .and_then(|id| self.directory(id))
                     .map(tabstrip::tilde_path),
@@ -398,7 +401,7 @@ fn window_row(window: &WindowTab, workspace: &str, windows: &WindowTabs) -> TabR
     TabRow {
         id: window.kind.id(),
         workspace: workspace.to_owned(),
-        title: window.kind.title(),
+        title: windows.title_of(window),
         active: windows.front_id() == Some(window.kind.id().as_str()),
         expanded: false,
         pane_count: 0,
@@ -408,6 +411,7 @@ fn window_row(window: &WindowTab, workspace: &str, windows: &WindowTabs) -> TabR
         has_agent: false,
         persistent_disclosure: false,
         window: true,
+        detail: Some(window.detail.clone()).filter(|text| !text.is_empty()),
         directory: None,
         process: None,
         tile: None,

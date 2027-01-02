@@ -27,18 +27,22 @@ pub(super) const ID_PREFIX: &str = "window:";
 pub(super) enum WindowTabKind {
     /// Manage Connections (`cx`).
     Connections,
+    /// The wide review of one project's changes (`window_review`); the text is its checkout.
+    Review(String),
 }
 
 impl WindowTabKind {
     pub(super) fn id(&self) -> String {
         match self {
             Self::Connections => format!("{ID_PREFIX}connections"),
+            Self::Review(repo) => format!("{ID_PREFIX}review:{repo}"),
         }
     }
 
     pub(super) fn title(&self) -> String {
         match self {
             Self::Connections => "Connections".to_owned(),
+            Self::Review(_) => "Review".to_owned(),
         }
     }
 
@@ -46,19 +50,25 @@ impl WindowTabKind {
     pub(super) fn about(&self) -> &'static str {
         match self {
             Self::Connections => "Saved hosts, keys and forwards \u{b7} a tab of this window",
+            Self::Review(_) => "Changes by agent, comments and send \u{b7} a tab of this window",
         }
     }
 
     pub(super) fn from_id(id: &str) -> Option<Self> {
         match id.strip_prefix(ID_PREFIX)? {
             "connections" => Some(Self::Connections),
-            _ => None,
+            rest => rest
+                .strip_prefix("review:")
+                .map(|repo| Self::Review(repo.to_owned())),
         }
     }
 }
 
 /// The card that asks before a window tab with unsaved text closes.
 pub(super) const CLOSE_ACTION: &str = "window_tab.close";
+
+/// The card that asks before the window closes or Seyal quits with text not kept in a window tab.
+pub(super) const LEAVE_ACTION: &str = "window_tab.leave";
 
 /// Whether `id` names a window tab.
 pub(super) fn is_window_id(id: &str) -> bool {
@@ -73,10 +83,14 @@ pub(super) enum Anchor {
     End,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub(super) struct WindowTab {
     pub kind: WindowTabKind,
     pub anchor: Anchor,
+    /// What the list says under the name (the project and its files, for a review).
+    pub detail: String,
+    /// What a review had on screen when another tab came to the front.
+    pub saved: Option<super::window_review::Saved>,
 }
 
 /// One place of the merged list: an ordinary tab by its index in Core's list, or a window tab.
@@ -102,9 +116,13 @@ impl WindowTabs {
         }
     }
 
+    pub(super) fn ids_all(&self) -> Vec<String> {
+        self.tabs.iter().map(|tab| tab.kind.id()).collect()
+    }
+
     #[cfg(test)]
     pub(super) fn ids(&self) -> Vec<String> {
-        self.tabs.iter().map(|tab| tab.kind.id()).collect()
+        self.ids_all()
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -125,33 +143,55 @@ impl WindowTabs {
         self.front.as_deref()
     }
 
-    /// Adds the tab when there is none of its id, and brings it to the front. True when it is
-    /// new.
-    pub(super) fn open(&mut self, kind: WindowTabKind) -> bool {
+    /// Adds the tab when there is none of its id, and brings it to the front. Returns whether it
+    /// is new, and the window tab that was in front.
+    pub(super) fn open(&mut self, kind: WindowTabKind) -> (bool, Option<String>) {
         let id = kind.id();
         let new = self.get(&id).is_none();
         if new {
             self.tabs.push(WindowTab {
                 kind,
                 anchor: Anchor::End,
+                detail: String::new(),
+                saved: None,
             });
         }
-        self.front = Some(id);
-        new
+        (new, self.front.replace(id))
     }
 
-    /// Brings an existing tab to the front.
-    pub(super) fn bring_front(&mut self, id: &str) -> bool {
-        let there = self.get(id).is_some();
-        if there {
-            self.front = Some(id.to_owned());
+    /// Brings an existing tab to the front: the window tab that was in front, if it was one.
+    pub(super) fn bring_front(&mut self, id: &str) -> Option<String> {
+        if self.get(id).is_some() {
+            self.front.replace(id.to_owned())
+        } else {
+            None
         }
-        there
     }
 
-    /// An ordinary tab is in front again.
-    pub(super) fn leave(&mut self) {
-        self.front = None;
+    /// An ordinary tab is in front again: the window tab that was.
+    pub(super) fn leave(&mut self) -> Option<String> {
+        self.front.take()
+    }
+
+    pub(super) fn get_mut(&mut self, id: &str) -> Option<&mut WindowTab> {
+        self.tabs.iter_mut().find(|tab| tab.kind.id() == id)
+    }
+
+    /// The title a tab carries in the lists: reviews of several projects name theirs.
+    pub(super) fn title_of(&self, tab: &WindowTab) -> String {
+        match &tab.kind {
+            WindowTabKind::Review(repo)
+                if self
+                    .tabs
+                    .iter()
+                    .filter(|t| matches!(t.kind, WindowTabKind::Review(_)))
+                    .count()
+                    > 1 =>
+            {
+                format!("Review \u{b7} {}", super::window_review::project_name(repo))
+            }
+            kind => kind.title(),
+        }
     }
 
     pub(super) fn close(&mut self, id: &str) -> Option<WindowTabKind> {
@@ -222,55 +262,41 @@ impl WindowTabs {
         }
     }
 
-    /// Moves window tab `id` so that it stands at `to` of the merged list as it is without it.
-    pub(super) fn place(&mut self, id: &str, to: usize, core: &[String]) {
-        let Some(at) = self.tabs.iter().position(|tab| tab.kind.id() == id) else {
-            return;
-        };
-        let mut tab = self.tabs.remove(at);
-        let others = self.merged(core);
-        let before = others.get(..to.min(others.len())).unwrap_or(&[]);
-        // What stands right before the place: an ordinary tab, or the window tab that stands
-        // after one (or at the start), the new tab following it in the list order.
-        let anchor = before.iter().rev().find_map(|slot| match slot {
-            Slot::Core(index) => Some(Anchor::After(core[*index].clone())),
-            Slot::Window(_) => None,
+    /// The list of tabs is in `order` (every id, window tabs among the ordinary ones): each
+    /// window tab stands after the ordinary tab before it, or first, or last, and the window tabs
+    /// keep their order among themselves.
+    pub(super) fn arrange(&mut self, order: &[String]) {
+        let mut last: Option<String> = None;
+        for (at, id) in order.iter().enumerate() {
+            if !is_window_id(id) {
+                last = Some(id.clone());
+                continue;
+            }
+            let ordinary_after = order[at + 1..].iter().any(|other| !is_window_id(other));
+            let anchor = match (&last, ordinary_after) {
+                (Some(after), _) if ordinary_after => Anchor::After(after.clone()),
+                (_, false) => Anchor::End,
+                (None, true) => Anchor::Start,
+                (Some(after), true) => Anchor::After(after.clone()),
+            };
+            self.set_anchor(id, anchor);
+        }
+        self.tabs.sort_by_key(|tab| {
+            let id = tab.kind.id();
+            order
+                .iter()
+                .position(|other| *other == id)
+                .unwrap_or(usize::MAX)
         });
-        tab.anchor = if to >= others.len() {
-            Anchor::End
-        } else {
-            anchor.unwrap_or(Anchor::Start)
-        };
-        // Among the tabs sharing the anchor the list order is the order of standing: put the
-        // tab after the window tabs that stand before the place.
-        let behind = before
-            .iter()
-            .filter(|slot| matches!(slot, Slot::Window(_)))
-            .filter_map(|slot| match slot {
-                Slot::Window(i) => Some(*i),
-                Slot::Core(_) => None,
-            })
-            .filter(|i| self.tabs[*i].anchor == tab.anchor)
-            .max();
-        let insert_at = behind.map_or_else(
-            || {
-                self.tabs
-                    .iter()
-                    .position(|other| other.anchor == tab.anchor)
-                    .unwrap_or(self.tabs.len())
-            },
-            |i| i + 1,
-        );
-        self.tabs.insert(insert_at.min(self.tabs.len()), tab);
     }
 }
 
 /// The tab as the lists of tabs read it: an object with the keys an ordinary tab has, none that
 /// says it holds panes.
-pub(super) fn tab_value(kind: &WindowTabKind) -> Value {
+pub(super) fn tab_value(tab: &WindowTab, title: &str) -> Value {
     json!({
-        "id": kind.id(),
-        "name": kind.title(),
+        "id": tab.kind.id(),
+        "name": title,
         "name_is_custom": true,
         "window": true,
         "root": Value::Null,
@@ -308,7 +334,63 @@ fn page_takes(command: &Command) -> bool {
     )
 }
 
+/// What a window tab in front has no pane for: actions on a pane, a session or a tab's panes.
+fn acts_on_a_pane(name: &str) -> bool {
+    name.starts_with("pane.")
+        || name.starts_with("session.")
+        || matches!(
+            name,
+            "tab.broadcast" | "tab.close_others" | "layout.choose" | "move.pick_tab"
+        )
+}
+
+/// Actions that take a person somewhere: this window started them, so a window tab in front
+/// makes way. What Core or another window does changes nothing here.
+fn navigates(name: &str) -> bool {
+    matches!(
+        name,
+        "tab.create"
+            | "tab.activate"
+            | "tab.navigate"
+            | "workspace.activate"
+            | "workspace.activate_slot"
+            | "workspace.create"
+            | "agent.focus"
+            | "agent.show"
+            | "agent.start"
+            | "pane.focus"
+            | "pane.focus_directional"
+            | "attention.jump"
+    )
+}
+
 impl App {
+    /// Before an action runs: navigation leaves the window tab, and an action on a pane is refused
+    /// while a window tab is in front (it would change what nobody sees). True: refused.
+    pub(super) fn page_refuses(&mut self, name: &str) -> bool {
+        if !self.window_tab_front() {
+            return false;
+        }
+        if navigates(name) {
+            self.leave_window_tab();
+            return false;
+        }
+        if acts_on_a_pane(name) {
+            self.announce("Not available in this tab".to_owned());
+            return true;
+        }
+        false
+    }
+
+    /// Whether the command can be run while a window tab is in front.
+    pub(super) fn page_allows(&self, command: &Command) -> bool {
+        page_takes(command)
+            || matches!(
+                command,
+                Command::OpenConnections | Command::ToggleConnections
+            )
+    }
+
     /// A key pressed while a page tab is in front and nothing is over it: the window's commands
     /// about tabs and the window run as everywhere; every other key is the page's. True when
     /// it ran one. No key of a page tab goes to a pane.
@@ -319,6 +401,25 @@ impl App {
         let Some(base) = base else {
             return false;
         };
+        // A person's own key for a tab or a workspace works here as it does everywhere.
+        if !input.repeat
+            && let Some(chord) = super::keyboard::key_chord(&input.logical, self.modifiers)
+            && let Some(binding) = self
+                .user_bindings
+                .iter()
+                .find(|b| {
+                    b["chord"] == chord.as_str()
+                        && b["action"].as_str().is_some_and(|action| {
+                            (action.starts_with("tab.") || action.starts_with("workspace."))
+                                && !acts_on_a_pane(action)
+                        })
+                })
+                .cloned()
+        {
+            let action = binding["action"].as_str().unwrap_or("").to_owned();
+            self.run_user_binding(&action, &binding["params"]);
+            return true;
+        }
         let mods = commands::mods_of(self.modifiers);
         // The palette is the window's search over actions and tabs: it opens from a page too.
         if !input.repeat
@@ -354,7 +455,9 @@ impl App {
     pub(super) fn show_connections_for_test(&mut self) {
         self.overlay = super::Overlay::None;
         self.popover_transition = None;
-        self.show_window_tab(WindowTabKind::Connections);
+        if !self.connections_front() {
+            self.show_window_tab(WindowTabKind::Connections);
+        }
     }
 
     /// Whatever the Connections parts put up is put away: Quick Connect, and the tab.
@@ -388,7 +491,10 @@ impl App {
             .into_iter()
             .filter_map(|slot| match slot {
                 Slot::Core(index) => core.get(index).cloned(),
-                Slot::Window(at) => self.window_tabs.tab_at(at).map(|t| tab_value(&t.kind)),
+                Slot::Window(at) => self
+                    .window_tabs
+                    .tab_at(at)
+                    .map(|t| tab_value(t, &self.window_tabs.title_of(t))),
             })
             .collect()
     }
@@ -409,7 +515,11 @@ impl App {
         if !self.window_tab_front() {
             self.cx_let_go();
         }
-        let new = self.window_tabs.open(kind);
+        let id = kind.id();
+        let (new, left) = self.window_tabs.open(kind);
+        let moved_in = left.as_deref() != Some(id.as_str());
+        self.window_tab_left(left);
+        self.window_tab_entered(new, moved_in);
         self.window_tab_changed();
         new
     }
@@ -422,16 +532,22 @@ impl App {
         if !self.window_tab_front() {
             self.cx_let_go();
         }
-        self.window_tabs.bring_front(id);
+        let left = self.window_tabs.bring_front(id);
+        let moved_in = left.as_deref() != Some(id);
+        self.window_tab_left(left);
+        self.window_tab_entered(false, moved_in);
         self.window_tab_changed();
         true
     }
 
     /// An ordinary tab or pane is being shown: no window tab is in front.
     pub(super) fn leave_window_tab(&mut self) {
-        if self.window_tabs.front_id().is_some() {
-            self.window_tabs.leave();
+        if let Some(left) = self.window_tabs.leave() {
+            self.window_tab_left(Some(left));
+            // The tab behind is looked at again: Core is told, and what it finished is seen.
+            self.panels.seen_pane = None;
             self.window_tab_changed();
+            self.refresh_panels();
         }
     }
 
@@ -443,8 +559,13 @@ impl App {
         };
         match kind {
             WindowTabKind::Connections => self.cx_closed(),
+            WindowTabKind::Review(_) => self.review_tab_closed(),
         }
         self.window_tab_changed();
+        // A window that was only held open by the tab has nothing left to show.
+        if !self.snapshot_mode && super::commands::layout_is_empty(&self.last_layout) {
+            self.close_window = true;
+        }
         true
     }
 
@@ -452,7 +573,8 @@ impl App {
     fn window_tab_unsaved(&self, id: &str) -> bool {
         match WindowTabKind::from_id(id) {
             Some(WindowTabKind::Connections) => self.cx_unsaved(),
-            None => false,
+            // A review loses nothing: Core keeps the comments, the window the text written.
+            Some(WindowTabKind::Review(_)) | None => false,
         }
     }
 
@@ -474,7 +596,8 @@ impl App {
         self.confirm = Some(super::confirm::Confirm {
             title: format!("Close {title}?"),
             subject: String::new(),
-            detail: "What you typed and did not save is lost. Nothing connected is disconnected."
+            detail: "What you typed stays for the next time you open it. Nothing connected is \
+                     disconnected."
                 .into(),
             agents: None,
             action: CLOSE_ACTION.into(),
@@ -508,6 +631,62 @@ impl App {
             }
             _ => false,
         }
+    }
+
+    /// Whether some window tab holds text that leaving the window would lose.
+    pub(super) fn window_tabs_hold_text(&self) -> bool {
+        self.window_tabs
+            .ids_all()
+            .iter()
+            .any(|id| self.window_tab_unsaved(id))
+    }
+
+    /// The window is to close or Seyal to quit (`verb`: `close`, `quit` or `exit`). With text
+    /// in a window tab that is not kept, it asks first; true when it did, and the caller
+    /// stops. Accepting runs [`App::leave_now`].
+    pub(super) fn ask_before_leaving(&mut self, verb: &str) -> bool {
+        if !self.window_tabs_hold_text() {
+            return false;
+        }
+        let quit = verb != "close";
+        self.confirm = Some(super::confirm::Confirm {
+            title: if quit {
+                "Quit Seyal?".into()
+            } else {
+                "Close this window?".into()
+            },
+            subject: String::new(),
+            detail: "What you typed in Connections and did not save is lost.".into(),
+            agents: None,
+            action: LEAVE_ACTION.into(),
+            params: json!({"verb": verb}),
+            label: if quit { "Quit" } else { "Close Window" }.into(),
+            focus: 0,
+            remember: None,
+            dont_ask: false,
+            confirm_value: None,
+            rich: None,
+        });
+        self.set_overlay(super::Overlay::Confirm);
+        self.force_dirty = true;
+        true
+    }
+
+    /// The question of [`App::ask_before_leaving`] was accepted: what was asked goes on.
+    pub(super) fn leave_now(&mut self, verb: &str) {
+        match verb {
+            "exit" => {
+                self.revert_open_preview();
+                self.close_window = true;
+            }
+            "quit" => self.request_quit(super::quit::Verb::Quit),
+            _ if !self.rt.is_remote() && !self.snapshot_mode => {
+                self.revert_open_preview();
+                self.close_window = true;
+            }
+            _ => self.request_quit(super::quit::Verb::Close),
+        }
+        self.force_dirty = true;
     }
 
     /// Every list of tabs reads them again.
@@ -570,32 +749,34 @@ impl App {
         self.shown_tabs().iter().position(|tab| tab["id"] == id)
     }
 
-    /// Moves tab `id` to `to` of the list of tabs as a person sees it. Core moves an ordinary
-    /// tab to the place among ordinary tabs; a window tab is only placed in the window's list.
-    /// Returns what Core is to do: the index among ordinary tabs.
+    /// Moves tab `id` to `to` of the list of tabs as a person sees it. The window tabs are
+    /// placed again so that each stays where it is seen; what Core is to do comes back: the index
+    /// of an ordinary tab among the ordinary tabs, when it changed. A window tab is only placed
+    /// in the window's list.
     pub(super) fn move_shown_tab(&mut self, id: &str, to: usize) -> Option<usize> {
-        let core = self.core_tab_ids();
+        let mut order = self.shown_ids();
+        let from = order.iter().position(|tab| tab == id)?;
+        let moved = order.remove(from);
+        order.insert(to.min(order.len()), moved);
+        self.window_tabs.arrange(&order);
+        self.window_tab_changed();
         if is_window_id(id) {
-            let without = to.min(self.shown_tabs().len().saturating_sub(1));
-            self.window_tabs.place(id, without, &core);
-            self.window_tab_changed();
             return None;
         }
-        let shown = self.shown_tabs();
-        let target = shown.get(to)?;
-        let target_id = target["id"].as_str()?.to_owned();
-        if is_window_id(&target_id) {
-            // Dropped onto a window tab: it takes the place next to it, among the ordinary tabs.
-            let before = shown
-                .iter()
-                .take(to)
-                .filter(|tab| tab["window"] != true)
-                .count();
-            let from = core.iter().position(|c| c == id)?;
-            let index = if from < before { before - 1 } else { before };
-            return Some(index);
-        }
-        core.iter().position(|c| *c == target_id)
+        let was = self.core_tab_ids().iter().position(|tab| tab == id)?;
+        let now = order
+            .iter()
+            .filter(|tab| !is_window_id(tab))
+            .position(|tab| tab == id)?;
+        (now != was).then_some(now)
+    }
+
+    /// The ids of the list of tabs a person sees, in order.
+    fn shown_ids(&self) -> Vec<String> {
+        self.shown_tabs()
+            .iter()
+            .filter_map(|tab| tab["id"].as_str().map(str::to_owned))
+            .collect()
     }
 }
 
@@ -629,8 +810,8 @@ mod tests {
     #[test]
     fn a_new_tab_stands_at_the_end_and_opening_it_again_finds_it() {
         let mut tabs = WindowTabs::default();
-        assert!(tabs.open(WindowTabKind::Connections));
-        assert!(!tabs.open(WindowTabKind::Connections));
+        assert!(tabs.open(WindowTabKind::Connections).0);
+        assert!(!tabs.open(WindowTabKind::Connections).0);
         let core = ids(&["a", "b"]);
         assert_eq!(order(&tabs, &core), ["a", "b", "window:connections"]);
         assert_eq!(tabs.front(), Some(&WindowTabKind::Connections));
@@ -644,7 +825,7 @@ mod tests {
         let mut tabs = WindowTabs::default();
         tabs.open(WindowTabKind::Connections);
         let core = ids(&["a", "b", "c"]);
-        tabs.place("window:connections", 2, &core);
+        tabs.arrange(&ids(&["a", "b", "window:connections", "c"]));
         assert_eq!(order(&tabs, &core), ["a", "b", "window:connections", "c"]);
         // b closes: the tab stays after a, the tab before b.
         let new = ids(&["a", "c"]);
@@ -661,11 +842,11 @@ mod tests {
         let mut tabs = WindowTabs::default();
         tabs.open(WindowTabKind::Connections);
         let core = ids(&["a", "b"]);
-        tabs.place("window:connections", 0, &core);
+        tabs.arrange(&ids(&["window:connections", "a", "b"]));
         assert_eq!(order(&tabs, &core), ["window:connections", "a", "b"]);
-        tabs.place("window:connections", 2, &core);
+        tabs.arrange(&ids(&["a", "b", "window:connections"]));
         assert_eq!(order(&tabs, &core), ["a", "b", "window:connections"]);
-        tabs.place("window:connections", 1, &core);
+        tabs.arrange(&ids(&["a", "window:connections", "b"]));
         assert_eq!(order(&tabs, &core), ["a", "window:connections", "b"]);
     }
 
@@ -673,7 +854,7 @@ mod tests {
     fn another_workspace_shows_the_tab_at_the_end() {
         let mut tabs = WindowTabs::default();
         tabs.open(WindowTabKind::Connections);
-        tabs.place("window:connections", 0, &ids(&["a"]));
+        tabs.arrange(&ids(&["window:connections", "a"]));
         tabs.move_to_end();
         assert_eq!(
             order(&tabs, &ids(&["x", "y"])),

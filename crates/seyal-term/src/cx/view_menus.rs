@@ -504,7 +504,6 @@ pub(super) fn hover(app: &mut App) {
 
 /// A one-question form of the palette, over the view.
 fn ask(app: &mut App, form: Form) {
-    app.cx_keep_under();
     app.query.clear();
     app.pick = None;
     app.set_overlay(Overlay::Palette);
@@ -631,7 +630,6 @@ pub(super) fn switch(app: &mut App) {
 
 /// A question card over the view; its first button (the default) does nothing.
 fn card(app: &mut App, title: &str, detail: String, action: &str, params: Value, label: &str) {
-    app.cx_keep_under();
     app.confirm = Some(Confirm {
         title: title.to_owned(),
         subject: String::new(),

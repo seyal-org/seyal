@@ -40,7 +40,7 @@ impl App {
         if self.composer_focused() {
             return self.composer_paste();
         }
-        if self.cx_open() {
+        if self.cx_open() || self.page_has_keys() {
             return self.cx_paste();
         }
         let Some(session) = self.active_session().map(str::to_owned) else {

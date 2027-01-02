@@ -264,7 +264,7 @@ fn p10c_accessible_window_controls_work_with_no_sidebar_and_over_other_views() {
             app.show_connections_for_test();
         } else {
             app.leave_window_tab();
-            app.overlay = Overlay::ReviewView;
+            app.open_review_tab();
         }
         let tree = app.accessible_tree(&mut ids, &[], &geometry);
         for (id, label, _) in &controls {

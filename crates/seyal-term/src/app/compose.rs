@@ -186,11 +186,7 @@ impl App {
         !inline_rename
             && !matches!(
                 self.overlay,
-                Overlay::WorkspaceMenu
-                    | Overlay::Bell
-                    | Overlay::Workspaces
-                    | Overlay::Sessions
-                    | Overlay::ReviewView
+                Overlay::WorkspaceMenu | Overlay::Bell | Overlay::Workspaces | Overlay::Sessions
             )
     }
     /// How long a popover takes to appear (240 ms, a dialog 300 ms, both on the spring) or to
@@ -1014,6 +1010,18 @@ impl App {
         if self.overlay != Overlay::None || self.cx_open() {
             s.cursor = None;
             draw_overlay(self, &mut chrome, logical_width, logical_height);
+            // A page tab covers the pop-ups drawn before it: they show over it, Undo too.
+            if self.page_front() {
+                popover::draw_pane_close(self, &mut chrome, &geometry);
+                panels::draw_popups(
+                    &mut chrome,
+                    &self.popup_layout(),
+                    pointer,
+                    colors,
+                    Instant::now(),
+                    self.motion_allowed(),
+                );
+            }
         } else if self.pane_drag.is_none()
             && self.resize_drag.is_none()
             && self.float_drag.is_none()
