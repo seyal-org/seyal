@@ -11,6 +11,7 @@ use super::*;
 
 mod chooser;
 mod hosts;
+mod keys;
 mod layout;
 
 mod movement;
@@ -71,6 +72,7 @@ enum Edit {
     OpenedLayout(layout::Close),
     Setting(Box<settings::Change>),
     Host(Box<hosts::Change>),
+    Keys(Box<keys::Change>),
     DeleteWorkflow(Box<crate::workflows::actions::Deleted>),
 }
 
@@ -86,6 +88,7 @@ impl Edit {
             Self::Setting(setting) if setting.reset => "Reset Settings",
             Self::Setting(_) => "Change Setting",
             Self::Host(host) => host.label(),
+            Self::Keys(keys) => keys.label(),
             Self::DeleteWorkflow(_) => "Delete Workflow",
         };
         format!("{direction} {action}")
@@ -159,6 +162,7 @@ enum Pending {
     Close(layout::CloseTarget),
     Settings(settings::Snapshot),
     Host(Box<hosts::Snapshot>),
+    Keys(keys::Snapshot),
 }
 
 use crate::layout::{Node, SavedTemplate};
@@ -217,6 +221,7 @@ impl Runtime {
     pub(super) fn edit_guard(&self, method: &str) -> Option<EditGuard<'_>> {
         if !(handles(method)
             || movement::handles(method)
+            || keys::handles(method)
             || matches!(
                 method,
                 "pane.close"
@@ -278,7 +283,8 @@ impl Runtime {
                 | "host.add"
                 | "host.edit"
                 | "host.remove"
-        ) || CALL_DEPTH.with(Cell::get) != 1
+        ) && !keys::handles(method)
+            || CALL_DEPTH.with(Cell::get) != 1
             || !self.edit_person()
         {
             return None;
@@ -305,6 +311,7 @@ impl Runtime {
                     .map(Box::new)
                     .map(Pending::Host)
             }
+            m if keys::handles(m) => keys::Snapshot::before(self, m).map(Pending::Keys),
             _ => None,
         }
         .map(PendingEdit)
@@ -326,6 +333,7 @@ impl Runtime {
             Pending::Close(target) => target.inverse(self, reply).map(Edit::Close),
             Pending::Settings(before) => before.inverse(self).map(Box::new).map(Edit::Setting),
             Pending::Host(before) => before.inverse(self, reply).map(Box::new).map(Edit::Host),
+            Pending::Keys(before) => before.inverse(self).map(Box::new).map(Edit::Keys),
         };
         Some(self.push_edit(inverse?))
     }
@@ -358,7 +366,7 @@ impl Runtime {
             let keep = |edit: &Edit| {
                 matches!(
                     edit,
-                    Edit::Setting(_) | Edit::Host(_) | Edit::DeleteWorkflow(_)
+                    Edit::Setting(_) | Edit::Host(_) | Edit::Keys(_) | Edit::DeleteWorkflow(_)
                 )
             };
             entries.undo.retain(keep);
@@ -466,6 +474,7 @@ impl Runtime {
                 .apply(self, confirm)
                 .map(|edit| Edit::Setting(Box::new(edit))),
             Edit::Host(host) => host.apply(self).map(|edit| Edit::Host(Box::new(edit))),
+            Edit::Keys(keys) => keys.apply(self).map(|edit| Edit::Keys(Box::new(edit))),
             Edit::DeleteWorkflow(change) => change.apply(self, undo).map(|warning| {
                 durability_warning = warning;
                 Edit::DeleteWorkflow(change)

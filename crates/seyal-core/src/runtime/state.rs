@@ -115,19 +115,13 @@ pub const SPECS: &[ActionSpec] = &[
         "keys.preset",
         "Install a key preset (prefix, modal) or remove presets (standard; none is the older word for it); conflicts with your own bindings are kept and reported, unsupported chords are listed",
         "control",
-        "{name:standard|prefix|modal, dry_run?}",
+        "{name:standard|prefix|modal, dry_run?, refresh?}",
     ),
     spec(
         "keys.import",
         "Read a file of keys (a tmux file, or a TOML file with a [keys] table) and answer with what each key did, what it does in Seyal and whether it is in use or left out, changing nothing; send the plan's digest back as plan to apply exactly that plan. Nothing in the file is carried out or followed. Only a person reads a path or applies",
         "control",
-        "{path?|text?, format?:tmux|toml, plan?, take?:[line], prefix?}",
-    ),
-    spec(
-        "keys.undo",
-        "Bring back the keys (and the prefix) from before the last import or reset of all keys",
-        "control",
-        "{}",
+        "{path?|text?, format?:tmux|toml, plan?, take?:[line], prefix?, prefix_on_server?:bool}",
     ),
     spec(
         "keys.doctor",

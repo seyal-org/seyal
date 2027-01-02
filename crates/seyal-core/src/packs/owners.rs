@@ -49,6 +49,7 @@ pub(super) const EXACT: &[(&str, Owner)] = &[
     ("activity.remote_list", Pack("remote")),
     ("activity.remote_export", Pack("remote")),
     ("help", Core),
+    ("help.keys", Core),
 ];
 
 /// Prefixes, longest match wins.
@@ -78,6 +79,7 @@ pub(super) const PREFIXES: &[(&str, Owner)] = &[
     ("alert", Core),
     ("notify", Core),
     ("attention", Core),
+    ("window", Core),
     ("request", Core),
     ("approval", Core),
     ("token", Core),

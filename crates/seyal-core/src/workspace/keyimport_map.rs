@@ -256,37 +256,19 @@ fn select_window(args: &[String], base_index: i64) -> Mapped {
     }
 }
 
-/// Keys a program in the terminal already uses, with what they do. A key of a file that is
-/// pressed alone and is in this list is shown as "in use" and is bound only when the person
-/// says so. This is a documented default of the common line-editing keys.
-pub(crate) const TERMINAL_USES: &[(&str, &str)] = &[
-    ("alt+left", "Moves one word"),
-    ("alt+right", "Moves one word"),
-    ("alt+b", "Moves one word back"),
-    ("alt+f", "Moves one word forward"),
-    ("alt+d", "Deletes a word"),
-    ("alt+backspace", "Deletes a word"),
-    ("ctrl+left", "Moves one word"),
-    ("ctrl+right", "Moves one word"),
-    ("ctrl+a", "Goes to the start of the line"),
-    ("ctrl+b", "Moves one character back"),
-    ("ctrl+c", "Stops the program"),
-    ("ctrl+d", "Ends the input"),
-    ("ctrl+e", "Goes to the end of the line"),
-    ("ctrl+f", "Moves one character forward"),
-    ("ctrl+k", "Deletes to the end of the line"),
-    ("ctrl+l", "Clears the screen"),
-    ("ctrl+n", "Next in history"),
-    ("ctrl+p", "Previous in history"),
-    ("ctrl+r", "Searches the history"),
-    ("ctrl+u", "Deletes to the start of the line"),
-    ("ctrl+w", "Deletes a word"),
-    ("ctrl+z", "Pauses the program"),
-];
+/// The default of the `keys.terminal_keys` setting: keys that programs in the terminal already
+/// use (common line editing), each as `chord=what it does`, separated by `;`. A key of a file
+/// that is pressed alone and is in this list is shown as "in use" and is bound only when the
+/// person says so. A person adds or removes entries in the setting.
+pub(crate) const DEFAULT_TERMINAL_KEYS: &str = "alt+left=Moves one word; alt+right=Moves one word; alt+b=Moves one word back; alt+f=Moves one word forward; alt+d=Deletes a word; alt+backspace=Deletes a word; ctrl+left=Moves one word; ctrl+right=Moves one word; ctrl+a=Goes to the start of the line; ctrl+b=Moves one character back; ctrl+c=Stops the program; ctrl+d=Ends the input; ctrl+e=Goes to the end of the line; ctrl+f=Moves one character forward; ctrl+k=Deletes to the end of the line; ctrl+l=Clears the screen; ctrl+n=Next in history; ctrl+p=Previous in history; ctrl+r=Searches the history; ctrl+u=Deletes to the start of the line; ctrl+w=Deletes a word; ctrl+z=Pauses the program";
 
-pub(crate) fn terminal_use(chord: &str) -> Option<&'static str> {
-    TERMINAL_USES
-        .iter()
-        .find(|(c, _)| *c == chord)
-        .map(|(_, n)| *n)
+/// What `chord` does for a program in the terminal, per the `keys.terminal_keys` setting.
+pub(crate) fn terminal_use(setting: &str, chord: &str) -> Option<String> {
+    setting.split(';').find_map(|entry| {
+        let (c, note) = entry
+            .split_once('=')
+            .unwrap_or((entry, "Used by programs in the terminal"));
+        let c = super::keys::normalize_in("global", c.trim()).ok()?;
+        (c == chord).then(|| note.trim().to_string())
+    })
 }

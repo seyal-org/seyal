@@ -58,6 +58,18 @@ pub(crate) const SPECS: &[ActionSpec] = &[
         params: "{session, x, y}",
     },
     ActionSpec {
+        name: "help.keys",
+        description: "Show the list of keys in the window the key was pressed in. Only a window can do this, so a call from a script or an agent is refused",
+        scope: "control",
+        params: "{}",
+    },
+    ActionSpec {
+        name: "window.close",
+        description: "Close the window the key was pressed in; the terminals stay in the service. Only a window can do this, so a call from a script or an agent is refused",
+        scope: "control",
+        params: "{}",
+    },
+    ActionSpec {
         name: "attention.jump",
         description: "Show and focus the pane of the next agent that is blocked, or of the next pane with a pending request for a person (after the focused one), switching to its tab and workspace; jumped is false when none waits",
         scope: "control",
@@ -350,6 +362,10 @@ impl Runtime {
                 }
                 Ok(json!({"url": null}))
             }
+            "help.keys" | "window.close" => Err(err(
+                "unsupported",
+                "only a window does this itself: bind it to a key and press the key in a window",
+            )),
             "attention.jump" => {
                 let agents = self
                     .call("agent.list", json!({}))?

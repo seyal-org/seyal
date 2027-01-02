@@ -6,6 +6,7 @@ pub(crate) mod keyimport;
 pub(crate) mod keyimport_map;
 pub(crate) mod keyimport_plan;
 pub(crate) mod keymap;
+mod keypreset_tmux;
 pub(crate) mod keys;
 pub(crate) mod mux;
 pub(crate) mod row_menu;

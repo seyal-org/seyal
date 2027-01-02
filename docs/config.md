@@ -380,7 +380,10 @@ An administrator can lock a pack off, `mcp.grant` off or `update.auto_check` off
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
 | `keys.prefix` | `"ctrl+b"` | app data | Prefix chords for key sequences, comma separated (at most three aliases) |
-| `keys.sequence_timeout_ms` | `900` | app data | How long a started key sequence waits for its next chord before cancelling |
+| `keys.sequence_timeout_ms` | `0` | app data | How long a started key sequence waits for its next chord before cancelling (0: until the next key or Escape) |
+| `keys.terminal_keys` | see the file | app data | Keys that programs in the terminal already use, as chord=what it does separated by semicolons; a key brought from a file that is pressed alone and is listed here is shown as in use |
+| `keys.prefix_programs` | `"tmux"` | app data | Programs that keep the prefix key when one runs in front in a pane, comma separated |
+| `keys.prefix_on_server` | `false` | app data | In a pane on a server, send the prefix key to the server, because Seyal cannot see what runs there |
 | `keys.repeat_ms` | `600` | app data | How long a repeatable binding stays armed after it ran (0: never) |
 | `palette.favorites` | `""` | app data | Commands the palette lists first under **Favorites** when nothing is typed: action ids (a variant as `id#Title`), comma separated, at most 20. An id that no longer exists is skipped. The palette's favorite key and `settings.set` change it; the file can set it too. |
 | `palette.favorite_key` | `"ctrl+d"` | app data | Chord that adds the selected palette row to Favorites or takes it out. One chord in normal form (modifiers in the order `ctrl`, `alt`, `shift`, `cmd`) with `ctrl`, `alt` or `cmd`. |

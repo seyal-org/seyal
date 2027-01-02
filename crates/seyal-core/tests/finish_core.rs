@@ -1169,7 +1169,8 @@ fn explain_lists_next_steps_modes_repeat_and_timeouts() {
     let l = ok(&r, "keys.list", json!({}));
     assert_eq!(
         (l["sequence_timeout_ms"].as_i64(), l["repeat_ms"].as_i64()),
-        (Some(900), Some(600))
+        // 0: a started sequence waits for the next key or Escape (I10.6).
+        (Some(0), Some(600))
     );
     ok(
         &r,

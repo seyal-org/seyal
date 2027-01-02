@@ -177,7 +177,10 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | Key | Default | Use |
 | --- | --- | --- |
 | `keys.prefix` | `"ctrl+b"` | Chord that starts a key sequence. Separate several with commas. Sequences are not installed by default. Search the palette for **Keyboard Shortcut Style…** and choose the prefix preset. It replaces the previous preset and installs sequences for the first prefix. Add explicit bindings for additional prefixes. |
-| `keys.sequence_timeout_ms` | `900` | How long a started sequence waits for its next key. |
+| `keys.sequence_timeout_ms` | `0` | How long a started sequence waits for its next key. Not in release 1.0.0: 0 waits until the next key or Esc; it was 900. |
+| `keys.terminal_keys` | see Shortcuts | Not in release 1.0.0. Keys that programs in the terminal already use, as `chord=what it does` separated by semicolons. A key brought from a file that is pressed alone and is listed here is shown as in use. |
+| `keys.prefix_programs` | `"tmux"` | Not in release 1.0.0. Programs that keep the prefix key when one runs in front in a pane, comma separated. |
+| `keys.prefix_on_server` | `false` | Not in release 1.0.0. In a pane on a server, send the prefix key to the server. Seyal cannot see what runs there. |
 | `keys.repeat_ms` | `600` | How long a repeatable binding stays armed after it ran. 0 never repeats. |
 | `palette.favorites` | `""` | Commands listed first under **Favorites** when the palette opens with nothing typed. Press **Ctrl+D** on a palette row to add or remove it, or list action IDs here separated by commas (at most 20). An ID that no longer exists is skipped. |
 | `palette.favorite_key` | `"ctrl+d"` | The key that adds the selected palette row to Favorites or removes it. Write one chord with `ctrl`, `alt` or `cmd`, modifiers in the order `ctrl`, `alt`, `shift`, `cmd`, for example `"ctrl+shift+f"`. A palette shortcut on the same key is reported under **Keyboard Shortcuts…** and on **Settings › Shortcuts**. |

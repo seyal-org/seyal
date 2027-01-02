@@ -144,16 +144,6 @@ pub struct Registry {
     /// A change was dropped because saving is off, and whether that was reported once.
     change_dropped: bool,
     drop_reported: bool,
-    /// The keys (and the prefix setting, if it was changed) from before the last import or
-    /// reset, for one Undo. Held in memory only.
-    pub(crate) undo: Option<UndoPoint>,
-}
-
-/// What one Undo brings back.
-pub(crate) struct UndoPoint {
-    pub own: Own,
-    /// The `keys.prefix` setting before an import changed it.
-    pub prefix: Option<String>,
 }
 
 /// A prefix chord in Seyal's form, or why it cannot be one.
@@ -272,6 +262,11 @@ impl Registry {
         )
     }
 
+    /// Puts back the bindings `own` read earlier (for an Undo or Redo).
+    pub(crate) fn set_own(&mut self, own: Own) {
+        (self.user, self.presets, self.dropped) = own;
+    }
+
     pub fn load(dir: Option<&Path>) -> Registry {
         let file = dir.map(|d| d.join("keybindings.json"));
         // Through the versioned store: a bare list from before the envelope loads as schema 0, a
@@ -346,7 +341,6 @@ impl Registry {
             loaded: status,
             change_dropped: false,
             drop_reported: false,
-            undo: None,
         }
     }
 
@@ -535,6 +529,21 @@ pub(super) fn view(((ctx, chord), (b, source)): (&(String, String), &(Binding, S
 const MAX_ARGV: usize = 32;
 
 impl Runtime {
+    /// The state of the person's own keys, as an edit history entry holds it.
+    pub(crate) fn keys_state(&self) -> (Own, String) {
+        (self.st.keys.locked().own(), self.setting_str("keys.prefix"))
+    }
+
+    /// Puts back the bindings of an earlier `keys_state` and saves them.
+    pub(crate) fn restore_keys(&self, own: Own) {
+        let mut reg = self.st.keys.locked();
+        reg.set_own(own);
+        reg.freeze_if_poisoned(self.st.keys.is_poisoned());
+        reg.save();
+        drop(reg);
+        self.emit("keys.changed", json!({"action": "edit.undo"}));
+    }
+
     /// The prefix chords in force.
     pub(crate) fn key_prefixes(&self) -> Vec<String> {
         parse_prefixes(&self.setting_str("keys.prefix")).0
@@ -821,12 +830,6 @@ impl Runtime {
                         json!({"chord": chord, "context": context, "binding": reg.get(&context, &chord, &prefixes)})
                     }
                     None => {
-                        if !reg.user.is_empty() {
-                            reg.undo = Some(UndoPoint {
-                                own: before.clone(),
-                                prefix: None,
-                            });
-                        }
                         reg.user.clear();
                         reg.presets.clear();
                         reg.dropped.clear();

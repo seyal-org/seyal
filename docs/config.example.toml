@@ -386,8 +386,14 @@ version = 1
 [keys]
 # Prefix chords for key sequences, comma separated (at most three aliases) (text)
 # prefix = "ctrl+b"
-# How long a started key sequence waits for its next chord before cancelling (whole number 200 to 10000)
-# sequence_timeout_ms = 900
+# How long a started key sequence waits for its next chord before cancelling (0: until the next key or Escape) (whole number 0 to 10000)
+# sequence_timeout_ms = 0
+# Keys that programs in the terminal already use, as chord=what it does separated by semicolons; a key brought from a file that is pressed alone and is listed here is shown as in use (text)
+# terminal_keys = "alt+left=Moves one word; alt+right=Moves one word; alt+b=Moves one word back; alt+f=Moves one word forward; alt+d=Deletes a word; alt+backspace=Deletes a word; ctrl+left=Moves one word; ctrl+right=Moves one word; ctrl+a=Goes to the start of the line; ctrl+b=Moves one character back; ctrl+c=Stops the program; ctrl+d=Ends the input; ctrl+e=Goes to the end of the line; ctrl+f=Moves one character forward; ctrl+k=Deletes to the end of the line; ctrl+l=Clears the screen; ctrl+n=Next in history; ctrl+p=Previous in history; ctrl+r=Searches the history; ctrl+u=Deletes to the start of the line; ctrl+w=Deletes a word; ctrl+z=Pauses the program"
+# Programs that keep the prefix key when one runs in front in a pane, comma separated (text)
+# prefix_programs = "tmux"
+# In a pane on a server, send the prefix key to the server, because Seyal cannot see what runs there (true or false)
+# prefix_on_server = false
 # How long a repeatable binding stays armed after it ran (0: never) (whole number 0 to 5000)
 # repeat_ms = 600
 #

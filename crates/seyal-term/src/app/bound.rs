@@ -30,6 +30,14 @@ impl App {
             self.reopen_last_closed();
             return;
         }
+        if action == "window.close" {
+            self.close_this_window();
+            return;
+        }
+        if action == "help.keys" {
+            self.open_keymap();
+            return;
+        }
         if action == "session.find"
             && (params.is_null() || params.as_object().is_some_and(|params| params.is_empty()))
         {

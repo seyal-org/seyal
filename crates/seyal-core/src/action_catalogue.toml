@@ -716,6 +716,18 @@ visibility = "advanced"
 submit = "Quiet Alerts"
 keywords = ["quiet alerts", "mute agent"]
 
+["help.keys"]
+title = "Show Keyboard Shortcuts"
+description = "List the keys of this window."
+group = "Help"
+visibility = "automation"
+
+["window.close"]
+title = "Close Window, Keep Work"
+description = "Close this window; its terminals keep running."
+group = "App"
+visibility = "automation"
+
 ["attention.jump"]
 title = "Go to Agent That Needs You"
 description = "Jump to the next agent waiting for input."
@@ -1045,14 +1057,6 @@ palette_destination = "Settings › Shortcuts › Shortcut style"
 ["keys.import"]
 title = "Bring Your Keys…"
 description = "Read a file of keys and see what each one does before anything changes."
-group = "Settings"
-visibility = "advanced"
-settings_home = "shortcuts:Shortcut style"
-palette_destination = "Settings › Shortcuts › Shortcut style"
-
-["keys.undo"]
-title = "Undo Keyboard Shortcut Change"
-description = "Bring back the keys from before the last import or reset."
 group = "Settings"
 visibility = "advanced"
 settings_home = "shortcuts:Shortcut style"

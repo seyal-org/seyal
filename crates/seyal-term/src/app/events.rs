@@ -827,6 +827,7 @@ impl ApplicationHandler<UserEvent> for App {
             self.result = None;
             self.force_dirty = true;
         }
+        self.prefix_hint(Instant::now());
         if !self.health_pending
             && self.health.due(Instant::now())
             && let Some(proxy) = self.proxy.clone()
@@ -1028,7 +1029,7 @@ impl ApplicationHandler<UserEvent> for App {
             let next = self
                 .pending_key_sequence
                 .as_ref()
-                .map(|(_, at)| *at + Duration::from_millis(900))
+                .and_then(|(_, at)| crate::app::keys::prefix::next_wake(*at, now))
                 .filter(|deadline| *deadline > now)
                 .map_or(next, |deadline| next.min(deadline));
             let next = match self.panel_refresh_due() {

@@ -728,7 +728,6 @@ const KEY_CHANGES: &[&str] = &[
     "keys.reset",
     "keys.preset",
     "keys.import",
-    "keys.undo",
 ];
 
 /// The one predicate for "acts with the person's own authority": the embedding app, or a

@@ -2,6 +2,8 @@
 //! table is tested without a window; the window turns a [`Command`] into Core actions. Chords a
 //! person binds in the `[keys]` config are looked up before this table, so they win.
 
+#[path = "keys/prefix.rs"]
+pub(crate) mod prefix;
 #[path = "keys/window.rs"]
 pub(crate) mod window;
 

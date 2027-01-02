@@ -60,6 +60,7 @@ workspace/keys/move_binding.rs workspace
 workspace/keyimport.rs workspace
 workspace/keyimport_map.rs workspace
 workspace/keyimport_plan.rs workspace
+workspace/keypreset_tmux.rs workspace
 settings workspace
 layout workspace
 layout_api.rs workspace

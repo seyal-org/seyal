@@ -1023,9 +1023,27 @@ pub const DEFS: &[Def] = &[
     },
     Def {
         key: "keys.sequence_timeout_ms",
-        kind: Kind::Int(200, 10_000),
-        default: || json!(900),
-        description: "How long a started key sequence waits for its next chord before cancelling",
+        kind: Kind::Int(0, 10_000),
+        default: || json!(0),
+        description: "How long a started key sequence waits for its next chord before cancelling (0: until the next key or Escape)",
+    },
+    Def {
+        key: "keys.terminal_keys",
+        kind: Kind::Text,
+        default: || json!(crate::workspace::keyimport_map::DEFAULT_TERMINAL_KEYS),
+        description: "Keys that programs in the terminal already use, as chord=what it does separated by semicolons; a key brought from a file that is pressed alone and is listed here is shown as in use",
+    },
+    Def {
+        key: "keys.prefix_programs",
+        kind: Kind::Text,
+        default: || json!("tmux"),
+        description: "Programs that keep the prefix key when one runs in front in a pane, comma separated",
+    },
+    Def {
+        key: "keys.prefix_on_server",
+        kind: Kind::Bool,
+        default: || json!(false),
+        description: "In a pane on a server, send the prefix key to the server, because Seyal cannot see what runs there",
     },
     Def {
         key: "keys.repeat_ms",

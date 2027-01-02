@@ -140,6 +140,7 @@ impl App {
             self.reread_failed(what::BINDINGS);
             return None;
         };
+        super::keys::prefix::remember(&reply);
         let bindings = reply["bindings"].as_array().cloned();
         self.set_shortcut_lookup_ready(bindings.is_some());
         if bindings.is_some() {

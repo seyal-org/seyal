@@ -111,6 +111,8 @@ appearance presets are generated from the current window.
 | Pop Out Pane | Keep | Default | — | `pane.float_toggle` |
 | Pop Out Pane (Set) | Agent-only | Hidden | — | `pane.float` |
 | Dock Floating Pane | Agent-only | Hidden | — | `pane.dock` |
+| Close Window, Keep Work | Agent-only | Hidden | — | `window.close` |
+| Show Keyboard Shortcuts | Agent-only | Hidden | — | `help.keys` |
 | Move or Resize Floating Pane | Agent-only | Hidden | — | `pane.float_rect` |
 | Zoom Pane (Set) | Agent-only | Hidden | — | `pane.zoom` |
 | Balance Panes | Keep | Default | — | `pane.balance` |
@@ -257,7 +259,6 @@ appearance presets are generated from the current window.
 | Reset Keyboard Shortcuts | Settings or menu | Search notice | Settings › Shortcuts › Shortcut style | `keys.reset` |
 | Keyboard Shortcut Style… | Settings or menu | Search notice | Settings › Shortcuts › Shortcut style | `keys.preset` |
 | Bring Your Keys… | Settings or menu | Search notice | Settings › Shortcuts › Shortcut style | `keys.import` |
-| Undo Keyboard Shortcut Change | Settings or menu | Search notice | Settings › Shortcuts › Shortcut style | `keys.undo` |
 | Reload Configuration File | Keep | Default | — | `config.reload` |
 | Create Configuration File | Stays until P20 stage 2 | Search | — | `config.init` |
 | Show Configuration File Location | Stays until P20 stage 2 | Search | — | `config.path` |

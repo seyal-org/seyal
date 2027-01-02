@@ -455,7 +455,8 @@ const ADDED_SINCE: &[(&str, &str, &str)] = &[
     (
         "keys.preset",
         "{name, dry_run?}",
-        "{name:standard|prefix|modal, dry_run?}",
+        // `refresh?`: a person who has the prefix style can ask for the current table (I10.7).
+        "{name:standard|prefix|modal, dry_run?, refresh?}",
     ),
     (
         "host.add",
@@ -580,11 +581,13 @@ fn the_defaults_change_nothing_but_packs_list_and_the_pack_settings() {
             .iter()
             .find(|s| s["key"] == want["key"])
             .unwrap_or_else(|| panic!("setting {} was removed", want["key"]));
-        // Keep the historical defaults in the snapshot and assert the two intentional changes:
+        // Keep the historical defaults in the snapshot and assert the intentional changes:
         // Activity ships a default ignore list, and agent-specific pane variables live in profiles.
         let default = match want["key"].as_str() {
             Some("activity.ignore") => json!("rust-analyzer,gopls,clangd,lua-language-server"),
             Some("terminal.pane_env") => json!("TERM_PROGRAM=ghostty"),
+            // A started key sequence now waits for the next key or Escape (I10.6).
+            Some("keys.sequence_timeout_ms") => json!(0),
             _ => want["default"].clone(),
         };
         assert_eq!(got["default"], default, "{}", want["key"]);

@@ -1,6 +1,6 @@
-//! `keys.import` and `keys.undo` (I10.1 to I10.9): read a file of keys, answer with what would
-//! happen without changing anything, and apply exactly that plan (I10.3). The keys the person
-//! had before come back with one Undo. The plan names a digest; applying sends the digest back
+//! `keys.import` (I10.1 to I10.9): read a file of keys, answer with what would
+//! happen without changing anything, and apply exactly that plan (I10.3). One Undo (`edit.undo`, see `runtime/edit_history/keys.rs`) brings
+//! the keys from before back. The plan names a digest; applying sends the digest back
 //! and is refused if the file or the keys changed since the person looked.
 
 use std::io::Read;
@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 
 use super::keyimport::{Bind, Format, MAX_BYTES, Parsed, Table, parse};
 use super::keyimport_map::terminal_use;
-use super::keys::{Binding, MAX_USER, UndoPoint, key_refused, normalize_in, parse_prefix_chord};
+use super::keys::{Binding, MAX_USER, key_refused, normalize_in, parse_prefix_chord};
 use crate::access;
 use crate::runtime::{CallResult, Runtime, err, params, spec_of};
 use crate::sync::LockExt;
@@ -29,6 +29,8 @@ struct A {
     take: Vec<usize>,
     /// The prefix keys to use instead of the plan's, comma separated.
     prefix: Option<String>,
+    /// Send the prefix to a server in panes on a server (`keys.prefix_on_server`).
+    prefix_on_server: Option<bool>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -213,9 +215,10 @@ impl Runtime {
             .cloned()
             .unwrap_or_else(|| current[0].clone());
         let all = self.st.keys.locked().effective(&current);
+        let terminal = self.setting_str("keys.terminal_keys");
         let mut rows: Vec<Row> = Vec::new();
         for b in &parsed.binds {
-            let row = row_of(b, &first, &all);
+            let row = row_of(b, &first, &all, &terminal);
             // A later line for the same key replaces an earlier one, as in the file itself.
             if !row.chord.is_empty()
                 && let Some(prev) = rows
@@ -294,7 +297,6 @@ impl Runtime {
                         || (r.status == Status::InUse && a.take.contains(&r.line)))
             })
             .collect();
-        let old_prefix = self.setting_str("keys.prefix");
         let new_prefix = chosen.result.join(",");
         let prefix_changes = chosen.result != chosen.current;
         {
@@ -316,11 +318,15 @@ impl Runtime {
                 json!({"key": "keys.prefix", "value": new_prefix}),
             )?;
         }
+        if let Some(on) = a.prefix_on_server
+            && self.setting_bool("keys.prefix_on_server") != on
+        {
+            self.call(
+                "settings.set",
+                json!({"key": "keys.prefix_on_server", "value": on}),
+            )?;
+        }
         let mut reg = self.st.keys.locked();
-        let undo = UndoPoint {
-            own: reg.own(),
-            prefix: prefix_changes.then_some(old_prefix),
-        };
         let mut done = Vec::new();
         for r in &take {
             let key = ("global".to_string(), r.chord.clone());
@@ -336,9 +342,6 @@ impl Runtime {
             done.push(json!({"line": r.line, "chord": r.chord, "action": r.action}));
         }
         let changed = !done.is_empty();
-        if changed || prefix_changes {
-            reg.undo = Some(undo);
-        }
         reg.freeze_if_poisoned(self.st.keys.is_poisoned());
         reg.save();
         let unsaved = reg.write_error.clone();
@@ -350,34 +353,6 @@ impl Runtime {
         out["source"] = source;
         out["applied"] = json!(true);
         out["written"] = json!(done);
-        out["undo"] = json!(changed || prefix_changes);
-        if let Some(why) = unsaved {
-            out["persisted"] = json!(false);
-            out["persist_error"] = json!(why);
-        }
-        Ok(out)
-    }
-
-    /// One Undo: the keys (and the prefix) from before the last import or reset.
-    pub(crate) fn keys_undo(self: &std::sync::Arc<Self>) -> CallResult {
-        let point = self.st.keys.locked().undo.take();
-        let Some(point) = point else {
-            return Err(err("not_found", "there is nothing to undo"));
-        };
-        if let Some(prefix) = &point.prefix {
-            self.call(
-                "settings.set",
-                json!({"key": "keys.prefix", "value": prefix}),
-            )?;
-        }
-        let mut reg = self.st.keys.locked();
-        (reg.user, reg.presets, reg.dropped) = point.own;
-        reg.freeze_if_poisoned(self.st.keys.is_poisoned());
-        reg.save();
-        let unsaved = reg.write_error.clone();
-        drop(reg);
-        self.emit("keys.changed", json!({"action": "keys.undo"}));
-        let mut out = json!({"undone": true, "prefix_restored": point.prefix});
         if let Some(why) = unsaved {
             out["persisted"] = json!(false);
             out["persist_error"] = json!(why);
@@ -386,7 +361,7 @@ impl Runtime {
     }
 }
 
-fn row_of(b: &Bind, first: &str, all: &super::keys::Effective) -> Row {
+fn row_of(b: &Bind, first: &str, all: &super::keys::Effective, terminal: &str) -> Row {
     let mut row = Row {
         line: b.line,
         file_key: b.key.clone(),
@@ -444,10 +419,10 @@ fn row_of(b: &Bind, first: &str, all: &super::keys::Effective) -> Row {
             row.reason = format!("Already runs {}", title_of(&bound.action));
         }
     } else if b.table == Table::Root
-        && let Some(note) = terminal_use(&chord)
+        && let Some(note) = terminal_use(terminal, &chord)
     {
         row.status = Status::InUse;
-        row.reason = note.into();
+        row.reason = note;
     }
     row.chord = chord;
     row

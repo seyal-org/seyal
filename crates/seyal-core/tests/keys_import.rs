@@ -1,19 +1,25 @@
 //! Bring your own keys (I10): reading a tmux or TOML file, the plan that changes nothing, applying
-//! exactly that plan, and one Undo.
+//! exactly that plan, and one Undo through the edit history.
 mod common;
 
 use std::{path::Path, sync::Arc};
 
 use serde_json::{Value, json};
-use seyal_core::runtime::Runtime;
+use seyal_core::{
+    access::{self, Caller},
+    runtime::Runtime,
+};
 
 fn runtime(dir: &Path) -> Arc<Runtime> {
     Runtime::with_state(Some(dir.join("layout.json")))
 }
 
+fn call(rt: &Arc<Runtime>, m: &str, p: Value) -> seyal_core::runtime::CallResult {
+    access::with_caller(Some(Caller::full()), || rt.call(m, p))
+}
+
 fn ok(rt: &Arc<Runtime>, m: &str, p: Value) -> Value {
-    rt.call(m, p)
-        .unwrap_or_else(|e| panic!("{m}: {} {}", e.code, e.message))
+    call(rt, m, p).unwrap_or_else(|e| panic!("{m}: {} {}", e.code, e.message))
 }
 
 const FILE: &str = "set -g prefix C-a\nbind c new-window\nbind % split-window -h\nbind '\"' split-window -v\nbind -n M-Left select-pane -L\nbind -n C-c copy-mode\nbind r run-shell 'date'\nrun-shell ~/.tmux/plugins/tpm/tpm\nbind z resize-pane -Z\n";
@@ -86,14 +92,14 @@ fn applying_writes_the_plan_and_one_undo_brings_the_keys_back() {
     );
     let again = ok(&runtime(&d), "keys.list", json!({}));
     assert!(again["bindings"].to_string().contains("ctrl+a %"), "saved");
-    ok(&rt, "keys.undo", json!({}));
+    ok(&rt, "edit.undo", json!({}));
     assert!(binding(&rt, "ctrl+a %").is_none());
     assert_eq!(
         ok(&rt, "keys.list", json!({}))["prefixes"],
         json!(["ctrl+b"])
     );
     assert_eq!(
-        rt.call("keys.undo", json!({})).unwrap_err().code,
+        call(&rt, "edit.undo", json!({})).unwrap_err().code,
         "not_found"
     );
 }
@@ -160,7 +166,8 @@ fn a_file_is_read_only_for_a_person_and_a_bad_file_gives_reasons() {
     );
     assert_eq!(toml["keys"][0]["chord"], "ctrl+b %");
     assert_eq!(
-        rt.call(
+        call(
+            &rt,
             "keys.import",
             json!({"path": d.join("nope").to_string_lossy()})
         )
@@ -181,7 +188,7 @@ fn reset_all_can_be_undone() {
     );
     ok(&rt, "keys.reset", json!({}));
     assert!(binding(&rt, "ctrl+alt+9").is_none());
-    ok(&rt, "keys.undo", json!({}));
+    ok(&rt, "edit.undo", json!({}));
     assert!(binding(&rt, "ctrl+alt+9").is_some());
 }
 
@@ -194,4 +201,120 @@ fn people_on_the_prefix_style_keep_their_keys() {
     let digest = ok(&rt, "keys.import", json!({"text": FILE}))["plan"].clone();
     ok(&rt, "keys.import", json!({"text": FILE, "plan": digest}));
     assert_eq!(binding(&rt, "ctrl+b d").unwrap(), old);
+}
+
+#[test]
+fn undo_after_bind_unbind_and_preset_is_the_same_single_step() {
+    let d = common::unique_dir("kimp-history");
+    let rt = runtime(&d);
+    ok(
+        &rt,
+        "keys.bind",
+        json!({"chord": "ctrl+alt+8", "action": "pane.zoom"}),
+    );
+    assert_eq!(
+        ok(&rt, "edit.history", json!({}))["undo"]["label"],
+        "Undo Change Shortcut"
+    );
+    ok(&rt, "edit.undo", json!({}));
+    assert!(binding(&rt, "ctrl+alt+8").is_none());
+    ok(&rt, "edit.redo", json!({}));
+    assert!(binding(&rt, "ctrl+alt+8").is_some());
+    ok(&rt, "keys.preset", json!({"name": "prefix"}));
+    assert!(binding(&rt, "ctrl+b c").is_some());
+    ok(&rt, "edit.undo", json!({}));
+    assert!(binding(&rt, "ctrl+b c").is_none());
+    assert!(binding(&rt, "ctrl+alt+8").is_some());
+    // A plan and a dry run record nothing.
+    ok(&rt, "keys.import", json!({"text": FILE}));
+    ok(
+        &rt,
+        "keys.preset",
+        json!({"name": "prefix", "dry_run": true}),
+    );
+    assert_eq!(
+        ok(&rt, "edit.history", json!({}))["redo"]["label"],
+        "Redo Change Shortcut Style"
+    );
+}
+
+#[test]
+fn undo_is_refused_when_the_keys_changed_meanwhile() {
+    let d = common::unique_dir("kimp-stale-undo");
+    let rt = runtime(&d);
+    let digest = ok(&rt, "keys.import", json!({"text": FILE}))["plan"].clone();
+    ok(&rt, "keys.import", json!({"text": FILE, "plan": digest}));
+    // Changed without a person's identity: no history entry, so the keys differ from the step.
+    rt.call(
+        "keys.bind",
+        json!({"chord": "ctrl+alt+7", "action": "pane.zoom"}),
+    )
+    .ok();
+    assert!(call(&rt, "edit.undo", json!({})).is_err());
+}
+
+fn classic_d(rt: &Arc<Runtime>) -> Value {
+    binding(rt, "ctrl+b d").unwrap()["action"].clone()
+}
+
+#[test]
+fn new_users_get_the_tmux_keys_and_people_with_the_old_style_keep_theirs() {
+    // A new user: the usual tmux keys.
+    let d = common::unique_dir("kimp-tmux-new");
+    let rt = runtime(&d);
+    ok(&rt, "keys.preset", json!({"name": "prefix"}));
+    let want = [
+        ("ctrl+b %", "pane.split"),
+        ("ctrl+b \"", "pane.split"),
+        ("ctrl+b d", "window.close"),
+        ("ctrl+b !", "pane.break_out"),
+        ("ctrl+b space", "layout.choose"),
+        ("ctrl+b ?", "help.keys"),
+        ("ctrl+b c", "tab.create"),
+        ("ctrl+b &", "tab.close"),
+    ];
+    for (chord, action) in want {
+        assert_eq!(
+            binding(&rt, chord).expect(chord)["action"],
+            action,
+            "{chord}"
+        );
+    }
+    // Applied again it stays the same.
+    ok(&rt, "keys.preset", json!({"name": "prefix"}));
+    assert_eq!(classic_d(&rt), "window.close");
+    // Someone who has the old style (written by an earlier build): the old keys, also when the
+    // style is applied again, and the new ones only on purpose.
+    let old = common::unique_dir("kimp-tmux-old");
+    let entry = |chord: &str, action: &str, params: Value| {
+        json!({"context": "global", "chord": chord, "preset": "prefix",
+            "binding": {"action": action, "params": params, "repeat": false}})
+    };
+    std::fs::write(
+        old.join("keybindings.json"),
+        json!([
+            entry("ctrl+b c", "tab.create", Value::Null),
+            entry("ctrl+b d", "pane.split", json!({"dir": "right"})),
+            entry("ctrl+b s", "pane.split", json!({"dir": "down"})),
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let rt = runtime(&old);
+    assert_eq!(classic_d(&rt), "pane.split");
+    ok(&rt, "keys.preset", json!({"name": "prefix"}));
+    assert_eq!(classic_d(&rt), "pane.split");
+    assert_eq!(binding(&rt, "ctrl+b s").unwrap()["action"], "pane.split");
+    assert!(binding(&rt, "ctrl+b %").is_none(), "the old table has no %");
+    ok(
+        &rt,
+        "keys.preset",
+        json!({"name": "prefix", "refresh": true}),
+    );
+    assert_eq!(classic_d(&rt), "window.close");
+    assert_eq!(binding(&rt, "ctrl+b %").unwrap()["action"], "pane.split");
+    assert!(binding(&rt, "ctrl+b s").is_none());
+    // One Undo brings the old keys back.
+    ok(&rt, "edit.undo", json!({}));
+    assert_eq!(classic_d(&rt), "pane.split");
 }

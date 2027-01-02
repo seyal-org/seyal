@@ -22,7 +22,7 @@ const NEEDS_PROTOCOL: &[&str] = &["enter", "tab", "backspace", "space"];
 
 const VISIBILITIES: [&str; 3] = ["primary", "advanced", "automation"];
 
-type Entry = (&'static str, &'static str, &'static str, &'static str, bool);
+pub(super) type Entry = (&'static str, &'static str, &'static str, &'static str, bool);
 
 /// The prefix preset: sequences that start with the prefix chord (`ctrl+b` is replaced by
 /// `keys.prefix`). Sequences are not in the default key table; this installs them on request.
@@ -199,6 +199,9 @@ struct A {
     name: Option<String>,
     #[serde(default)]
     dry_run: bool,
+    /// For the prefix style: install the current table even when the style is already in use.
+    #[serde(default)]
+    refresh: bool,
     chord: Option<String>,
     context: Option<String>,
     mode: Option<String>,
@@ -207,11 +210,13 @@ struct A {
 
 impl Runtime {
     /// The actions added to the key registry; `None` for the ones the registry itself serves.
-    pub(crate) fn keymap_call(self: &std::sync::Arc<Self>, method: &str, p: &Value) -> Option<CallResult> {
-        match method {
-            "keys.import" => return Some(self.keys_import(p)),
-            "keys.undo" => return Some(self.keys_undo()),
-            _ => {}
+    pub(crate) fn keymap_call(
+        self: &std::sync::Arc<Self>,
+        method: &str,
+        p: &Value,
+    ) -> Option<CallResult> {
+        if method == "keys.import" {
+            return Some(self.keys_import(p));
         }
         let f: fn(&Runtime, A) -> CallResult = match method {
             "keys.preset" => Runtime::keys_preset,
@@ -253,8 +258,20 @@ impl Runtime {
         let name = a
             .name
             .ok_or_else(|| err("invalid_params", "missing name"))?;
+        // A person who already has the prefix style keeps the keys they have, also when they
+        // apply it again; `refresh` asks for the current table on purpose. The old table is the
+        // one whose `d` splits the pane (in the current table `d` closes the window).
+        let in_use = {
+            let reg = self.st.keys.locked();
+            reg.presets.iter().any(|(key, preset)| {
+                preset == "prefix"
+                    && key.1.ends_with(" d")
+                    && matches!(reg.user.get(key), Some(Some(b)) if b.action == "pane.split")
+            })
+        };
         let entries: &[Entry] = match name.as_str() {
-            "prefix" => PRESET_PREFIX,
+            "prefix" if in_use && !a.refresh => PRESET_PREFIX,
+            "prefix" => super::keypreset_tmux::PRESET_TMUX,
             "modal" => PRESET_MODAL,
             "standard" | "none" => &[],
             _ => {

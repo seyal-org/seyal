@@ -178,6 +178,14 @@ impl Runtime {
         *self.sx.shutdown.locked() = Some(Box::new(hook));
     }
 
+    pub(crate) fn setting_bool(&self, key: &str) -> bool {
+        self.settings
+            .locked()
+            .get(key)
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+    }
+
     pub(crate) fn setting_str(&self, key: &str) -> String {
         self.settings
             .locked()

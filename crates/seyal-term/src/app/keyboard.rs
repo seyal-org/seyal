@@ -1,6 +1,9 @@
 use super::*;
 use crate::clipboard::Clipboard;
 
+#[path = "prefix_gate.rs"]
+mod prefix_gate;
+
 /// What a key press carries that the key policy reads (see [`App::handle_key`]).
 #[derive(Clone, Debug)]
 pub(super) struct KeyInput {
@@ -414,7 +417,7 @@ pub(super) fn press_of(key: &WinitKey) -> keys::window::Press<'_> {
     }
 }
 pub(super) fn key_sequence_expired(started: Instant, now: Instant) -> bool {
-    now.saturating_duration_since(started) >= Duration::from_millis(900)
+    keys::prefix::expired(started, now)
 }
 pub(super) enum KeySequenceStep {
     Exact(Value),
@@ -818,6 +821,7 @@ impl App {
                     .take()
                     .filter(|(_, at)| !key_sequence_expired(*at, Instant::now()))
                     .map(|(sequence, _)| sequence);
+                let waiting = pending.clone();
                 let candidate = |chord: String| match &pending {
                     Some(prefix) => format!("{prefix} {chord}"),
                     None => chord,
@@ -834,6 +838,12 @@ impl App {
                         .map_or(KeySequenceStep::None, step),
                     binding => binding,
                 };
+                let Some(binding) = self.prefix_gate(waiting.as_deref(), binding, logical.as_deref())
+                else {
+                    self.force_dirty = true;
+                    self.sync();
+                    return;
+                };
                 match binding {
                     KeySequenceStep::Exact(binding) => {
                         let action = binding["action"].as_str().unwrap_or("").to_owned();
@@ -848,7 +858,7 @@ impl App {
                     KeySequenceStep::Prefix(prefix) => {
                         self.pending_key_sequence = Some((prefix, Instant::now()));
                         self.result = Some((
-                            "Key sequence prefix · wait 0.9s or Esc cancels".into(),
+                            keys::prefix::waiting_text(),
                             Instant::now(),
                         ));
                         self.force_dirty = true;

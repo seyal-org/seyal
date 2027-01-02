@@ -443,7 +443,10 @@ const META: &[Meta] = &[
     m("mux.zoom_focus", "workspaces", "Zoom", "Focus while zoomed", "What focusing another pane does while one is zoomed.").c(Control::Select),
     // shortcuts: Sequences
     m("keys.prefix", "shortcuts", "Sequences", "Sequence prefix", "Chord that starts a key sequence. Record one here; the config file can list several.").c(Control::Record).hidden(),
-    m("keys.sequence_timeout_ms", "shortcuts", "Sequences", "Sequence timeout", "How long a started sequence waits for its next key.").u("ms").hidden(),
+    m("keys.sequence_timeout_ms", "shortcuts", "Sequences", "Sequence timeout", "How long a started sequence waits for its next key. 0 waits until the next key or Escape.").u("ms").hidden(),
+    m("keys.terminal_keys", "shortcuts", "Sequences", "Keys programs use", "Keys that programs in the terminal already use, as chord=what it does, separated by semicolons.").hidden(),
+    m("keys.prefix_programs", "shortcuts", "Sequences", "Programs that keep the prefix", "Programs that get the prefix key when one runs in front in a pane, such as tmux.").hidden(),
+    m("keys.prefix_on_server", "shortcuts", "Sequences", "Prefix on servers", "In panes on a server, send the prefix key to the server. Seyal cannot see what runs there."),
     m("keys.repeat_ms", "shortcuts", "Sequences", "Repeat window", "How long a repeatable binding stays armed after it ran. 0 never repeats.").u("ms").hidden(),
     // shortcuts: Command palette
     m("palette.favorite_key", "shortcuts", "Command palette", "Favorite key", "Chord that adds the selected palette command to Favorites, or takes it out.").c(Control::Record).hidden(),

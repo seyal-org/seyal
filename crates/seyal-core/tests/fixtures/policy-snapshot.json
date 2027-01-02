@@ -236,6 +236,7 @@
     "handoff.snapshot": "scope=admin effect=mutate sens=content idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
     "handoff.verify": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "help": "scope=read effect=observe sens=normal idem=safe cancel=none class=open targets=[] approvable=true schedulable=true family=-",
+    "help.keys": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "history.clear": "scope=control effect=destroy sens=normal idem=once cancel=none class=targeted targets=[session:session] approvable=true schedulable=true family=-",
     "history.get": "scope=read effect=observe sens=content idem=safe cancel=none class=targeted targets=[session:session] approvable=true schedulable=true family=-",
     "history.policy": "scope=admin effect=authority sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
@@ -290,6 +291,7 @@
     "keys.doctor": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "keys.explain": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "keys.export": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
+    "keys.import": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "keys.list": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "keys.mode": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "keys.preset": "scope=control effect=mutate sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
@@ -619,6 +621,7 @@
     "view.from_output": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "view.kinds": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "view.validate": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
+    "window.close": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "work.archive": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "work.close": "scope=control effect=destroy sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "work.create": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
@@ -652,5 +655,5 @@
     "worktree.remove": "scope=control effect=destroy sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "worktree.repositories": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-"
   },
-  "policy_revision": 36
+  "policy_revision": 37
 }
