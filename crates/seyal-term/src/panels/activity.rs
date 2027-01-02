@@ -350,6 +350,9 @@ pub(in crate::app) struct Activity {
     pub tree: Vec<usize>,
     /// What each agent that waits for an answer asks, by agent name.
     pub questions: std::collections::HashMap<String, String>,
+    /// The role an agent was started with, and the name its kind gives itself, by agent name.
+    pub roles: std::collections::HashMap<String, String>,
+    pub kind_labels: std::collections::HashMap<String, String>,
     pub blocked: usize,
     pub active_workspace: String,
     pub active_tab: String,
@@ -508,9 +511,21 @@ pub(in crate::app) fn parse_activity(state: &Value) -> Activity {
                 Some((opt(&x["agent"], 48)?, wait.detail?))
             })
             .collect(),
+        roles: by_name(&a["agents"], "role"),
+        kind_labels: by_name(&a["agents"], "kind_label"),
         active_workspace: opt(&a["active"]["workspace"], 64).unwrap_or_default(),
         active_tab: opt(&a["active"]["tab"], 64).unwrap_or_default(),
     }
+}
+
+/// One bounded text field of each agent row, by agent name.
+fn by_name(agents: &Value, field: &str) -> std::collections::HashMap<String, String> {
+    agents
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|x| Some((opt(&x["agent"], 48)?, opt(&x[field], 48)?)))
+        .collect()
 }
 
 /// The deepest indent a lineage draws; deeper agents stay listed at this depth.

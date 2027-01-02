@@ -489,10 +489,8 @@ impl App {
                 let value = self.call("run.list", json!({"limit":20}));
                 activity.runs = super::panels::parse_runs(&value);
             }
-            if activity != self.panels.activity {
-                self.panels.activity = activity;
-                self.panels.set_list_held(self.agent_list_held());
-                self.panels.fold_finished_requests();
+            let held = self.agent_list_held();
+            if self.panels.receive_activity(activity, held) {
                 if let Some(run_id) = selected_run.as_deref()
                     && let Some(index) = self
                         .panels

@@ -1031,6 +1031,15 @@ impl ApplicationHandler<UserEvent> for App {
                 .map(|(_, at)| *at + Duration::from_millis(900))
                 .filter(|deadline| *deadline > now)
                 .map_or(next, |deadline| next.min(deadline));
+            // The pointer's hold on the Agents rows runs out.
+            let next = match self.agent_list_hold_due() {
+                Some(due) if due <= now => {
+                    self.settle_agent_list();
+                    next
+                }
+                Some(due) => next.min(due),
+                None => next,
+            };
             let next = match self.panel_refresh_due() {
                 Some(due) if due <= now => {
                     self.refresh_panels();

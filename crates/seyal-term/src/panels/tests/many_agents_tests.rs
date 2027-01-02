@@ -226,17 +226,25 @@ fn at_760x520_those_that_need_you_are_in_view_and_the_rest_is_counted() {
 #[test]
 fn when_even_the_leads_do_not_fit_those_that_need_you_come_first() {
     let state = twenty();
-    let rect = [0.0, 52.0, 210.0, 250.0];
+    let rect = [0.0, 52.0, 210.0, 330.0];
     let layout = state.sidebar_view(rect).agents;
     let shown: Vec<String> = layout.rows.iter().map(|(_, i)| name(&state, *i)).collect();
-    assert!(!shown.is_empty());
     assert!(layout.more.is_some());
-    // The asking and failed agents are ahead of quiet leads: "one" and "two" carry the questions
-    // in their requests, and the ones that ask are shown before "three".
+    // The two agents that ask come first, then the leads in their order.
+    let asking: Vec<&str> = vec!["one-w8", "two-w3"];
     assert!(
-        !shown.contains(&"three".to_string()) || shown.len() > 4,
+        asking.contains(&shown[0].as_str()) && asking.contains(&shown[1].as_str()),
         "{shown:?}"
     );
+    let order = ["one", "two", "three"];
+    let mut last = None;
+    for lead in shown
+        .iter()
+        .filter_map(|n| order.iter().position(|o| o == n))
+    {
+        assert!(last.is_none_or(|p| p < lead), "{shown:?}");
+        last = Some(lead);
+    }
 }
 
 #[test]
@@ -285,7 +293,11 @@ fn the_fold_row_opens_and_says_how_many_are_done() {
             .starts_with("5 agents done")
     );
     assert!(state.open_folded_request(fold));
-    assert_eq!(state.agent_rows().len(), 15 - 1 + 5);
+    assert_eq!(
+        state.agent_rows().len(),
+        15 - 1 + 5 + 1,
+        "five rows and a closing row"
+    );
 }
 
 #[test]
@@ -326,4 +338,294 @@ fn the_card_says_asked_now_then_where_and_the_question() {
     assert!(place.is_none_or(|p| now < p && p < question), "{details:?}");
     assert_eq!(details[asked], "Asked · Update the guide");
     assert_eq!(details[question], "Question · Keep both pages?");
+}
+
+#[test]
+fn the_agent_whose_pane_the_person_is_in_is_always_a_row() {
+    let mut state = twenty();
+    // A working agent in the middle of request three, which the list would otherwise scroll past.
+    let rows = pane_rows(&json!({"rows":[
+        {"pane":"p-three-w2","tab":"t1","workspace":"w1","title":"x","focused":true,"cwd":"/"}]}));
+    state.replace_pane_rows(rows);
+    let at = state
+        .activity
+        .agents
+        .iter()
+        .position(|a| a.name == "three-w2")
+        .unwrap();
+    for first in 0..=state.agent_rows().len() {
+        state.agents_first = first;
+        let layout = state.sidebar_view([0.0, 52.0, 260.0, 640.0]).agents;
+        assert!(
+            layout.rows.iter().any(|(_, i)| i.agent() == Some(at)),
+            "first {first}: the focused agent is hidden"
+        );
+    }
+}
+
+#[test]
+fn scrolling_reaches_every_row_also_when_the_leads_do_not_fit() {
+    let state = twenty();
+    for rect in [
+        [0.0, 52.0, 260.0, 640.0],
+        [0.0, 52.0, 210.0, 460.0],
+        [0.0, 52.0, 210.0, 250.0],
+    ] {
+        let mut state = state.clone_for_layout();
+        let total = state.agent_rows().len();
+        let mut seen = std::collections::HashSet::new();
+        for first in 0..=total {
+            state.agents_first = first;
+            let layout = state.sidebar_view(rect).agents;
+            seen.extend(layout.rows.iter().map(|(_, i)| i.0));
+        }
+        assert_eq!(seen.len(), total, "{rect:?}: every row is reachable");
+    }
+}
+
+#[test]
+fn the_rail_keeps_leads_and_agents_that_need_you() {
+    let mut state = twenty();
+    state.rail = true;
+    let rect = [0.0, 0.0, RAIL_WIDTH, 520.0];
+    let must: Vec<usize> = state
+        .activity
+        .agents
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| {
+            a.depth == 0 || PanelsState::agent_status(a).is_some_and(Status::needs_you)
+        })
+        .map(|(i, _)| i)
+        .collect();
+    let total = state.activity.tree.len();
+    for first in 0..=total {
+        state.agents_first = first;
+        let layout = state.sidebar_view(rect).agents;
+        assert!(layout.more.is_some());
+        let shown: Vec<usize> = layout.rows.iter().filter_map(|(_, i)| i.agent()).collect();
+        for &m in &must {
+            assert!(
+                shown.contains(&m),
+                "first {first}: {m} is hidden on the rail"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_second_line_says_the_role_and_the_name_of_the_kind() {
+    let rows = json!([
+        {"agent":"add-refunds","kind":"claude","role":"lead","kind_label":"Claude Code","state_id":"working","state_word":"x"},
+        {"agent":"docs","kind":"antigravity","kind_label":"Antigravity","parent":"add-refunds","state_id":"working","state_word":"x"},
+        {"agent":"tests","kind":"custom","role":"tests","parent":"add-refunds","state_id":"working","state_word":"x"},
+        {"agent":"refund-bot","kind":"custom","parent":"add-refunds","state_id":"working","state_word":"x"}]);
+    let mut state = PanelsState::new();
+    state.activity = parse_activity(&json!({"activity":{"agents": rows}}));
+    let line = |name: &str, title: &str| {
+        let agent = state
+            .activity
+            .agents
+            .iter()
+            .find(|a| a.name == name)
+            .unwrap();
+        state.agent_second_line(agent, title)
+    };
+    assert_eq!(line("add-refunds", "Add refunds"), "lead, Claude Code");
+    assert_eq!(line("docs", "Update refund guide"), "docs, Antigravity");
+    assert_eq!(line("tests", "Write refund tests"), "tests");
+    assert_eq!(
+        line("refund-bot", "Refund bot"),
+        "refund-bot",
+        "no \"Custom\""
+    );
+}
+
+#[test]
+fn the_cue_says_how_many_hidden_rows_are_leads_or_need_you() {
+    let state = twenty();
+    let layout = state.sidebar_view([0.0, 52.0, 210.0, 250.0]).agents;
+    let (_, hidden) = layout.more.expect("a cue");
+    assert!(hidden > 0);
+    // Hidden rows are counted, and those that need the person among them are named in the cue.
+    let hidden_asking = state
+        .agent_rows()
+        .iter()
+        .filter(|i| !layout.rows.iter().any(|(_, shown)| shown == *i))
+        .filter_map(|i| i.agent())
+        .filter(|&i| {
+            PanelsState::agent_status(&state.activity.agents[i]).is_some_and(Status::needs_you)
+        })
+        .count();
+    assert_eq!(layout.more_asking, hidden_asking);
+}
+
+fn lead_and_seven_singles() -> serde_json::Value {
+    let row = |name: &str, parent: Option<&str>, state: &str| json!({"agent": name, "parent": parent, "state_id": state, "state_word": state});
+    let mut agents = vec![
+        row("lead", None, "working"),
+        row("lead-w1", Some("lead"), "working"),
+        row("lead-w2", Some("lead"), "failed"),
+    ];
+    agents.extend((1..=7).map(|i| row(&format!("solo{i}"), None, "working")));
+    json!({"activity": {"agents": agents}})
+}
+
+#[test]
+fn an_agent_without_a_request_is_not_a_lead_and_every_row_can_be_scrolled_to() {
+    let mut state = PanelsState::new();
+    state.activity = parse_activity(&lead_and_seven_singles());
+    state.fold_finished_requests();
+    let lead = state
+        .activity
+        .agents
+        .iter()
+        .find(|a| a.name == "lead")
+        .unwrap();
+    let solo = state
+        .activity
+        .agents
+        .iter()
+        .find(|a| a.name == "solo1")
+        .unwrap();
+    assert!(state.is_lead(lead) && !state.is_lead(solo));
+    for rect in [
+        [0.0, 52.0, 260.0, 640.0],
+        [0.0, 52.0, 260.0, 300.0],
+        [0.0, 52.0, 210.0, 230.0],
+    ] {
+        let mut seen = std::collections::HashSet::new();
+        for first in 0..=10 {
+            state.agents_first = first;
+            let layout = state.sidebar_view(rect).agents;
+            seen.extend(layout.rows.iter().map(|(_, i)| i.0));
+            // The lead never leaves while the leads fit.
+            assert!(
+                rect[3] < 250.0 || layout.rows.iter().any(|(_, i)| i.agent() == Some(0)),
+                "{rect:?} first {first}"
+            );
+        }
+        assert_eq!(
+            seen.len(),
+            10,
+            "{rect:?}: working and failed children are reachable"
+        );
+    }
+}
+
+#[test]
+fn an_opened_fold_closes_again_and_folds_when_the_request_worked_and_finished() {
+    let mut state = twenty();
+    let fold = state
+        .agent_rows()
+        .into_iter()
+        .find(|i| i.folded_lead() == Some(0))
+        .unwrap();
+    assert!(state.open_folded_request(fold));
+    assert_eq!(
+        state.agent_rows().len(),
+        15 - 1 + 5 + 1,
+        "five rows and a closing row"
+    );
+    let closer = state
+        .agent_rows()
+        .into_iter()
+        .find(|i| i.closing_lead() == Some(0))
+        .expect("closing row");
+    assert!(
+        state
+            .item_description(closer)
+            .unwrap()
+            .starts_with("Fold the 5")
+    );
+    assert!(state.open_folded_request(closer));
+    assert!(
+        state
+            .agent_rows()
+            .iter()
+            .any(|i| i.folded_lead() == Some(0))
+    );
+    // Open again; the request takes up more work (an agent works again), then finishes: folded.
+    let fold = state
+        .agent_rows()
+        .into_iter()
+        .find(|i| i.folded_lead() == Some(0))
+        .unwrap();
+    assert!(state.open_folded_request(fold));
+    let mut json = twenty_state();
+    json["activity"]["agents"][1]["state_id"] = json!("working");
+    state.activity = parse_activity(&json);
+    state.fold_finished_requests();
+    assert!(
+        state
+            .agent_rows()
+            .iter()
+            .any(|i| i.folded_lead() == Some(0)),
+        "an opened request that took up more work is folded again"
+    );
+    state.activity = parse_activity(&twenty_state());
+    state.fold_finished_requests();
+    assert!(
+        state
+            .agent_rows()
+            .iter()
+            .any(|i| i.folded_lead() == Some(0))
+    );
+}
+
+#[test]
+fn a_held_list_keeps_an_ended_agent_in_its_place_and_never_folds_unfinished_work() {
+    let mut state = twenty();
+    let was: Vec<String> = state
+        .agent_rows()
+        .into_iter()
+        .map(|i| name(&state, i))
+        .collect();
+    state.set_list_held(true);
+    let mut json = twenty_state();
+    // A working agent of request one ends (gone), a folded one starts working again.
+    let agents = json["activity"]["agents"].as_array_mut().unwrap();
+    agents.retain(|a| a["agent"] != "one-w6");
+    for a in agents.iter_mut() {
+        if a["agent"] == "one-w1" {
+            a["state_id"] = json!("working");
+        }
+    }
+    state.activity = parse_activity(&json);
+    state.fold_finished_requests();
+    let names: Vec<String> = state
+        .agent_rows()
+        .into_iter()
+        .map(|i| name(&state, i))
+        .collect();
+    assert!(
+        names.contains(&"one-w6".to_string()),
+        "the ended agent keeps its place: {names:?}"
+    );
+    assert!(
+        names.contains(&"one-w1".to_string()),
+        "work that started again is not in a fold"
+    );
+    // Every other row is where it was.
+    let rest = |v: &[String]| {
+        v.iter()
+            .filter(|n| *n != "one-w1")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(rest(&names)[..3], rest(&was)[..3]);
+    let ghost = state
+        .activity
+        .agents
+        .iter()
+        .find(|a| a.name == "one-w6")
+        .unwrap();
+    assert_eq!(
+        PanelsState::agent_status(ghost),
+        None,
+        "no state mark on an ended agent"
+    );
+    // Let go: it is gone.
+    assert!(state.settle_list());
+    assert!(state.activity.agents.iter().all(|a| a.name != "one-w6"));
 }

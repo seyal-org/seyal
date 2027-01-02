@@ -141,9 +141,28 @@ fn the_agents_list_draws_no_spinning_mark_for_a_working_agent() {
             colors,
             &crate::app::appearance::Appearance::default(),
         );
-        format!("{:?}", scene.len())
+        let shapes: Vec<_> = scene.shapes().into_iter().cloned().collect();
+        let texts: Vec<String> = scene
+            .texts()
+            .iter()
+            .map(|t| format!("{} {:?}", t.text, t.rect))
+            .collect();
+        (shapes, texts)
     };
     let first = draw(&app);
     std::thread::sleep(Duration::from_millis(250));
-    assert_eq!(first, draw(&app));
+    let later = draw(&app);
+    assert!(
+        first.0 == later.0 && first.1 == later.1,
+        "the list's marks stand still"
+    );
+    // The same comparison does see a change: one agent asks something.
+    app.call("agent.report", json!({"agent":"w3","state":"blocked"}));
+    app.refresh_layout();
+    app.refresh_panels();
+    let changed = draw(&app);
+    assert!(
+        first.0 != changed.0 || first.1 != changed.1,
+        "the comparison can tell scenes apart"
+    );
 }

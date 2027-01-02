@@ -75,6 +75,7 @@ pub(super) fn draw_fold_row(
     scene: &mut UiScene,
     rect: Rect,
     lead: usize,
+    open: bool,
     state: &PanelsState,
     pointer: Point,
     colors: ChromeColors,
@@ -99,7 +100,11 @@ pub(super) fn draw_fold_row(
     icon(
         scene,
         [x + 16.0, y + h * 0.5],
-        Icon::ChevronRight,
+        if open {
+            Icon::ChevronDown
+        } else {
+            Icon::ChevronRight
+        },
         tokens::text_tertiary(colors.dark),
     );
     let done = state.folded_agents(lead).len();
@@ -113,7 +118,11 @@ pub(super) fn draw_fold_row(
     kit::state_row(
         scene,
         [text_x, y + (h - 19.0) * 0.5, (right - 26.0).max(0.0), 19.0],
-        &format!("{done} done"),
+        &if open {
+            format!("Fold {done} done")
+        } else {
+            format!("{done} done")
+        },
         None,
         colors.metrics.name_size().min(17.0),
         false,

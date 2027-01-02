@@ -58,7 +58,7 @@ pub(super) fn view(
         .fold(f32::MAX, f32::min);
     let least = if least == f32::MAX { 0.0 } else { least };
     if pin_sum + least > avail {
-        return compact(rows, &pins, first, avail);
+        return compact(rows, &pins, first, avail, must_show);
     }
     // How many rows from `first` fit with the pinned rows outside them.
     let fit = |first: usize| {
@@ -100,10 +100,18 @@ pub(super) fn view(
     }
 }
 
-/// Even the pinned rows do not fit: those that need the person come first.
-fn compact(rows: &[RowInfo], pins: &[usize], first: usize, avail: f32) -> View {
+/// Even the pinned rows do not fit: the list is then the pinned rows, those that need the person
+/// first, followed by all the others, and scrolls through them, so every row can be reached.
+fn compact(
+    rows: &[RowInfo],
+    pins: &[usize],
+    first: usize,
+    avail: f32,
+    must_show: Option<usize>,
+) -> View {
     let mut order = pins.to_vec();
     order.sort_by_key(|&i| !rows[i].urgent);
+    order.extend((0..rows.len()).filter(|&i| !rows[i].pinned));
     let len = order.len();
     let fit = |first: usize| {
         let mut used = 0.0;
@@ -118,6 +126,14 @@ fn compact(rows: &[RowInfo], pins: &[usize], first: usize, avail: f32) -> View {
         count
     };
     let mut first = first.min(len.saturating_sub(1));
+    if let Some(target) = must_show.and_then(|t| order.iter().position(|&i| i == t)) {
+        if target < first {
+            first = target;
+        }
+        while target >= first + fit(first) && first < target {
+            first += 1;
+        }
+    }
     while first > 0 && first + fit(first) == len && first - 1 + fit(first - 1) == len {
         first -= 1;
     }
@@ -187,6 +203,22 @@ mod tests {
         let v = view(&r, 0, 110.0, 20.0, None);
         assert_eq!(v.shown[0], 4);
         assert!(v.hidden > 0);
+    }
+
+    #[test]
+    fn every_row_can_be_reached_by_scrolling_even_when_the_pinned_rows_do_not_fit() {
+        let mut spec = vec![(44.0, false, false); 14];
+        for lead in [0, 5, 9, 12] {
+            spec[lead].1 = true;
+        }
+        let r = rows(&spec);
+        for room in [150.0, 264.0] {
+            let mut seen = std::collections::HashSet::new();
+            for first in 0..14 {
+                seen.extend(view(&r, first, room, 20.0, None).shown);
+            }
+            assert_eq!(seen.len(), 14, "room {room}");
+        }
     }
 
     #[test]

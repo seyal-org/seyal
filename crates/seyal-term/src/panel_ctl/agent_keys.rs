@@ -3,11 +3,29 @@ use super::*;
 use winit::keyboard::{Key, NamedKey};
 
 impl App {
-    /// Whether the pointer or the keys are in the Agents list: its rows then stay where they are.
+    /// Whether the Agents list keeps its rows where they are: the window has the focus and the keys
+    /// are in the list, or the pointer moved over it in the last few seconds and nothing (a click,
+    /// typing in a pane) has ended that since.
     pub(in crate::app) fn agent_list_held(&self) -> bool {
+        self.agent_list_held_at(Instant::now())
+    }
+
+    pub(in crate::app) fn agent_list_held_at(&self, now: Instant) -> bool {
+        if !self.window_focused {
+            return false;
+        }
         if self.panels.focus == Some(PanelFocus::Sidebar) && self.panels.agent_keyboard.is_some() {
             return true;
         }
+        let Some(touched) = self.panels.touched_at() else {
+            return false;
+        };
+        self.panels.pointer_hold_live(now)
+            && self.last_typed_at.is_none_or(|typed| typed < touched)
+            && self.pointer_on_agent_list()
+    }
+
+    fn pointer_on_agent_list(&self) -> bool {
         let Some(sidebar) = self.geometry().left_panel else {
             return false;
         };
@@ -16,7 +34,37 @@ impl App {
             && contains(self.panels.sidebar_view(sidebar).agents.section, point)
     }
 
+    /// When the pointer's hold on the list runs out, for the event loop to wake up.
+    pub(in crate::app) fn agent_list_hold_due(&self) -> Option<Instant> {
+        self.panels
+            .list_is_held()
+            .then(|| self.panels.hold_until())
+            .flatten()
+    }
+
+    /// The pointer or the keys left the Agents list: its rows settle at once.
+    pub(in crate::app) fn settle_agent_list(&mut self) {
+        if self.panels.list_is_held() && !self.agent_list_held() && self.panels.settle_list() {
+            self.force_dirty = true;
+        }
+    }
+
+    /// The pointer moved: over the list it holds the rows for a few seconds; a held list whose
+    /// hold ran out settles.
+    pub(in crate::app) fn agent_list_pointer_moved(&mut self) {
+        if self.window_focused && self.panels.agents_count() > 0 && self.pointer_on_agent_list() {
+            self.panels.touch_list(Instant::now());
+        }
+        self.settle_agent_list();
+    }
+
     pub(in crate::app) fn panel_key(&mut self, key: &Key) -> bool {
+        let handled = self.panel_key_rows(key);
+        self.settle_agent_list();
+        handled
+    }
+
+    fn panel_key_rows(&mut self, key: &Key) -> bool {
         if self.agent_row_key(key) {
             return true;
         }
