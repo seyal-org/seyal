@@ -1072,6 +1072,10 @@ impl App {
     /// even when another pane is zoomed over it.
     /// A click on a row of the Agents section takes the person there.
     pub(super) fn activate_agent_item(&mut self, item: super::panels::AgentItem) {
+        if self.panels.item_has_ended(item) {
+            self.announce("That agent ended".to_owned());
+            return;
+        }
         if self.panels.open_folded_request(item) {
             self.force_dirty = true;
             self.sync();

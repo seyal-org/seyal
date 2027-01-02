@@ -47,12 +47,17 @@ impl App {
         card || (self.panels.right_shown() && self.panels.mode == RightMode::Activity)
     }
 
-    /// When the pointer's hold on the list runs out, for the event loop to wake up.
+    /// When the pointer's hold on the list runs out, for the event loop to wake up. Nothing while
+    /// the keys hold the list (they end the hold themselves), and nothing for a time that has
+    /// passed: the list settles then, so a past time never keeps the loop awake.
     pub(in crate::app) fn agent_list_hold_due(&self) -> Option<Instant> {
-        self.panels
-            .list_is_held()
-            .then(|| self.panels.hold_until())
-            .flatten()
+        if !self.panels.list_is_held() {
+            return None;
+        }
+        if self.panels.focus == Some(PanelFocus::Sidebar) && self.panels.agent_keyboard.is_some() {
+            return None;
+        }
+        self.panels.hold_until().filter(|due| *due > Instant::now())
     }
 
     /// The pointer or the keys left the Agents list: its rows settle at once.

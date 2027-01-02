@@ -176,3 +176,65 @@ fn a_click_opens_the_agent_that_is_drawn_under_the_pointer_not_the_one_a_pending
     app.left_release();
     assert_eq!(app.focused, want, "the click went to {drawn_name}");
 }
+
+#[test]
+fn the_next_wake_for_the_hold_is_never_in_the_past_however_the_list_is_held() {
+    let mut app = panel_app(0);
+    start_agent(&mut app, "solo", None, "working");
+    app.refresh_panels();
+    let key_row = |app: &mut App, on: bool| {
+        app.panels.agent_keyboard =
+            on.then(|| super::super::panels::AgentSelection::new(&app.panels.activity.agents[0]));
+        app.panels.focus = on.then_some(super::super::panels::PanelFocus::Sidebar);
+    };
+    for (keys, pointer_ago) in [(false, 0u64), (true, 0), (true, 6), (false, 6), (false, 0)] {
+        rest_pointer_on_list(&mut app);
+        app.panels
+            .touch_list(Instant::now() - Duration::from_secs(pointer_ago));
+        key_row(&mut app, keys);
+        app.panels.set_list_held(true);
+        // An agent changes while the list is held.
+        app.call("agent.report", json!({"agent":"solo","state":"blocked"}));
+        app.refresh_panels();
+        // What about_to_wait does: settle a hold that ran out, then ask for the next wake.
+        if app
+            .agent_list_hold_due()
+            .is_some_and(|due| due <= Instant::now())
+        {
+            app.settle_agent_list();
+        }
+        let due = app.agent_list_hold_due();
+        assert!(
+            due.is_none_or(|due| due > Instant::now()),
+            "keys {keys}, pointer {pointer_ago}s ago: {due:?}"
+        );
+        app.call("agent.report", json!({"agent":"solo","state":"working"}));
+    }
+}
+
+#[test]
+fn a_click_on_a_row_whose_agent_ended_while_held_opens_nothing_else() {
+    let mut app = panel_app(0);
+    for (lead, child) in [("lead-a", "child-a"), ("lead-b", "child-b")] {
+        start_agent(&mut app, lead, None, "working");
+        start_agent(&mut app, child, Some(lead), "working");
+    }
+    app.refresh_panels();
+    rest_pointer_on_list(&mut app);
+    let sidebar = app.geometry().left_panel.expect("sidebar");
+    let (_, first) = app.panels.sidebar_view(sidebar).agents.rows[0];
+    let first_name = app.panels.activity.agents[first.0].name.clone();
+    let focused_before = app.focused.clone();
+    app.call("agent.close", json!({"agent": first_name, "confirm": true}));
+    app.refresh_panels();
+    // The ended agent keeps its place, and is still the row under the pointer.
+    let (_, drawn) = app.panels.sidebar_view(sidebar).agents.rows[0];
+    assert_eq!(app.panels.activity.agents[drawn.0].name, first_name);
+    assert!(app.panels.item_has_ended(drawn));
+    app.left_press();
+    app.left_release();
+    assert_eq!(
+        app.focused, focused_before,
+        "the click opened no other agent"
+    );
+}

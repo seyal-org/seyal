@@ -200,6 +200,13 @@ impl PanelsState {
         tree.iter().map(|&i| agents::Item(i)).collect()
     }
 
+    /// Whether the row is an agent that ended while the list was held: it keeps its place, but
+    /// there is nothing behind it to open.
+    pub(in crate::app) fn item_has_ended(&self, item: agents::Item) -> bool {
+        item.agent()
+            .is_some_and(|i| i >= self.fold.raw_agents && i < self.activity.agents.len())
+    }
+
     /// The finished agents folded into the row of `lead` (or shown above its closing row).
     pub(in crate::app) fn folded_agents(&self, lead: usize) -> &[usize] {
         self.fold.folded.get(&lead).map_or(&[], Vec::as_slice)
