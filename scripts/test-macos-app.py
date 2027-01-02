@@ -227,6 +227,24 @@ def box_of(frame, colour):
     return min(xs), min(ys), max(xs) + 1, max(ys) + 1
 
 
+# The part of a pane that is empty below the marked line and that no notice reaches with its shadow:
+# notices stack at the right. As shares of the frame: left, top, right, bottom.
+EMPTY = (0.33, 0.5, 0.5, 0.9)
+
+
+def off_theme(frame, theme, area):
+    """((x, y), colour) of the sampled points of this area that are not on the theme's background."""
+    width, height, rows = frame
+    left, top, right, bottom = area
+    found = []
+    for y in range(int(top * height), int(bottom * height), 8):
+        for x in range(int(left * width), int(right * width), 8):
+            colour = tuple(rows[y][3 * x:3 * x + 3])
+            if max(abs(a - b) for a, b in zip(colour, theme)) > 2:
+                found.append(((x, y), colour))
+    return found
+
+
 # --- the app ---
 
 class Seyal:
@@ -490,9 +508,12 @@ def check_panes_after_handoff(seyal, hid):
     for name, (tab, session) in {"adopted": plain, "adopted program": agent, "new": fresh}.items():
         seyal.show(tab, session)
         (width, height, rows), boxes = seyal.frame_with(START, END)
-        drawn = tuple(rows[height * 3 // 4][3 * (width * 3 // 4) + c] for c in range(3))
-        assert max(abs(a - b) for a, b in zip(drawn, theme)) <= 2, f"{name} pane drawn {drawn}, theme {theme}"
+        other = off_theme((width, height, rows), theme, EMPTY)
+        assert not other, f"{name} pane, theme {theme}, also drawn at {other[:5]} and {len(other)} points in all"
         print(f"ok: the {name} pane is drawn on the theme's background {wanted}")
+        cards = off_theme((width, height, rows), theme, (0.5, 0.4, 0.95, 0.95))
+        if cards:
+            print(f"note: a card lies over the {name} pane, from {cards[0]} to {cards[-1]} of {width}x{height}")
 
     check_selection(seyal, hid, *plain, "in a pane kept across the handoff")
     seyal.show(*agent)
