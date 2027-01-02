@@ -4,7 +4,7 @@ use std::{sync::Arc, time::Duration};
 
 use serde_json::{Value, json};
 
-use super::{HUMAN_GRACE, Outgoing, now_ms, req_str, sanitize};
+use super::{Outgoing, now_ms, req_str, sanitize};
 use crate::{
     agents::team::{Mail, MailWake},
     agents_api::SubmissionText,
@@ -165,7 +165,7 @@ impl Runtime {
         let human_busy = self
             .get(sid)
             .ok()
-            .is_some_and(|s| s.human_idle().is_some_and(|d| d < HUMAN_GRACE));
+            .is_some_and(|s| s.human_idle().is_some_and(|d| d < self.human_grace()));
         let Some(gate) = self.x_per_of(to, sid, |per| {
             let held = per.holder.is_some();
             let team = per.team();
@@ -214,6 +214,7 @@ impl Runtime {
                 s.try_submit_raw_checked(
                     format!("{wake_text}\r").into_bytes(),
                     evidence.screen_check(profile, kind),
+                    self.human_grace(),
                 )?;
                 team.wake_budget -= 1;
                 team.last_wake = Some(std::time::Instant::now());

@@ -132,13 +132,19 @@ impl App {
     }
 
     /// Rows only this window can run, matching `query`.
-    fn local_palette_rows(&self, query: &str) -> Vec<Value> {
+    pub(super) fn local_palette_rows(&self, query: &str) -> Vec<Value> {
         let lowered = form::fold(query);
         let mut rows: Vec<Value> = self
             .palette_extras()
             .into_iter()
             .chain(self.palette_presets.iter().cloned())
             .filter(|row| action_matches(row, &lowered))
+            // Open Command Output is found by asking for output (or a log), not by browsing.
+            .filter(|row| {
+                row["name"] != "Open Command Output\u{2026}"
+                    || lowered.contains("output")
+                    || lowered.contains("log")
+            })
             .collect();
         rank_actions(&mut rows, &lowered);
         rows
@@ -926,6 +932,10 @@ impl App {
             "Settings…" => {
                 self.set_overlay(Overlay::None);
                 return self.open_settings(None);
+            }
+            "Open Command Output\u{2026}" => {
+                self.set_overlay(Overlay::None);
+                return self.open_chosen_output();
             }
             "Give to Agent\u{2026}" => {
                 self.set_overlay(Overlay::None);

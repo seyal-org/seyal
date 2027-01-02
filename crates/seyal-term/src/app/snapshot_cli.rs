@@ -441,6 +441,12 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             }
         } else if let Some(fixture) = step.get("recently_closed_scene") {
             pick::recently_closed::scenes::apply(&mut app, fixture).map_err(|e| e.to_string())?;
+        } else if step["command_menu"].as_bool() == Some(true) {
+            // The newest command's strip with the Copy Output dropdown open.
+            app.command_menu_script()?;
+        } else if let Some(open) = step.get("output_view") {
+            // Open Output for the chosen or last command, with a find, scroll or selection.
+            app.output_script(open)?;
         } else if let Some(action) = step["open_form"].as_str() {
             // The form an action opens from a menu or the palette (the same path for both).
             app.open_palette_for(action);
@@ -1119,6 +1125,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             if app.snapshot_mode
                 && matches!(action, "pane.split" | "tab.create")
                 && params.get("argv").is_none()
+                && step["login_shell"].as_bool() != Some(true)
             {
                 params["argv"] = json!(["/bin/sh", "-i"]);
             }

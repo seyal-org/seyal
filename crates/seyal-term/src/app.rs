@@ -140,6 +140,18 @@ mod macos_menu;
 #[cfg(test)]
 #[path = "app/motion_idle_tests.rs"]
 mod motion_idle_tests;
+#[path = "app/output_doc.rs"]
+mod output_doc;
+#[cfg(test)]
+#[path = "app/output_doc_tests.rs"]
+mod output_doc_tests;
+#[path = "app/output_view.rs"]
+mod output_view;
+#[path = "app/output_view_draw.rs"]
+mod output_view_draw;
+#[cfg(test)]
+#[path = "app/output_view_tests.rs"]
+mod output_view_tests;
 #[path = "app/paste_flow.rs"]
 mod paste_flow;
 #[path = "text_edit.rs"]

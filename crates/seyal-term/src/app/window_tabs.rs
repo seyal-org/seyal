@@ -29,6 +29,9 @@ pub(super) enum WindowTabKind {
     Connections,
     /// The wide review of one project's changes (`window_review`); the text is its checkout.
     Review(String),
+    /// The whole output of one finished command, read only (`output_view`). It is a snapshot:
+    /// one tab; opening another command replaces what it shows, and it is never restored.
+    Output,
 }
 
 impl WindowTabKind {
@@ -36,6 +39,7 @@ impl WindowTabKind {
         match self {
             Self::Connections => format!("{ID_PREFIX}connections"),
             Self::Review(repo) => format!("{ID_PREFIX}review:{repo}"),
+            Self::Output => format!("{ID_PREFIX}output"),
         }
     }
 
@@ -43,6 +47,7 @@ impl WindowTabKind {
         match self {
             Self::Connections => "Connections".to_owned(),
             Self::Review(_) => "Review".to_owned(),
+            Self::Output => "Output".to_owned(),
         }
     }
 
@@ -51,6 +56,7 @@ impl WindowTabKind {
         match self {
             Self::Connections => None,
             Self::Review(_) => Some(crate::app::process_glyph::REVIEW),
+            Self::Output => Some("logs"),
         }
     }
 
@@ -59,12 +65,14 @@ impl WindowTabKind {
         match self {
             Self::Connections => "Saved hosts, keys and forwards \u{b7} a tab of this window",
             Self::Review(_) => "Changes by agent, comments and send \u{b7} a tab of this window",
+            Self::Output => "The output of one command, read only \u{b7} a tab of this window",
         }
     }
 
     pub(super) fn from_id(id: &str) -> Option<Self> {
         match id.strip_prefix(ID_PREFIX)? {
             "connections" => Some(Self::Connections),
+            "output" => Some(Self::Output),
             rest => rest
                 .strip_prefix("review:")
                 .map(|repo| Self::Review(repo.to_owned())),
@@ -690,6 +698,7 @@ impl App {
         match kind {
             WindowTabKind::Connections => self.cx_closed(),
             WindowTabKind::Review(_) => self.review_tab_closed(),
+            WindowTabKind::Output => self.commands.output = None,
         }
         self.window_tab_changed();
         // A window that was only held open by the tab has nothing left to show.
@@ -704,7 +713,7 @@ impl App {
         match WindowTabKind::from_id(id) {
             Some(WindowTabKind::Connections) => self.cx_unsaved(),
             // A review loses nothing: Core keeps the comments, the window the text written.
-            Some(WindowTabKind::Review(_)) | None => false,
+            Some(WindowTabKind::Review(_) | WindowTabKind::Output) | None => false,
         }
     }
 

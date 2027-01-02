@@ -771,6 +771,19 @@ impl Runtime {
         id: &str,
         writer_release: Option<WriterRelease>,
     ) -> Result<(), TaskStoreError> {
+        let done = self.persist_task_projection_inner(id, writer_release);
+        if done.is_ok() {
+            // The text Try Again needs is kept only while the task can still use it.
+            self.persist_waiting();
+        }
+        done
+    }
+
+    fn persist_task_projection_inner(
+        &self,
+        id: &str,
+        writer_release: Option<WriterRelease>,
+    ) -> Result<(), TaskStoreError> {
         self.publish_team_wait();
         if !self.task_store_required {
             if let Some(record) = self.task_record(id) {
@@ -1199,6 +1212,7 @@ impl Runtime {
                         .map(String::from),
                     finished: true,
                     restored_result_at_ms: r["result"]["at_ms"].as_u64(),
+                    cold_restored: true,
                     inferred: super::task_live_text::read_inferred(&r["inferred"]),
                     ..Default::default()
                 };

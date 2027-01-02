@@ -244,6 +244,9 @@ impl App {
     pub(super) fn fail(&mut self, action: &str, code: &str, message: &str) {
         // A service older than this window says so in words a person can act on.
         let message = super::cx::older_words(action, code).unwrap_or(message);
+        if super::notices::is_no_neighbour(action, code, message) {
+            return;
+        }
         let (text, detail) = super::notices::failure(action, code, message);
         let title = self.failure_title(action);
         self.notify_error(&title, &text, detail);
@@ -428,6 +431,10 @@ impl App {
                 self.call("theme.revert", json!({}));
             }
             let message = error["message"].as_str().or_else(|| error.as_str());
+            let code = error["code"].as_str().unwrap_or("error");
+            if super::notices::is_no_neighbour(name, code, message.unwrap_or_default()) {
+                return;
+            }
             let (text, detail) = super::notices::failure(
                 name,
                 error["code"].as_str().unwrap_or("error"),

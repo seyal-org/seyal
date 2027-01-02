@@ -40,6 +40,10 @@ impl Runtime {
     /// A `packs.<id>` setting changed (set, reset or a held config-file change approved): tell
     /// clients to refresh. Other keys do nothing.
     pub(crate) fn pack_setting_changed(self: &Arc<Self>, key: &str) {
+        // Turning run history off erases what waiting messages left on disk at once.
+        if key == "runs.enabled" {
+            self.persist_waiting();
+        }
         let Some(id) = key.strip_prefix("packs.").and_then(super::pack) else {
             return;
         };

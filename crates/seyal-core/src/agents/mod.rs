@@ -85,10 +85,16 @@ pub(crate) mod team;
 pub(crate) mod titles;
 pub(crate) mod transcript;
 mod view;
+pub(crate) mod waiting_store;
 pub(crate) mod workflow;
 
-/// Automation will not type into a prompt a person touched this recently.
-pub(crate) const HUMAN_GRACE: Duration = Duration::from_secs(3);
+impl Runtime {
+    /// Automation will not type into a prompt a person touched this recently
+    /// (`agent.human_grace_secs`).
+    pub(crate) fn human_grace(&self) -> Duration {
+        Duration::from_secs(self.setting_int("agent.human_grace_secs").clamp(0, 60) as u64)
+    }
+}
 
 pub(crate) const NAMES: &[&str] = &[
     "run.list",
@@ -724,7 +730,7 @@ impl Runtime {
     pub(crate) fn x_human_check(&self, sid: &str, force: bool) -> Result<(), ErrorBody> {
         let force = Self::force_allowed(force)?;
         let s = self.get(sid)?;
-        if !force && s.human_idle().is_some_and(|d| d < HUMAN_GRACE) {
+        if !force && s.human_idle().is_some_and(|d| d < self.human_grace()) {
             return Err(err(
                 "human_active",
                 "a person is typing in this session; retry later",
@@ -925,6 +931,7 @@ impl Runtime {
     /// Drops everything core keeps about a closed agent, with the slots of its record.
     pub(crate) fn x_forget(&self, name: &str, session: &str) {
         self.clear_hook_join(name, session);
+        let mut moved = false;
         let (report, control) = {
             let agents = self.agents.locked();
             // A name may already belong to a replacement. Its `Per` and `observed` values
@@ -946,9 +953,21 @@ impl Runtime {
             };
             let report = per.report_path.clone();
             let control = per.control_path.clone();
-            g.per.remove(name);
+            // Handed to the list of unsent messages while the lock is still held, so an erase
+            // cannot run between the two and miss them.
+            if let Some(mut gone) = g.per.remove(name) {
+                let rows = std::mem::take(&mut gone.team().queue);
+                moved = !rows.is_empty();
+                self.retire_queue(name, session, rows);
+            }
+            drop(g);
             (report, control)
         };
+        self.persist_waiting();
+        // Its waiting messages are unsent now: a window shows them at once.
+        if moved {
+            self.emit("agent.queue_changed", json!({"agent": name}));
+        }
         if let Some(path) = report {
             let _ = std::fs::remove_file(path);
         }

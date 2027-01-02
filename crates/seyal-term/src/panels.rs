@@ -590,6 +590,8 @@ pub(super) enum SidebarMenuAction {
     ClearObjective,
     HandoffAgent,
     GiveToAgent,
+    /// The whole output of the chosen or last finished command, in a view of its own.
+    OpenOutput,
     /// Opens Changes for the agent: its home repository, then the others it entered.
     ShowAgentChanges,
     ShowAgentRun,
@@ -658,6 +660,7 @@ impl SidebarMenuAction {
             Self::ClearObjective => "Clear the Note",
             Self::HandoffAgent => "Pass This Task to Another Agent…",
             Self::GiveToAgent => "Give to Agent…",
+            Self::OpenOutput => "Open Command Output",
             Self::ShowAgentChanges => "Show Changes",
             Self::ShowAgentRun => "Open Run Details",
             Self::DownloadFromHost => "Download from Host…",
@@ -689,6 +692,7 @@ impl SidebarMenuAction {
             | Self::ViewObjective
             | Self::HandoffAgent
             | Self::GiveToAgent
+            | Self::OpenOutput
             | Self::DownloadFromHost
             | Self::NewTab
             | Self::ShowAgentChanges
@@ -1069,6 +1073,7 @@ impl PanelsState {
                     .as_str()
                     .is_some_and(|id| requests.insert(id)),
                 Some("notice") => row["error"] == true,
+                Some("unsent") => true,
                 Some("mail") => entry.group == bell::Group::NeedsYou,
                 // Keep clearable outcomes, even when they no longer need an answer.
                 None => {

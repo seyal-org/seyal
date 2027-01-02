@@ -59,6 +59,12 @@ pub(in crate::app) enum Act {
     /// Hides a pane's outcome for `ui.attention_snooze_minutes` (`inbox.snooze`).
     Snooze,
     AgentSettings,
+    /// A message that was not sent: copies its text.
+    CopyText,
+    /// A message that was not sent: the agent picker, with its text.
+    SendText,
+    /// A message that was not sent: erases it.
+    RemoveText,
     /// Drops a notice from the list, or clears a pane's outcome (`inbox.dismiss`).
     Clear,
 }
@@ -73,6 +79,9 @@ impl Act {
             Act::Snooze => "Snooze",
             Act::Clear => "Clear",
             Act::AgentSettings => "Agent Settings",
+            Act::CopyText => "Copy",
+            Act::SendText => "Send to Another Agent",
+            Act::RemoveText => "Remove",
         }
     }
 }
@@ -212,6 +221,29 @@ fn entry(
             }
         }
         Some("mail") => return mail_entry(source, row, workspaces),
+        Some("unsent") => {
+            let agent = plain(row["agent"].as_str().unwrap_or("an agent"), 48);
+            let said = plain(row["text"].as_str().unwrap_or(""), 120);
+            let when = age("age_secs");
+            let maybe = if row["maybe_sent"] == true {
+                "May have been sent: "
+            } else {
+                ""
+            };
+            InboxEntry {
+                group: Group::NeedsYou,
+                source,
+                title: format!("Not sent, written for {agent}"),
+                detail: format!("{maybe}{said}"),
+                age: when,
+                state: "blocked",
+                program: String::new(),
+                tile: Tile::Notice,
+                evidence: String::new(),
+                acts: vec![Act::CopyText, Act::SendText, Act::RemoveText],
+                primary: Act::CopyText,
+            }
+        }
         Some("notice") => {
             let error = row["error"] == true;
             let (acts, primary) = if row["agent_settings"] == true {

@@ -216,3 +216,105 @@ fn an_expired_pane_or_limited_grant_gets_guidance_without_an_enable_button() {
             .all(|p| p.agent_settings.is_none())
     );
 }
+
+#[test]
+fn going_where_there_is_nothing_is_not_an_error_card() {
+    let mut app = fresh();
+    for (action, message) in [
+        ("pane.focus_directional", "no pane in that direction"),
+        ("pane.cycle", "pane focus reached the edge"),
+        ("pane.focus_previous", "no earlier focus in this tab"),
+        ("tab.history", "no further tab in the history"),
+    ] {
+        app.fail(action, "invalid_params", message);
+        app.note_action_result(
+            action,
+            &json!({"error":{"code":"invalid_params","message":message}}),
+        );
+    }
+    assert!(app.notices.latest().is_none(), "nothing reaches the screen");
+    assert_eq!(app.notices.recent().count(), 0);
+    // Any other failure of the same actions keeps its card.
+    app.fail("pane.focus_directional", "not_found", "no pane p9");
+    app.fail(
+        "pane.focus_directional",
+        "invalid_params",
+        "direction must be up, down, left or right",
+    );
+    app.fail("pane.close", "invalid_params", "no pane in that direction");
+    assert_eq!(app.notices.recent().count(), 3);
+}
+
+#[test]
+fn the_real_refusals_of_core_are_the_ones_the_window_keeps_quiet() {
+    let app = fresh();
+    let ws = app
+        .rt
+        .call("workspace.create", json!({"name": "quiet"}))
+        .unwrap()["workspace"]
+        .clone();
+    let made = app.rt.call("tab.create", json!({"workspace": ws})).unwrap();
+    let (pane, tab) = (made["pane"].clone(), made["tab"].clone());
+    let refused = |action: &str, params: serde_json::Value| {
+        let e = app.rt.call(action, params).expect_err(action);
+        (action.to_owned(), e.code, e.message)
+    };
+    let refusals = [
+        refused(
+            "pane.focus_directional",
+            json!({"pane": pane, "direction": "left"}),
+        ),
+        refused(
+            "pane.cycle",
+            json!({"pane": pane, "direction": "next", "wrap": false}),
+        ),
+        refused("pane.focus_previous", json!({"tab": tab})),
+        refused("tab.history", json!({"direction": "forward"})),
+    ];
+    for (action, code, message) in &refusals {
+        assert!(
+            notices::is_no_neighbour(action, code, message),
+            "{action}: {code}: {message}"
+        );
+    }
+}
+
+#[test]
+fn settings_stays_reachable_when_the_chosen_shell_program_ends_at_once() {
+    let mut app = fresh();
+    app.rt
+        .call(
+            "settings.set",
+            json!({"key": "shell.program", "value": "/usr/bin/true"}),
+        )
+        .unwrap();
+    let ws = app
+        .rt
+        .call("workspace.create", json!({"name": "gone"}))
+        .unwrap()["workspace"]
+        .clone();
+    let _ = app.rt.call("tab.create", json!({"workspace": ws}));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    app.open_settings(Some("shell"));
+    assert!(app.settings_sheet.is_some(), "Settings did not open");
+    let fixed = app.call("settings.set", json!({"key": "shell.program", "value": ""}));
+    assert!(fixed.get("error").is_none(), "{fixed}");
+}
+
+/// A wrong shell.program is said as soon as it is set, and the words go when it is right again.
+#[test]
+fn a_wrong_shell_program_is_said_at_once_and_forgotten_when_it_is_fixed() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    for (value, said) in [("/no/such/shell", true), ("", false)] {
+        app.call(
+            "settings.set",
+            json!({"key": "shell.program", "value": value}),
+        );
+        app.apply_events(json!([{"kind": "settings.changed", "data": {"key": "shell.program"}}]));
+        let shown = app
+            .config_notice
+            .as_deref()
+            .is_some_and(|words| words.contains("shell.program"));
+        assert_eq!(shown, said, "{value:?}: {:?}", app.config_notice);
+    }
+}

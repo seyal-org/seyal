@@ -224,39 +224,47 @@ PROMPT_COMMAND='printf "bash-prompt-hook=%s\n" "$?"'
         assert_eq!(first["result"]["exit"], 7, "{shell:?}: {first}");
         assert!(first["result"]["elapsed_ms"].as_u64().unwrap() >= 50);
         wait_text(&fx.rt, &sid, "bash-prompt-hook=7");
-        assert_eq!(
-            first["result"]["command_unavailable"],
-            "history_unavailable"
-        );
+        // Bash recorded this command, so its own text is there to copy.
+        assert!(first["result"]["command_unavailable"].is_null(), "{first}");
+        let copy_command = || {
+            ok(
+                &fx.rt,
+                "session.copy_command",
+                json!({"session": sid, "part": "command"}),
+            )["text"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        assert_eq!(copy_command(), command);
 
         let mut previous = copied_id(&first);
-        for (command, expected) in [
-            (" printf 'history ignored\\n'", "history ignored"),
-            (
-                "printf '%s\\n' \\\n'multiline history'",
-                "multiline history",
-            ),
-        ] {
-            send(&fx.rt, &sid, command);
-            let unavailable = copy_next(&fx.rt, &sid, previous);
-            assert_eq!(unavailable["text"], expected);
-            assert!(unavailable["result"]["command_lines"].is_null());
-            assert_eq!(
-                unavailable["result"]["command_unavailable"],
-                "history_unavailable"
-            );
-            assert_eq!(
-                fx.rt
-                    .call(
-                        "session.copy_command",
-                        json!({"session": sid, "part": "command"})
-                    )
-                    .unwrap_err()
-                    .code,
-                "command_unavailable"
-            );
-            previous = copied_id(&unavailable);
-        }
+        // A line that a leading space kept out of the history has no command text.
+        send(&fx.rt, &sid, " printf 'history ignored\\n'");
+        let unavailable = copy_next(&fx.rt, &sid, previous);
+        assert_eq!(unavailable["text"], "history ignored");
+        assert!(unavailable["result"]["command_lines"].is_null());
+        assert_eq!(
+            unavailable["result"]["command_unavailable"],
+            "history_unavailable"
+        );
+        assert_eq!(
+            fx.rt
+                .call(
+                    "session.copy_command",
+                    json!({"session": sid, "part": "command"})
+                )
+                .unwrap_err()
+                .code,
+            "command_unavailable"
+        );
+        previous = copied_id(&unavailable);
+        // Bash joins a continued line in its history: the text that ran.
+        send(&fx.rt, &sid, "printf '%s\\n' \\\n'multiline history'");
+        let multi = copy_next(&fx.rt, &sid, previous);
+        assert_eq!(multi["text"], "multiline history");
+        assert!(multi["result"]["command_unavailable"].is_null(), "{multi}");
+        assert_eq!(copy_command(), "printf '%s\\n' 'multiline history'");
     }
     assert!(!tested.is_empty(), "no real Bash available");
 }
@@ -301,6 +309,100 @@ PS0='$(__system_ps0)'"${PS0:-}"
         let first = copy_next(&fx.rt, &sid, 0);
         assert_eq!(first["text"], "system ps0", "{shell}: {first}");
         assert_eq!(first["result"]["exit"], 3, "{shell}: {first}");
+    }
+    if tested == 0 {
+        common::skipped("no Bash 4.4 or later (macOS ships 3.2, which has no PS0)");
+    }
+}
+
+/// Two bash shells that share one history file (`history -a; history -n` at every prompt): a
+/// command that one shell kept out of its history, while it read the other's entry, must never
+/// show up as the other shell's command.
+#[test]
+fn command_results_bash_never_report_a_command_of_another_shell_sharing_the_history() {
+    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut tested = 0;
+    for shell in shells().into_iter().filter(|p| p.ends_with("bash")) {
+        let modern = Command::new(shell)
+            .args([
+                "--noprofile",
+                "--norc",
+                "-c",
+                "(( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) ))",
+            ])
+            .status()
+            .unwrap()
+            .success();
+        if !modern {
+            continue;
+        }
+        tested += 1;
+        let fx = Fixture::new(shell);
+        append_rc(
+            &fx,
+            ".bash_profile",
+            r#"
+HISTFILE="$HOME/shared_history"
+shopt -s histappend
+HISTCONTROL=ignoreboth
+PROMPT_COMMAND='history -a; history -n'
+"#,
+        );
+        let (_, a) = fx.shell_pane(&fx.base, &[]);
+        let (_, b) = fx.shell_pane(&fx.base, &[]);
+        wait_text(&fx.rt, &a, PROMPT_TEXT.trim_end());
+        wait_text(&fx.rt, &b, PROMPT_TEXT.trim_end());
+        let command_of = |sid: &str| {
+            fx.rt
+                .call(
+                    "session.copy_command",
+                    json!({"session": sid, "part": "command"}),
+                )
+                .map(|r| r["text"].as_str().unwrap_or_default().to_owned())
+        };
+
+        send(&fx.rt, &a, "printf 'a1\\n'");
+        let first = copy_next(&fx.rt, &a, 0);
+        assert_eq!(command_of(&a).unwrap(), "printf 'a1\\n'", "{shell}");
+        send(&fx.rt, &b, "printf 'from-b\\n'");
+        copy_next(&fx.rt, &b, 0);
+        // The other shell's entry is read while this line runs, and the line itself is kept out.
+        send(&fx.rt, &a, " history -n");
+        let hidden = copy_next(&fx.rt, &a, copied_id(&first));
+        assert_eq!(
+            command_of(&a).unwrap_err().code,
+            "command_unavailable",
+            "{shell}: a hidden line took the other shell's command: {hidden}"
+        );
+        // A line that is recorded but reads the other shell's entries too is not reported either.
+        send(&fx.rt, &b, "printf 'from-b-2\\n'");
+        send(&fx.rt, &a, "history -n");
+        copy_next(&fx.rt, &a, copied_id(&hidden));
+        assert_ne!(command_of(&a).ok().as_deref(), Some("printf 'from-b-2\\n'"));
+        // The person's own hook moves in front of ours (the profile sourced again): no text at
+        // all, and never the other shell's command for a repeat that history did not record.
+        let mut last = copied_id(&copy_next(&fx.rt, &a, 0));
+        send(
+            &fx.rt,
+            &a,
+            "PROMPT_COMMAND=\"history -a; history -n; ${PROMPT_COMMAND}\"",
+        );
+        last = copied_id(&copy_next(&fx.rt, &a, last));
+        send(&fx.rt, &a, "printf 'repeat\\n'");
+        last = copied_id(&copy_next(&fx.rt, &a, last));
+        send(&fx.rt, &b, "printf 'secret-of-b\\n'");
+        copy_next(&fx.rt, &b, 0);
+        send(&fx.rt, &a, "printf 'repeat\\n'");
+        last = copied_id(&copy_next(&fx.rt, &a, last));
+        assert_eq!(
+            command_of(&a).unwrap_err().code,
+            "command_unavailable",
+            "{shell}: a repeat after the hook moved took another shell's command"
+        );
+        // A line that adds to the history itself is not reported either.
+        send(&fx.rt, &a, " history -s 'other command'");
+        copy_next(&fx.rt, &a, last);
+        assert!(command_of(&a).is_err());
     }
     if tested == 0 {
         common::skipped("no Bash 4.4 or later (macOS ships 3.2, which has no PS0)");

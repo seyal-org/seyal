@@ -10,6 +10,8 @@ pub(super) struct Laid {
     pub copy: Rect,
     pub arrow: Rect,
     pub again: Rect,
+    /// Open Output, when the line has room for it besides the older buttons.
+    pub open: Option<Rect>,
     pub time: Rect,
     pub time_text: String,
     pub size: f32,
@@ -20,9 +22,17 @@ const GAP: f32 = 4.0;
 const ARROW: f32 = 18.0;
 const MENU_W: f32 = 300.0;
 const MENU_PAD: f32 = 6.0;
+/// The dropdown's rows: the three parts to copy, then Open Output.
+pub(super) const ROWS: usize = PARTS.len() + 1;
 
 /// Where the buttons of `target` go, or `None` when no line of the command has a free right side.
+/// Open Output is the last button to be given room: where the older ones fit and it does not, they
+/// stay as they were and the action is still in the menu bar and for a screen reader's press.
 pub(super) fn lay_out(app: &App, target: &Target) -> Option<Laid> {
+    lay_out_with(app, target, true).or_else(|| lay_out_with(app, target, false))
+}
+
+fn lay_out_with(app: &App, target: &Target, with_open: bool) -> Option<Laid> {
     let (cw, ch) = (app.cell.0 / app.scale, app.cell.1 / app.scale);
     let height = ch - 1.0;
     if height < 14.0 || cw <= 0.0 {
@@ -30,13 +40,20 @@ pub(super) fn lay_out(app: &App, target: &Target) -> Option<Laid> {
     }
     let size = (height * 0.68).clamp(tokens::INFO_MIN, 13.0);
     let time_text = time_text(target.item.elapsed_ms, target.item.exit);
+    let open_w = if with_open {
+        kit::text_width("Open Output", size) + 2.0 * PAD
+    } else {
+        0.0
+    };
     let widths = [
         kit::text_width("Copy Output", size) + 2.0 * PAD,
         ARROW,
         kit::text_width("Run Again", size) + 2.0 * PAD,
+        open_w,
         kit::text_width(&time_text, size) + PAD,
     ];
-    let total: f32 = widths.iter().sum::<f32>() + GAP * 2.0 + 1.0;
+    let gaps = if with_open { GAP * 3.0 } else { GAP * 2.0 };
+    let total: f32 = widths.iter().sum::<f32>() + gaps + 1.0;
     let cells = (total / cw).ceil() as usize;
     let top = viewport_top(&target.screen);
     let (first, command, _) = target.item.rows(top);
@@ -58,7 +75,8 @@ pub(super) fn lay_out(app: &App, target: &Target) -> Option<Laid> {
     let copy = next(widths[0], 1.0);
     let arrow = next(widths[1], GAP);
     let again = next(widths[2], GAP);
-    let time = next(widths[3], 0.0);
+    let open = with_open.then(|| next(widths[3], GAP));
+    let time = next(widths[4], 0.0);
     let rect = [left, y, total, height];
     if under_floating_card(app, target, rect) {
         return None;
@@ -68,6 +86,7 @@ pub(super) fn lay_out(app: &App, target: &Target) -> Option<Laid> {
         copy,
         arrow,
         again,
+        open,
         time,
         time_text,
         size,
@@ -101,7 +120,7 @@ pub(super) fn under_floating_card(app: &App, target: &Target, rect: Rect) -> boo
 
 fn menu_rect(app: &App, laid: &Laid) -> Rect {
     let [_, _, vw, vh] = app.geometry().viewport;
-    let h = PARTS.len() as f32 * kit::ROW_MENU + 2.0 * MENU_PAD;
+    let h = ROWS as f32 * kit::ROW_MENU + 2.0 * MENU_PAD;
     let x = (laid.rect[0] + laid.rect[2] - MENU_W).clamp(4.0, (vw - MENU_W - 4.0).max(4.0));
     let below = laid.rect[1] + laid.rect[3] + 4.0;
     let y = if below + h <= vh - 4.0 {
@@ -121,16 +140,19 @@ fn row_rect(menu: Rect, index: usize) -> Rect {
     ]
 }
 
-/// `Some(Some(part))` for a pointer on a row, `Some(None)` elsewhere inside the dropdown, `None`
-/// outside it. A row of a part the shell did not report is not a hit.
-pub(super) fn menu_hit(app: &App, target: &Target, point: Point) -> Option<Option<Part>> {
+/// `Some(Some(row))` for a pointer on a row, `Some(None)` elsewhere inside the dropdown, `None`
+/// outside it. A row of a part the shell did not report is not a hit; Open Output is always one.
+pub(super) fn menu_hit(app: &App, target: &Target, point: Point) -> Option<Option<usize>> {
     let laid = lay_out(app, target)?;
     let menu = menu_rect(app, &laid);
     if !contains(menu, point) {
         return None;
     }
-    Some(PARTS.iter().enumerate().find_map(|(i, part)| {
-        (contains(row_rect(menu, i), point) && target.item.lines(*part).is_some()).then_some(*part)
+    Some((0..ROWS).find(|&i| {
+        contains(row_rect(menu, i), point)
+            && PARTS
+                .get(i)
+                .is_none_or(|part| target.item.lines(*part).is_some())
     }))
 }
 
@@ -188,6 +210,17 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, target: &Target, colors: Chro
         colors.text,
         false,
     );
+    if let Some(open) = laid.open {
+        button(scene, open, None);
+        chrome::label(
+            scene,
+            pad(open),
+            "Open Output",
+            laid.size,
+            colors.text,
+            false,
+        );
+    }
     let ink = if target.item.exit != 0 {
         colors.danger
     } else {
@@ -215,6 +248,16 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, target: &Target, colors: Chro
             };
             kit::menu_row(scene, row_rect(menu, i), &spec, state, colors);
         }
+        let hint = lines_label(Some(target.item.output_lines));
+        let mut spec = RowSpec::new("Open Output");
+        spec.hint = Some(&hint);
+        spec.leading = Leading::None;
+        let state = if open.selected == PARTS.len() {
+            RowState::Selected
+        } else {
+            RowState::Normal
+        };
+        kit::menu_row(scene, row_rect(menu, PARTS.len()), &spec, state, colors);
     }
 }
 
@@ -226,4 +269,14 @@ pub(super) fn spoken(target: &Target) -> String {
         time_text(item.elapsed_ms, item.exit),
         lines_label(Some(item.output_lines)),
     )
+}
+
+#[cfg(test)]
+pub(super) fn menu_rect_for_test(app: &App, laid: &Laid) -> Rect {
+    menu_rect(app, laid)
+}
+
+#[cfg(test)]
+pub(super) fn row_rect_for_test(menu: Rect, index: usize) -> Rect {
+    row_rect(menu, index)
 }

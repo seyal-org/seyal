@@ -14,6 +14,7 @@ impl App {
         let mut state = MenuState {
             edits: macos_menu::edit_labels(self.rt.restarts()),
             has_pane: !self.focused.is_empty() && !self.window_tab_front(),
+            has_output: self.output_available(),
             tabs: self.shown_tabs().len(),
             workspaces,
             blocked_agents: self.blocked_agent_count(),
@@ -145,11 +146,13 @@ impl App {
     pub(super) fn apply_menu_action(&mut self, action: MenuAction) {
         // What a menu item does to the focused pane is not done while a window tab is in front.
         if self.window_tab_front()
+            && !(self.output_front() && matches!(action, MenuAction::Copy))
             && matches!(
                 action,
                 MenuAction::Copy
                     | MenuAction::CopyOutput
                     | MenuAction::CopyCommandAndOutput
+                    | MenuAction::OpenOutput
                     | MenuAction::GiveToAgent
             )
         {
@@ -167,11 +170,13 @@ impl App {
             MenuAction::UndoEdit => self.launch_action("edit.undo".into(), json!({})),
             MenuAction::RedoEdit => self.launch_action("edit.redo".into(), json!({})),
             MenuAction::RecentlyClosed => self.open_palette_for(pick::recently_closed::LIST),
+            MenuAction::Copy if self.output_front() => self.output_copy(false),
             MenuAction::Copy => self.copy_selection(&mut crate::clipboard::RealClipboard),
             MenuAction::CopyOutput => self.copy_chosen_command(command_results::Part::Output),
             MenuAction::CopyCommandAndOutput => {
                 self.copy_chosen_command(command_results::Part::Both)
             }
+            MenuAction::OpenOutput => self.open_chosen_output(),
             MenuAction::GiveToAgent => self.give_to_agent(),
             MenuAction::Paste => self.handle_paste(),
             MenuAction::CloseTab => {

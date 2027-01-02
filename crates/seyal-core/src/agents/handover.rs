@@ -12,7 +12,6 @@ use std::{sync::Arc, time::Duration};
 use serde_json::{Value, json};
 
 use super::{
-    HUMAN_GRACE,
     manifest::redact,
     now_ms,
     orch::{MAX_DEPTH, MAX_FANOUT},
@@ -657,7 +656,7 @@ impl Runtime {
                     .get(&session)
                     .ok()
                     .and_then(|s| s.human_idle())
-                    .is_some_and(|d| d < HUMAN_GRACE);
+                    .is_some_and(|d| d < rt.human_grace());
                 // A draft is checked before the claim, so the task never shows `delivering`
                 // while a person's text is in the way.
                 if idle && !human_busy && !draft {

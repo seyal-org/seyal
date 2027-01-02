@@ -975,7 +975,7 @@ impl Session {
         self.try_submit(
             Msg::PasteAndSubmit(text, std::time::Duration::ZERO),
             |generation, _, _| exact_screen(generation, expected_screen),
-            protect_draft,
+            protect_draft.then_some(std::time::Duration::from_secs(3)),
         )
         .map(|_| ())
     }
@@ -984,7 +984,7 @@ impl Session {
         &self,
         text: String,
         screen_check: impl FnOnce(u64, Option<u64>, &Screen) -> ScreenMatch,
-        protect_draft: bool,
+        protect_draft: Option<std::time::Duration>,
         delay: std::time::Duration,
     ) -> Result<u64, crate::proto::ErrorBody> {
         self.try_submit(
@@ -1001,9 +1001,11 @@ impl Session {
         bytes: Vec<u8>,
         expected_screen: u64,
     ) -> Result<(), crate::proto::ErrorBody> {
-        self.try_submit_raw_checked(bytes, |generation, _, _| {
-            exact_screen(generation, expected_screen)
-        })
+        self.try_submit_raw_checked(
+            bytes,
+            |generation, _, _| exact_screen(generation, expected_screen),
+            std::time::Duration::from_secs(3),
+        )
     }
 
     /// Queue an automated interrupt against the live screen that allowed it.
@@ -1015,7 +1017,7 @@ impl Session {
         self.try_submit(
             Msg::Key(key, false, None),
             |generation, _, _| exact_screen(generation, expected_screen),
-            false,
+            None,
         )
         .map(|_| ())
     }
@@ -1024,10 +1026,10 @@ impl Session {
         &self,
         msg: Msg,
         screen_check: impl FnOnce(u64, Option<u64>, &Screen) -> ScreenMatch,
-        protect_draft: bool,
+        protect_draft: Option<std::time::Duration>,
     ) -> Result<u64, crate::proto::ErrorBody> {
         let human = self.human.locked();
-        if protect_draft && human.is_some_and(|at| at.elapsed() < crate::agents::HUMAN_GRACE) {
+        if protect_draft.is_some_and(|grace| human.is_some_and(|at| at.elapsed() < grace)) {
             return Err(crate::runtime::err(
                 "human_active",
                 "a person is typing in this session",

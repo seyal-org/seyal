@@ -491,7 +491,30 @@ def check_selection(seyal, hid, tab, session, where, flags=0):
     print(f"ok: a drag either way copied the whole wrapped line and no more {where}")
 
 
-def check_panes_after_handoff(seyal, hid):
+def window_words(window_pid):
+    """What a screen reader finds in the window, without the long text of the terminals. Only for
+    the log: a window that cannot be read does not fail the test."""
+    script = f"""
+        const found = [];
+        const walk = (element, depth) => {{
+            if (depth > 12 || found.length > 200) return;
+            for (const name of ['AXTitle', 'AXDescription', 'AXValue']) {{
+                try {{
+                    const words = element.attributes.byName(name).value();
+                    if (typeof words === 'string' && words && words.length < 300) found.push(words);
+                }} catch (e) {{}}
+            }}
+            try {{ for (const child of element.uiElements()) walk(child, depth + 1); }} catch (e) {{}}
+        }};
+        walk(se.processes.whose({{unixId: {window_pid}}})[0].windows[0], 0);
+        return JSON.stringify(found);"""
+    try:
+        return osa(script)
+    except (AssertionError, ValueError, subprocess.TimeoutExpired) as error:
+        return f"unreadable: {error}"
+
+
+def check_panes_after_handoff(seyal, window_pid, hid):
     """#667 and #720: a handoff under an open window changes neither colours nor who has the mouse."""
     log = seyal.root / "mouse.bin"
     plain = seyal.marked_tab("", "exec sleep 600")
@@ -513,7 +536,8 @@ def check_panes_after_handoff(seyal, hid):
         print(f"ok: the {name} pane is drawn on the theme's background {wanted}")
         cards = off_theme((width, height, rows), theme, (0.5, 0.4, 0.95, 0.95))
         if cards:
-            print(f"note: a card lies over the {name} pane, from {cards[0]} to {cards[-1]} of {width}x{height}")
+            print(f"note: something lies over the {name} pane, from {cards[0]} to {cards[-1]} of {width}x{height};",
+                  "the window says:", window_words(window_pid))
 
     check_selection(seyal, hid, *plain, "in a pane kept across the handoff")
     seyal.show(*agent)
@@ -615,7 +639,7 @@ def main(argv=None):
             assert seyal.service_pid() == service != window
             check_menus(window)
             check_keys(seyal, window, hid)
-            service = check_panes_after_handoff(seyal, hid)
+            service = check_panes_after_handoff(seyal, window, hid)
 
             # Quit with the menu, as a person does. The service raises a system notification meanwhile.
             osa(f"""const app = se.processes.whose({{unixId: {window}}})[0];

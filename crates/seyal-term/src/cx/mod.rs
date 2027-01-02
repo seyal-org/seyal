@@ -107,7 +107,9 @@ pub(super) fn over(text: &str) -> bool {
 
 /// Whether an accessibility panel is one that holds the keyboard while it is up.
 pub(super) fn owns(panel: u64) -> bool {
-    (A11Y_CX..A11Y_CX + 0x30_0000).contains(&panel) || panels::review_view::view_owns(panel)
+    (A11Y_CX..A11Y_CX + 0x30_0000).contains(&panel)
+        || panels::review_view::view_owns(panel)
+        || super::output_view::owns(panel)
 }
 
 /// Everything the two overlays and the pane hooks remember (`App::cx`).
@@ -392,7 +394,12 @@ impl App {
     /// A page tab (Connections, a review) is in front: it takes the keys, the pointer in its
     /// area and the text, and no pane does.
     pub(super) fn page_front(&self) -> bool {
-        self.connections_front() || self.review_front()
+        self.connections_front() || self.review_front() || self.output_front()
+    }
+
+    /// The output of a command (Open Output) is the tab in front.
+    pub(super) fn output_front(&self) -> bool {
+        self.window_tabs.front() == Some(&super::window_tabs::WindowTabKind::Output)
     }
 
     /// The Connections tab is there, in front or not.
@@ -468,6 +475,8 @@ impl App {
             view::draw(self, scene, width, height);
         } else if self.review_front() {
             self.review_view_draw(scene, width, height);
+        } else if self.output_front() {
+            self.output_view_draw(scene, width, height);
         }
     }
 
@@ -751,6 +760,7 @@ impl App {
             Overlay::QuickConnect => quick::key(self, key, text),
             _ if self.connections_front() => view::key(self, key, text),
             _ if self.review_front() => self.review_view_key(key),
+            _ if self.output_front() => self.output_view_key(key, text),
             _ => false,
         };
         // Esc closes a list or a card, a quick choice; it never closes a tab.
@@ -767,6 +777,9 @@ impl App {
     pub(super) fn cx_text(&mut self, text: &str) {
         self.page_touched();
         // The review view takes no text: an input method or a paste goes nowhere.
+        if self.output_front() {
+            return self.output_view_text(text);
+        }
         if self.chip_menu_open() || self.review_front() {
             return;
         }
@@ -827,7 +840,9 @@ impl App {
                 // The sidebar and the title bar are the window's: the press goes on there.
                 return false;
             }
-            if self.review_front() {
+            if self.output_front() {
+                return self.output_view_press();
+            } else if self.review_front() {
                 self.review_view_click();
             } else {
                 view::click(self);
@@ -880,6 +895,7 @@ impl App {
         match self.overlay {
             Overlay::QuickConnect => quick::hover(self),
             Overlay::None if self.connections_front() => view::hover(self),
+            Overlay::None if self.output_front() => self.output_view_hover(),
             Overlay::None if self.review_front() => {
                 self.review_view_hover();
                 if let Some(window) = &self.window
@@ -905,6 +921,7 @@ impl App {
             Overlay::QuickConnect => quick::wheel(self, delta),
             Overlay::None if self.connections_front() => view::wheel(self, delta),
             Overlay::None if self.review_front() => self.review_view_wheel(delta),
+            Overlay::None if self.output_front() => self.output_view_wheel(delta),
             _ => {}
         }
         self.force_dirty = true;
@@ -995,6 +1012,7 @@ impl App {
             Overlay::QuickConnect => quick::draw(self, scene, width, height),
             Overlay::None if self.connections_front() => view::draw(self, scene, width, height),
             Overlay::None if self.review_front() => self.review_view_draw(scene, width, height),
+            Overlay::None if self.output_front() => self.output_view_draw(scene, width, height),
             _ => {}
         }
     }
@@ -1008,6 +1026,7 @@ impl App {
         }
         match self.overlay {
             Overlay::None if self.review_front() => self.review_view_accessible(),
+            Overlay::None if self.output_front() => self.output_view_accessible(),
             Overlay::None if self.connections_front() => view::accessible(self),
             _ => quick::accessible(self),
         }
@@ -1034,6 +1053,8 @@ impl App {
                 quick::accessible_click(self, node);
             } else if self.review_front() {
                 self.review_view_accessible_click(node.0);
+            } else if self.output_front() {
+                self.output_view_accessible_click(node.0);
             } else if self.connections_front() && !view::page_accessible_click(self, node) {
                 view::accessible_click(self, node);
             }
