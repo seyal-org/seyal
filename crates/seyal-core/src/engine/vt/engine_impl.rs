@@ -44,15 +44,8 @@ impl VtEngine {
 
     /// A prompt mark is still live on a continuation line. Check the prompt record because
     /// the public shell phase preserves the previous exit status across the next prompt.
-    /// `shell_owns_pty` says whether the local login shell holds the foreground of the PTY.
-    /// Only then is a keyboard protocol that is switched on the shell's own request (fish 4
-    /// turns one on at every prompt), not a program's; in any other case a protocol that is
-    /// on keeps the keys as the program asked for them.
-    pub(crate) fn modified_return_at_prompt(
-        &self,
-        press: &KeyPress,
-        shell_owns_pty: impl FnOnce() -> bool,
-    ) -> bool {
+    /// The caller also verifies that the local login shell owns the foreground PTY.
+    pub(crate) fn modified_return_at_prompt(&self, press: &KeyPress) -> bool {
         let Mods {
             shift,
             ctrl,
@@ -64,12 +57,13 @@ impl VtEngine {
             // zsh and other prompt editors can bind Option-Return themselves.
             && !alt
             && !logo
+            && !self.kitty_keys()
+            && self.other_keys.level() == 0
             && matches!(self.terminal.active_screen(), Ok(ActiveScreen::Primary))
             && self
                 .prompts
                 .last()
                 .is_some_and(|p| !p.ran && p.exit.is_none())
-            && shell_owns_pty()
     }
 
     /// Whether the other (full screen) screen is up.
