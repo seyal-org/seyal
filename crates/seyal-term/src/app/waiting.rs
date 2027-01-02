@@ -78,6 +78,8 @@ pub(super) struct Queue {
     pub session: String,
     pub why: Why,
     pub items: Vec<Msg>,
+    /// The task this agent waits to start: what comes next and what it waits for (D1).
+    pub next: Option<panels::failed_task::FailedTask>,
 }
 
 impl Queue {
@@ -98,6 +100,7 @@ impl Queue {
             session: v["session"].as_str()?.to_owned(),
             why: Why::parse(v["agent_state"].as_str().unwrap_or("")),
             items,
+            next: None,
         })
     }
 }
@@ -185,12 +188,20 @@ thread_local! {
 }
 
 fn list_from_core(
-    call: impl FnOnce(&str, Value) -> backend::CallResult,
+    mut call: impl FnMut(&str, Value) -> backend::CallResult,
     agent: &str,
+    waiting_task: Option<&str>,
 ) -> Option<Queue> {
     #[cfg(test)]
     OWN_CALLS.with(|n| n.set(n.get() + 1));
-    Queue::parse(&call("agent.queue_messages", json!({"agent": agent})).ok()?)
+    let mut queue = Queue::parse(&call("agent.queue_messages", json!({"agent": agent})).ok()?)?;
+    queue.next = waiting_task
+        .and_then(|task| {
+            let row = call("agent.delegation", json!({"task": task})).ok()?;
+            panels::failed_task::parse(task, &row)
+        })
+        .filter(|card| card.waiting);
+    Some(queue)
 }
 
 /// Core's refusal in words for a person.
@@ -303,7 +314,22 @@ impl App {
         }
     }
 
+    /// The task an agent's pane says it still waits to start, when it says so.
+    fn waiting_task_of(&self, agent: &str) -> Option<String> {
+        self.views.iter().find_map(|view| {
+            let chip = self.panels.pane_metadata(&view.pane)?.agent.as_ref()?;
+            (chip.name == agent
+                && chip
+                    .task_status
+                    .as_deref()
+                    .is_some_and(|s| s.to_ascii_lowercase().starts_with("waiting")))
+            .then(|| chip.task_id.clone())
+            .flatten()
+        })
+    }
+
     fn waiting_ask(&mut self, agent: &str) {
+        let waiting_task = self.waiting_task_of(agent);
         self.waiting.known.insert(agent.to_owned());
         self.waiting.stale.remove(agent);
         let state = &mut self.waiting;
@@ -315,7 +341,8 @@ impl App {
         let name = agent.to_owned();
         let sent = state.worker.as_ref().is_some_and(|w| {
             w.submit(move |worker| {
-                let queue = list_from_core(|m, p| worker.call(m, p), &name);
+                let queue =
+                    list_from_core(|m, p| worker.call(m, p), &name, waiting_task.as_deref());
                 if let Ok(mut inbox) = inbox.lock() {
                     inbox.push(Reply {
                         agent: name,
@@ -793,6 +820,10 @@ impl App {
             Some(Hit::Undo) => {
                 self.waiting.popover = open;
                 self.waiting_undo();
+            }
+            Some(Hit::StartNow(pane)) => {
+                self.waiting.popover = open;
+                self.next_start_now(&pane);
             }
             Some(Hit::Chip(pane)) => {
                 if open.as_ref().is_none_or(|p| p.pane != pane) {

@@ -346,7 +346,7 @@ fn a_changed_connection_field_on_an_open_host_says_applies_on_next_connect() {
 /// What the panel draws beside its fields is read out too.
 #[test]
 fn the_panels_drawn_notes_are_spoken() {
-    let chain = "A jump host. For a chain, choose several in order.";
+    let chain = "A jump host; for a chain, choose several in order.";
     let (applies, saves) = ("Applies on next connect", "Edits save as you go");
     // A long note is drawn over more than one line.
     let shown = |app: &App, note: &str| drawn(app).join(" ").contains(note);
@@ -380,6 +380,33 @@ fn the_panels_drawn_notes_are_spoken() {
     let said = spoken_rows(&app);
     for note in [chain, applies, saves] {
         assert_eq!(said.iter().any(|r| r == note), shown(&app, note), "{note}");
+    }
+}
+
+/// F2.1: each field that needs it (jump host, key, label) has one sentence of help, drawn under
+/// the field and read out once.
+#[test]
+fn f2_each_field_that_needs_help_has_one_sentence_of_it() {
+    let helps = [
+        "A jump host; for a chain, choose several in order.",
+        "The key ssh signs in with; Seyal never opens the key file.",
+        "A word such as prod or staging that marks this server.",
+    ];
+    let mut app = on(stub(), "h1");
+    app.cx.panel.more = true;
+    let drawn_text = drawn(&app).join(" ");
+    let said = spoken_rows(&app);
+    for help in helps {
+        assert!(drawn_text.contains(help), "drawn: {help} in {drawn_text}");
+        assert_eq!(
+            said.iter().filter(|r| *r == help).count(),
+            1,
+            "read: {help}"
+        );
+        assert!(
+            help.ends_with('.') && help.matches(". ").count() == 0,
+            "one sentence: {help}"
+        );
     }
 }
 

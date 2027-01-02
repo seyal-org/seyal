@@ -11,6 +11,9 @@ use super::*;
 use crate::app::kit::{self, Radius};
 use std::collections::HashMap;
 
+#[path = "waiting_draw/next_card.rs"]
+mod next_card;
+
 const TITLE_H: f32 = 32.0;
 const ROW_H: f32 = 32.0;
 const MORE_H: f32 = 24.0;
@@ -30,6 +33,8 @@ const POPOVER_W: f32 = 480.0;
 pub(super) struct Place {
     /// The strip, when the pane has room for it.
     pub strip: Option<Rect>,
+    /// The card of the task this agent waits to start, when a free band has room for it.
+    pub next: Option<Rect>,
     /// The count in the header. None where it would cover text or take another pane's clicks:
     /// no pane header, or a popped-out pane's card over the header.
     pub chip: Option<Rect>,
@@ -47,6 +52,8 @@ pub(super) enum Hit {
     },
     Undo,
     Chip(String),
+    /// Start Now on the card of the waiting task.
+    StartNow(String),
     /// On the strip or popover, on nothing that acts.
     Inside,
 }
@@ -256,12 +263,19 @@ pub(super) fn place_all(app: &App, geometry: &super::scene::Geometry) -> HashMap
             .popover
             .as_ref()
             .is_some_and(|p| p.pane == view.pane);
-        if content.items.is_empty() && content.extra.is_none() && !opened {
+        let next = app
+            .waiting
+            .lists
+            .get(&content.agent)
+            .and_then(|q| q.next.as_ref());
+        if content.items.is_empty() && content.extra.is_none() && !opened && next.is_none() {
             continue;
         }
         let geo = geometry.view(view);
         let count = content.items.len();
-        let chip = (geo.header[3] >= super::scene::HEADER_HEIGHT)
+        // A card alone has no count to show in the header.
+        let has_list = !content.items.is_empty() || content.extra.is_some() || opened;
+        let chip = (has_list && geo.header[3] >= super::scene::HEADER_HEIGHT)
             .then(|| chip_rect(app, view, &geo, &chip_text(count, &content, geo.header[2])))
             .filter(|r| !under_floating_card(app, &view.pane, *r, geometry));
         let anchor = chip.unwrap_or_else(|| {
@@ -269,6 +283,13 @@ pub(super) fn place_all(app: &App, geometry: &super::scene::Geometry) -> HashMap
             [c[0] + c[2] * 0.5, c[1] + c[3] * 0.3, 0.0, 0.0]
         });
         let mut strip = None;
+        let mut card = None;
+        if let Some((screen, _)) = app.rt.screen(&view.session) {
+            let below = strip_rows(&screen, &content, ch, geo.content[2]).unwrap_or(0);
+            card = next
+                .and_then(|n| next_card::place(n, &screen, geo.content, ch, below))
+                .filter(|r| !under_floating_card(app, &view.pane, *r, geometry));
+        }
         if let Some((screen, _)) = app.rt.screen(&view.session)
             && let Some(needed) = strip_rows(&screen, &content, ch, geo.content[2])
         {
@@ -290,6 +311,7 @@ pub(super) fn place_all(app: &App, geometry: &super::scene::Geometry) -> HashMap
             view.pane.clone(),
             Place {
                 strip,
+                next: card,
                 chip,
                 anchor,
                 count,
@@ -358,6 +380,25 @@ fn surfaces(app: &App) -> Vec<Surface> {
 /// the counts in headers.
 pub(super) fn hit_at(app: &App, point: Point) -> Option<Hit> {
     let all = surfaces(app);
+    let popped = all
+        .iter()
+        .any(|s| s.popover && contains(s.laid.rect, point));
+    if !popped {
+        for (pane, place) in &app.waiting.placed {
+            let (Some(rect), Some(card)) = (
+                place.next,
+                app.waiting_queue(pane).and_then(|(_, q)| q.next.as_ref()),
+            ) else {
+                continue;
+            };
+            if next_card::hit(card, rect, point).is_some() {
+                return Some(Hit::StartNow(pane.clone()));
+            }
+            if contains(rect, point) {
+                return Some(Hit::Inside);
+            }
+        }
+    }
     for surface in all.iter().rev() {
         if !contains(surface.laid.rect, point) {
             continue;
@@ -427,6 +468,20 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, colors: ChromeColors) {
             colors.accent,
             false,
         );
+    }
+    for (pane, place) in &app.waiting.placed {
+        if let (Some(rect), Some((_, queue))) = (place.next, app.waiting_queue(pane))
+            && let Some(card) = &queue.next
+        {
+            let bg = app
+                .views
+                .iter()
+                .find(|v| v.pane == *pane)
+                .and_then(|v| app.rt.screen(&v.session))
+                .map(|(s, _)| chrome::rgb(s.background));
+            let colors = bg.map_or(colors, |bg| colors.on_card(bg));
+            next_card::draw(scene, rect, card, point, colors);
+        }
     }
     for surface in surfaces(app) {
         let screen_bg = app
