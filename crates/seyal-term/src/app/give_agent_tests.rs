@@ -320,3 +320,19 @@ fn the_right_click_menu_of_the_terminal_offers_give_to_agent_beside_copy() {
     let copy = actions.iter().position(|a| *a == CopySelection).unwrap();
     assert_eq!(actions[copy + 1], GiveToAgent);
 }
+
+#[test]
+fn a_message_that_was_not_sent_is_erased_only_when_all_of_it_reached_an_agent_that_was_there() {
+    let whole = give();
+    assert!(whole_kept(&whole, Timing::Now));
+    assert!(whole_kept(&whole, Timing::Working));
+    // A new agent is given its prompt later: nothing was typed yet.
+    assert!(!whole_kept(&whole, Timing::New));
+    // A long message is cut to fit the card: the rest is not sent, so the message stays.
+    let long = Give {
+        chosen: prepare(&"word ".repeat(1000)),
+        ..give()
+    };
+    assert!(long.chosen.cut > 0);
+    assert!(!whole_kept(&long, Timing::Now));
+}

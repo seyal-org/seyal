@@ -926,6 +926,7 @@ impl Runtime {
     /// Drops everything core keeps about a closed agent, with the slots of its record.
     pub(crate) fn x_forget(&self, name: &str, session: &str) {
         self.clear_hook_join(name, session);
+        let mut moved = false;
         let (report, control) = {
             let agents = self.agents.locked();
             // A name may already belong to a replacement. Its `Per` and `observed` values
@@ -950,12 +951,18 @@ impl Runtime {
             // Handed to the list of unsent messages while the lock is still held, so an erase
             // cannot run between the two and miss them.
             if let Some(mut gone) = g.per.remove(name) {
-                self.retire_queue(name, session, std::mem::take(&mut gone.team().queue));
+                let rows = std::mem::take(&mut gone.team().queue);
+                moved = !rows.is_empty();
+                self.retire_queue(name, session, rows);
             }
             drop(g);
             (report, control)
         };
         self.persist_waiting();
+        // Its waiting messages are unsent now: a window shows them at once.
+        if moved {
+            self.emit("agent.queue_changed", json!({"agent": name}));
+        }
         if let Some(path) = report {
             let _ = std::fs::remove_file(path);
         }

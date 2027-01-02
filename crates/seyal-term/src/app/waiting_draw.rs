@@ -493,7 +493,12 @@ fn draw_surface(app: &App, scene: &mut UiScene, s: &Surface, colors: ChromeColor
             colors.muted,
             false,
         );
-        chrome::label(scene, row.text, &msg.text, SIZE, colors.text, false);
+        let said = if msg.maybe_sent {
+            format!("May have been sent: {}", msg.text)
+        } else {
+            msg.text.clone()
+        };
+        chrome::label(scene, row.text, &said, SIZE, colors.text, false);
         for (i, button) in Button::ALL.iter().enumerate() {
             let rect = row.buttons[i];
             let off = *button == Button::SendNow && refuses;

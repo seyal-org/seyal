@@ -36,6 +36,11 @@ pub(super) fn shown(app: &App) -> Option<Shown> {
     for (i, msg) in content.items.iter().take(MOST).enumerate() {
         let n = i + 1;
         let said = panels::plain(&msg.text, 200);
+        let said = if msg.maybe_sent {
+            format!("may have been sent. {said}")
+        } else {
+            said
+        };
         for (b, button) in Button::ALL.iter().enumerate() {
             let label = match button {
                 Button::Edit if msg.unsent => format!("Edit message {n}, not sent: {said}"),
