@@ -444,7 +444,9 @@ fn draw_list(app: &App, scene: &mut UiScene, layout: &Layout, colors: ChromeColo
             .last_runs
             .get(&item.name)
             .and_then(|at| model::last_run_words(now_ms(), *at, model::zone_now(*at)));
-        let hint = if item.needs_review {
+        let hint = if state.is_starting(item) {
+            "Starting\u{2026}".to_owned()
+        } else if item.needs_review {
             String::new()
         } else {
             last.or_else(|| {
@@ -471,7 +473,7 @@ fn draw_list(app: &App, scene: &mut UiScene, layout: &Layout, colors: ChromeColo
             },
             colors,
         );
-        if item.needs_review {
+        if item.needs_review && !state.is_starting(item) {
             let text = "New, look first";
             let w = kit::text_width(text, 12.0) + 4.0;
             words(

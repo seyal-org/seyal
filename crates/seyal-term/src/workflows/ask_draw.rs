@@ -23,7 +23,7 @@ const BLOCK: f32 = LABEL + kit::FIELD_HEIGHT + 10.0;
 const STEP: f32 = 22.0;
 const FOOT: f32 = 56.0;
 /// How wide one character of the commands is drawn, in points at 13 pt.
-const CELL: f32 = 8.6;
+const CELL: f32 = 7.8;
 /// The most lines of the commands the box shows at once; more scroll.
 const MOST_LINES: usize = 12;
 /// Most choices a tray of segments holds; more are stepped through.
@@ -82,7 +82,8 @@ impl Layout {
         let inner_w = (w - 2.0 * PAD).max(0.0);
         // A character of the commands is about this wide (the terminal's face is a little
         // narrower); a line is cut at the width the box has, so no character is ever hidden.
-        let cols = (((inner_w - 54.0) / CELL).floor().max(8.0)) as usize;
+        // The cells of the terminal's face the box holds; a wide character takes two.
+        let cols = (((inner_w - 54.0 - 2.0) / CELL).floor().max(12.0)) as usize;
         let shown_lines = super::lines::display(form.commands_now(), cols).len();
         let said = match (&form.wrong, form.sentence()) {
             (Some((None, wrong)), _) => Some(wrong.clone()),

@@ -370,6 +370,7 @@ mod window {
         open(&mut app);
         let id = cx::requests::next();
         app.workflows.pending = Some((id, list::Op::Run(0)));
+        app.workflows.starting_row = Some(("word".into(), None));
         let mut reply = json!({"error":{"code":"denied","message":"not allowed here"}});
         cx::requests::attach(&mut reply, &cx::requests::tag(list::OWNER, id));
         assert!(app.workflows_answered("workflow.run", &reply));

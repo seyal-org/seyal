@@ -101,7 +101,7 @@ fn the_button_and_the_sentence_say_what_will_happen_on_a_protected_place() {
     assert_eq!(f.run_label(), "Run");
     f.needs_review = true;
     assert_eq!(f.run_label(), "Read to the end first");
-    f.read_end = true;
+    f.seen = vec![true; f.display().len()];
     assert_eq!(f.run_label(), "Run After Reading");
     f.needs_review = false;
     f.protected = vec!["orders-db".into()];
@@ -711,5 +711,238 @@ mod review {
         assert!(item.pinned, "{:?}", app.workflows.message);
         assert!(!item.needs_review, "a pin is not a change to look at");
         crate::test_support::remove_own(dir).unwrap();
+    }
+
+    fn random_commands(seed: &mut u64, count: usize) -> Vec<String> {
+        let pieces: [&str; 16] = [
+            "a",
+            "echo ",
+            " ",
+            "   ",
+            "\u{6f22}",
+            "\u{1f600}",
+            "e\u{301}",
+            "\u{202e}",
+            "\u{200b}",
+            "\n",
+            "\t",
+            "\u{a0}",
+            "\u{1100}",
+            "\u{7}",
+            "\u{b7}",
+            "<U+41>",
+        ];
+        (0..count)
+            .map(|n| {
+                let mut command = String::new();
+                for _ in 0..(n * 7 % 50 + 1) {
+                    *seed ^= *seed << 13;
+                    *seed ^= *seed >> 7;
+                    *seed ^= *seed << 17;
+                    command.push_str(pieces[(*seed % pieces.len() as u64) as usize]);
+                }
+                command
+            })
+            .collect()
+    }
+
+    /// What is drawn is what runs: the box's lines, drawn at every scroll, come back as the
+    /// commands, and none is wider than the box.
+    #[test]
+    fn random_mixes_of_wide_narrow_combining_and_hidden_characters_are_drawn_whole() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        for round in 0..12 {
+            let commands = random_commands(&mut seed, 3 + round % 5);
+            let mut body = json!({
+                "name": "Mixed", "revision": "r", "needs_review": true,
+                "steps": commands.iter().map(|c| json!({"line": 1, "command": c})).collect::<Vec<_>>(),
+            });
+            body["prompts"] = json!([]);
+            for (w, h) in [(1280.0, 760.0), (760.0, 520.0), (480.0, 400.0)] {
+                let (mut app, _) = app_with_real_tabs(1);
+                let mut form = Form::read(json!({"id": "x"}), true, String::new(), &body);
+                form.commands = Some(commands.clone());
+                app.workflows.form = Some(form);
+                app.overlay = Overlay::Workflows;
+                let layout = Layout::new(w, h, app.workflows.form.as_ref().unwrap(), None).unwrap();
+                app.workflows.form.as_mut().unwrap().cols = layout.cols;
+                let lines = app.workflows.form.as_ref().unwrap().display();
+                let mut drawn: Vec<Option<String>> = vec![None; lines.len()];
+                for at in 0..lines.len() {
+                    app.workflows.form.as_mut().unwrap().scroll = at;
+                    let mut scene = crate::app::gpu::UiScene::default();
+                    app.workflows_draw(&mut scene, w, h);
+                    let all = scene.texts();
+                    let mono: Vec<_> = all.iter().filter(|t| t.mono).collect();
+                    for (i, text) in mono.iter().enumerate() {
+                        let idx = at.min(lines.len().saturating_sub(layout.lines)) + i;
+                        assert!(
+                            crate::app::workflows::lines::width(&text.text) as f32 * 7.8
+                                <= text.rect[2],
+                            "{:?} does not fit {} at {w}x{h}",
+                            text.text,
+                            text.rect[2]
+                        );
+                        if idx < drawn.len() {
+                            drawn[idx] = Some(text.text.clone());
+                        }
+                    }
+                }
+                assert!(
+                    drawn.iter().all(Option::is_some),
+                    "a line was never drawn at {w}x{h}"
+                );
+                let shown: Vec<crate::app::workflows::lines::Line> = lines
+                    .iter()
+                    .zip(&drawn)
+                    .map(|(l, d)| crate::app::workflows::lines::Line {
+                        step: l.step,
+                        first: l.first,
+                        text: d.clone().unwrap(),
+                    })
+                    .collect();
+                for (step, command) in commands.iter().enumerate() {
+                    assert_eq!(
+                        crate::app::workflows::lines::decode(&shown, step),
+                        command.replace("\r\n", "\n").replace('\r', "\n"),
+                        "step {step} at {w}x{h}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn one_big_turn_of_the_wheel_cannot_pass_lines_nobody_saw() {
+        let mut source = String::from("name = 'Look'\nplace = 'project'\n");
+        for i in 0..60 {
+            source.push_str(&format!("[[steps]]\ncommand = 'echo step{i}x'\n"));
+        }
+        let (mut app, dir) = project_card("rev2-wheel", &source);
+        app.workflows_form_scroll(500);
+        assert_eq!(
+            app.workflows.form.as_ref().unwrap().run_label(),
+            "Read to the end first"
+        );
+        // A box at a time, it does get to the end, and only then.
+        for _ in 0..30 {
+            let page = app.workflows_form_page_for_test();
+            app.workflows_form_scroll(page);
+        }
+        assert_eq!(
+            app.workflows.form.as_ref().unwrap().run_label(),
+            "Run After Reading"
+        );
+        crate::test_support::remove_own(dir).unwrap();
+    }
+
+    #[test]
+    fn reopening_the_list_while_a_run_is_on_its_way_cannot_start_it_twice() {
+        let (mut app, _) = app_with_real_tabs(1);
+        app.rt
+            .call(
+                "workflow.save",
+                json!({"id": "now", "source": "name = 'Now'\nplace = 'mac'\n[[steps]]\ncommand = 'sleep 1'\n"}),
+            )
+            .unwrap();
+        app.open_workflows(None);
+        // Core has the run; its answer has not come back.
+        let mut reply = app
+            .rt
+            .call("workflow.run", json!({"id": "now", "own_pane": true}))
+            .unwrap();
+        let id = cx::requests::next();
+        app.workflows.pending = Some((id, Op::Run(0)));
+        app.workflows.pending_at = Some(std::time::Instant::now());
+        app.workflows.starting_row = Some(("now".into(), None));
+        app.workflows_activate(0);
+        assert_eq!(runs(&app), 1);
+        assert!(app.workflows_key(&WinitKey::Named(NamedKey::Escape), None));
+        app.set_overlay(Overlay::None);
+        app.popover_transition = None;
+        app.open_workflows(None);
+        assert!(app.workflows.starting(), "the run belongs to the window");
+        // The row says so, and Return does nothing.
+        let mut scene = crate::app::gpu::UiScene::default();
+        app.workflows_draw(&mut scene, 1280.0, 760.0);
+        assert!(scene.texts().iter().any(|t| t.text == "Starting\u{2026}"));
+        app.workflows_activate(0);
+        assert_eq!(runs(&app), 1, "no second run");
+        // The answer comes, whichever list is up.
+        cx::requests::attach(
+            &mut reply,
+            &cx::requests::tag(super::super::list::OWNER, id),
+        );
+        assert!(app.workflows_answered("workflow.run", &reply));
+        assert!(app.workflows.pending.is_none());
+        assert_eq!(runs(&app), 1);
+    }
+
+    #[test]
+    fn a_run_nobody_heard_of_for_too_long_is_said_to_be_unknown_not_freed_silently() {
+        let (mut app, _) = app_with_real_tabs(1);
+        app.rt
+            .call(
+                "workflow.save",
+                json!({"id": "now", "source": "name = 'Now'\nplace = 'mac'\n[[steps]]\ncommand = 'true'\n"}),
+            )
+            .unwrap();
+        app.open_workflows(None);
+        app.workflows.pending = Some((cx::requests::next(), Op::Run(0)));
+        app.workflows.pending_at = Some(std::time::Instant::now());
+        app.workflows.starting_row = Some(("now".into(), None));
+        app.workflows.lost_after = Some(std::time::Duration::ZERO);
+        app.workflows_activate(0);
+        let notice = app.notices.latest().expect("a notice").text.clone();
+        assert!(notice.contains("does not know whether"), "{notice}");
+        assert!(notice.contains("panes that are running"), "{notice}");
+        assert!(app.workflows.pending.is_none());
+        assert_eq!(runs(&app), 0, "and nothing was started by saying so");
+    }
+
+    #[test]
+    fn a_mac_file_that_changes_under_the_card_is_read_again_after_the_conflict() {
+        let (mut app, _) = app_with_real_tabs(1);
+        let source = |c: &str| {
+            format!(
+                "name = 'Say'\nplace = 'mac'\n[[prompts]]\nname = 'w'\nkind = 'text'\n[[steps]]\ncommand = '{c} {{{{w}}}}'\n"
+            )
+        };
+        let saved = app
+            .rt
+            .call(
+                "workflow.save",
+                json!({"id": "say", "source": source("printf one")}),
+            )
+            .unwrap();
+        app.open_workflows(None);
+        app.workflows_activate(0);
+        app.workflows_form_text("x");
+        app.rt
+            .call(
+                "workflow.save",
+                json!({"id": "say", "source": source("printf two"), "revision": saved["revision"]}),
+            )
+            .unwrap();
+        // Return: Core refuses the old revision; the card reads the file again and says so.
+        app.workflows_form_run(false);
+        let form = app.workflows.form.as_ref().expect("still the card");
+        assert!(form.changed, "{:?}", form.wrong);
+        assert_eq!(form.template, vec!["printf two {{w}}".to_owned()]);
+        assert_eq!(runs(&app), 0);
+        // One press reads it, the next runs what was read.
+        app.workflows_form_run(false);
+        assert_eq!(runs(&app), 0);
+        app.workflows_form_run(false);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while runs(&app) == 0 && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(
+            runs(&app),
+            1,
+            "{:?}",
+            app.workflows.form.as_ref().map(|f| f.wrong.clone())
+        );
     }
 }

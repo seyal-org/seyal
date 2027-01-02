@@ -138,8 +138,8 @@ pub(in crate::app) struct Form {
     /// The first line of the commands that shows, and how wide a line is (set by the layout).
     pub(super) scroll: usize,
     pub(super) cols: usize,
-    /// The end of the commands has been on screen, for these commands.
-    pub(super) read_end: bool,
+    /// Which lines of the commands have been on screen, for these commands.
+    pub(super) seen: Vec<bool>,
     read_key: Option<u64>,
     /// After a look at the file: send the run (`Some(false)`) or Type It (`Some(true)`).
     pub(super) then: Option<bool>,
@@ -213,7 +213,7 @@ impl Form {
             starting: false,
             scroll: 0,
             cols: 80,
-            read_end: false,
+            seen: Vec::new(),
             read_key: None,
             then: None,
             changed: false,
@@ -316,23 +316,32 @@ impl Form {
         let key = self.commands_key();
         if self.read_key != Some(key) {
             self.read_key = Some(key);
-            self.read_end = false;
+            self.seen.clear();
             self.scroll = 0;
         }
     }
 
-    /// `visible` lines show from `scroll`: the end is on screen when they reach the last.
+    /// `visible` lines show from `scroll`: they are remembered as seen. A line counts only when
+    /// it is on screen whole (the wrap keeps every line inside the box).
     pub(super) fn looked(&mut self, visible: usize) {
         let total = self.display().len();
+        if self.seen.len() != total {
+            self.seen = vec![false; total];
+        }
         self.scroll = self.scroll.min(total.saturating_sub(visible));
-        if self.scroll + visible >= total {
-            self.read_end = true;
+        for line in self.seen.iter_mut().skip(self.scroll).take(visible) {
+            *line = true;
         }
     }
 
-    /// Run may go: nothing has to be read, or it has been read to the end.
+    /// Every line of the commands has been on screen.
+    pub(super) fn read_end(&self) -> bool {
+        !self.seen.is_empty() && self.seen.iter().all(|s| *s)
+    }
+
+    /// Run may go: nothing has to be read, or every line has been read.
     pub(super) fn readable(&self) -> bool {
-        !self.must_read() || (self.read_end && !self.changed)
+        !self.must_read() || (self.read_end() && !self.changed)
     }
 
     /// What the button that runs it says will happen.
@@ -515,7 +524,7 @@ impl App {
 
     /// Return on the card, or its Run button; `type_only` is Type It, Do Not Run.
     pub(in crate::app) fn workflows_form_run(&mut self, type_only: bool) {
-        if self.workflows.starting() {
+        if self.workflows_check_lost() || self.workflows.starting() {
             return;
         }
         let checking = matches!(self.workflows.pending, Some((_, Op::Check)));

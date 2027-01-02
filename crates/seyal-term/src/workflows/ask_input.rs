@@ -234,6 +234,8 @@ impl App {
                 form.cols = layout.cols;
                 form.commands_moved();
             }
+            // At most one box at a time, so no line is passed without having been on screen.
+            let by = by.clamp(-(layout.lines as isize), layout.lines as isize);
             let most = layout.total.saturating_sub(layout.lines) as isize;
             form.scroll = (form.scroll as isize + by).clamp(0, most) as usize;
             // The person moved: a file that changed has been looked at.

@@ -676,3 +676,48 @@ fn pinning_a_workflow_changes_neither_its_revision_nor_its_trust_nor_its_last_an
         .unwrap();
     assert_ne!(changed["revision"], saved["revision"]);
 }
+
+/// What counts as "the same file" for trust and for the last answers: everything parsed but the
+/// real top-level yes-or-no `pinned`.
+#[test]
+fn a_pinned_line_is_only_a_pin_when_it_is_a_top_level_yes_or_no() {
+    use super::{model::parse, trust::Trust};
+    let q = "\"\"\"";
+    let id = |source: &str| Trust::identity(&parse(source).unwrap(), "p");
+    let base = "name = 'Look'\nplace = 'project'\n[[steps]]\ncommand = 'true'\n";
+    let pinned =
+        "name = 'Look'\nplace = 'project'\npinned = true # mine\n[[steps]]\ncommand = 'true'\n";
+    let quoted =
+        "name = 'Look'\nplace = 'project'\n\"pinned\" = false\n[[steps]]\ncommand = 'true'\n";
+    assert_eq!(id(base), id(pinned), "a pin is not a change");
+    assert_eq!(id(base), id(quoted));
+    // A `pinned` that is text inside a string is part of the file.
+    let inside = |line: &str| {
+        format!(
+            "name = 'Look'\nplace = 'project'\nx = {q}\n{line}{q}\n[[steps]]\ncommand = 'true'\n"
+        )
+    };
+    assert_ne!(id(&inside("")), id(&inside("pinned = 1\n")));
+    // One that opens a string changes how the rest reads, and the revision with it.
+    let tail = |open: &str| {
+        format!(
+            "name = 'Look'\nplace = 'project'\nx = {q}\n{open}key = 'cmd+1'\ny = {q}\n{q}\n[[prompts]]\nname = 'token'\nkind = 'secret'\n[[steps]]\ncommand = 'true {{{{token}}}}'\n"
+        )
+    };
+    if let (Ok(a), Ok(b)) = (parse(&tail("")), parse(&tail(&format!("pinned = {q}\n")))) {
+        assert_ne!(Trust::identity(&a, "p"), Trust::identity(&b, "p"));
+    }
+    // A prompt that turns from secret to text is a different file.
+    let prompt = |kind: &str| {
+        format!(
+            "name = 'Look'\nplace = 'project'\n[[prompts]]\nname = 'token'\nkind = '{kind}'\n[[steps]]\ncommand = 'true {{{{token}}}}'\n"
+        )
+    };
+    assert_ne!(id(&prompt("secret")), id(&prompt("text")));
+    // A `pinned` that is not a yes or no is no workflow at all.
+    for bad in ["pinned = 'yes'\n", "pinned = 3\n"] {
+        let source =
+            format!("name = 'Look'\nplace = 'project'\n{bad}[[steps]]\ncommand = 'true'\n");
+        assert!(parse(&source).is_err(), "{bad}");
+    }
+}

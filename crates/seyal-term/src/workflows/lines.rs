@@ -18,7 +18,8 @@ const SPACE: char = '\u{b7}';
 
 /// Whether `c` is drawn as itself: printable, not a space, not one of the marks above.
 fn plain(c: char) -> bool {
-    !c.is_control() && !c.is_whitespace() && !format_like(c)
+    // The marks themselves are named too, so a mark in a command cannot pass for a space run.
+    !c.is_control() && !c.is_whitespace() && !format_like(c) && !matches!(c, BREAK | TAB | SPACE)
 }
 
 /// Characters that take no room, or change the order or the look of what is around them.
@@ -44,7 +45,10 @@ pub(super) fn visible(line: &str) -> String {
             i += run;
             continue;
         }
-        if c == '\t' {
+        if c == '<' && chars[i + 1..].starts_with(&['U', '+']) {
+            // What looks like a mark is named, so no text can pass for one.
+            out.push_str("<U+003C>");
+        } else if c == '\t' {
             out.push(TAB);
         } else if plain(c) {
             out.push(c);
@@ -56,12 +60,35 @@ pub(super) fn visible(line: &str) -> String {
     out
 }
 
-/// `text` cut into pieces of at most `cols` characters, never inside a `<U+XXXX>` mark.
-fn wrap(text: &str, cols: usize) -> Vec<String> {
-    let cols = cols.max(8);
+/// How many cells of the terminal's face `c` takes: none for a mark that joins the one before,
+/// two for anything that may be drawn wide (it is never counted narrower than it is), else one.
+pub(super) fn cells(c: char) -> usize {
+    match c {
+        '\u{300}'..='\u{36f}'
+        | '\u{483}'..='\u{489}'
+        | '\u{591}'..='\u{5bd}'
+        | '\u{1ab0}'..='\u{1aff}'
+        | '\u{1dc0}'..='\u{1dff}'
+        | '\u{200c}'..='\u{200d}'
+        | '\u{20d0}'..='\u{20ff}'
+        | '\u{fe00}'..='\u{fe0f}'
+        | '\u{fe20}'..='\u{fe2f}' => 0,
+        c if c >= '\u{1100}' => 2,
+        _ => 1,
+    }
+}
+
+/// How many cells `text` takes.
+pub(super) fn width(text: &str) -> usize {
+    text.chars().map(cells).sum()
+}
+
+/// `text` cut into pieces of at most `limit` cells, never inside a `<U+XXXX>` mark.
+fn wrap(text: &str, limit: usize) -> Vec<String> {
+    let limit = limit.max(12);
     let mut out = Vec::new();
     let mut current = String::new();
-    let mut width = 0;
+    let mut used = 0;
     let mut rest = text;
     while !rest.is_empty() {
         let token_len = if rest.starts_with("<U+")
@@ -73,13 +100,13 @@ fn wrap(text: &str, cols: usize) -> Vec<String> {
             rest.chars().next().map_or(0, char::len_utf8)
         };
         let token = &rest[..token_len];
-        let w = token.chars().count();
-        if width + w > cols && width > 0 {
+        let w = width(token);
+        if used + w > limit && used > 0 {
             out.push(std::mem::take(&mut current));
-            width = 0;
+            used = 0;
         }
         current.push_str(token);
-        width += w;
+        used += w;
         rest = &rest[token_len..];
     }
     if !current.is_empty() || out.is_empty() {
@@ -88,7 +115,7 @@ fn wrap(text: &str, cols: usize) -> Vec<String> {
     out
 }
 
-/// Every line of every command, as it is drawn: `cols` characters wide.
+/// Every line of every command, as it is drawn: at most `cols` cells wide.
 pub(super) fn display(commands: &[String], cols: usize) -> Vec<Line> {
     let mut lines = Vec::new();
     for (step, command) in commands.iter().enumerate() {
@@ -112,6 +139,37 @@ pub(super) fn display(commands: &[String], cols: usize) -> Vec<Line> {
         }
     }
     lines
+}
+
+/// The command a run of lines stands for: every mark taken back to the character it shows.
+#[cfg(test)]
+pub(super) fn decode(lines: &[Line], step: usize) -> String {
+    let text: String = lines
+        .iter()
+        .filter(|l| l.step == step)
+        .map(|l| l.text.as_str())
+        .collect();
+    let mut out = String::new();
+    let mut rest = text.as_str();
+    while let Some(c) = rest.chars().next() {
+        if rest.starts_with("<U+")
+            && let Some(end) = rest.find('>')
+            && let Ok(code) = u32::from_str_radix(&rest[3..end], 16)
+            && let Some(ch) = char::from_u32(code)
+        {
+            out.push(ch);
+            rest = &rest[end + 1..];
+            continue;
+        }
+        out.push(match c {
+            '\u{21b5}' => '\n',
+            '\u{2192}' => '\t',
+            '\u{b7}' => ' ',
+            other => other,
+        });
+        rest = &rest[c.len_utf8()..];
+    }
+    out
 }
 
 #[cfg(test)]
@@ -138,7 +196,7 @@ mod tests {
         assert!(joined.contains("touch TAIL"));
         assert_eq!(joined.matches('\u{b7}').count(), 201);
         assert!(lines.len() > 3);
-        assert!(lines.iter().all(|l| l.text.chars().count() <= 60 + 10));
+        assert!(lines.iter().all(|l| width(&l.text) <= 60));
     }
 
     #[test]
@@ -166,5 +224,45 @@ mod tests {
         assert_eq!(lines.len(), 40);
         assert_eq!(lines.iter().filter(|l| l.first).count(), 40);
         assert_eq!(display(&[String::new()], 80).len(), 1);
+    }
+
+    /// Whatever a command holds, its lines come back as that command, and none is wider than the
+    /// box: what is drawn is what runs.
+    #[test]
+    fn random_commands_come_back_whole_and_fit() {
+        let pieces: [&str; 14] = [
+            "a",
+            "echo ",
+            " ",
+            "  ",
+            "\u{6f22}",
+            "\u{1f600}",
+            "e\u{301}",
+            "\u{202e}",
+            "\u{200b}",
+            "\n",
+            "\t",
+            "\u{a0}",
+            "\u{1100}",
+            "\u{7}",
+        ];
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        for round in 0..300 {
+            let mut command = String::new();
+            for _ in 0..(round % 40 + 1) {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                command.push_str(pieces[(seed % pieces.len() as u64) as usize]);
+            }
+            for cols in [12, 20, 37, 80] {
+                let lines = display(std::slice::from_ref(&command), cols);
+                assert!(
+                    lines.iter().all(|l| width(&l.text) <= cols),
+                    "{command:?} at {cols}"
+                );
+                assert_eq!(decode(&lines, 0), command, "{command:?} at {cols}");
+            }
+        }
     }
 }

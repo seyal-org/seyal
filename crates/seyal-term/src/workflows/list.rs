@@ -1,7 +1,10 @@
 //! The list's state and what it asks Core: the list, the last runs, a run, a pin, a delete.
 
 use super::{ask, model::Item, row_menu::Choice, *};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
+
+/// How long a run may be on its way without an answer before the window says it does not know.
+const LOST_AFTER: Duration = Duration::from_secs(30);
 
 /// The owner tag on every request of the list (`cx::requests`).
 pub(super) const OWNER: &str = "workflows";
@@ -60,6 +63,12 @@ pub(in crate::app) struct State {
     /// The revision that brings back the workflow just deleted.
     pub(super) undo: Option<(u64, String)>,
     pub(super) pending: Option<(u64, Op)>,
+    /// When the request that is pending was sent (a run that Core has not answered).
+    pub(super) pending_at: Option<Instant>,
+    /// The workflow a run on its way is for: its row says so, and it is not run again.
+    pub(super) starting_row: Option<(String, Option<String>)>,
+    /// How long a run may be on its way before the window stops saying so (a test sets it).
+    pub(super) lost_after: Option<Duration>,
     /// When each workflow last ran, by name, in milliseconds.
     pub(super) last_runs: BTreeMap<String, u64>,
     /// The folder the list was asked for, and whether that ask was refused.
@@ -76,7 +85,27 @@ pub(in crate::app) struct State {
 impl State {
     /// A run is on its way to Core: nothing else is sent, edits wait, and its answer is kept.
     pub(super) fn starting(&self) -> bool {
+        self.run_pending() && !self.lost()
+    }
+
+    fn run_pending(&self) -> bool {
         matches!(self.pending, Some((_, Op::Run(_) | Op::FormRun)))
+    }
+
+    /// A run was sent and Core has not answered for too long: the window cannot tell whether it
+    /// started.
+    pub(super) fn lost(&self) -> bool {
+        self.run_pending()
+            && self
+                .pending_at
+                .is_some_and(|at| at.elapsed() >= self.lost_after.unwrap_or(LOST_AFTER))
+    }
+
+    /// Whether `item` is the workflow a run is on its way for.
+    pub(super) fn is_starting(&self, item: &Item) -> bool {
+        self.starting_row
+            .as_ref()
+            .is_some_and(|(id, project)| *id == item.id && *project == item.project)
     }
 
     pub(super) fn busy(&self) -> bool {
@@ -146,6 +175,17 @@ impl App {
             self.popover_transition = None;
         }
         let context = self.form_context();
+        // A run on its way belongs to the window, not to the list: it is carried over, so that
+        // closing and opening the list again cannot start the same run a second time.
+        self.workflows_check_lost();
+        let carried = self.workflows.starting().then(|| {
+            (
+                self.workflows.pending.take(),
+                self.workflows.pending_at,
+                self.workflows.starting_row.take(),
+                self.workflows.lost_after,
+            )
+        });
         self.workflows = State {
             project: context.cwd.clone(),
             cwd: context.cwd,
@@ -153,6 +193,12 @@ impl App {
             anchor,
             ..State::default()
         };
+        if let Some((pending, at, row, lost_after)) = carried {
+            self.workflows.pending = pending;
+            self.workflows.pending_at = at;
+            self.workflows.starting_row = row;
+            self.workflows.lost_after = lost_after;
+        }
         self.set_overlay(Overlay::Workflows);
         self.workflows_runs_read();
         self.workflows_list();
@@ -165,7 +211,7 @@ impl App {
         }
         // A run on its way keeps its request: its answer says, in a notice, that it started.
         if !self.workflows.starting() {
-            self.workflows.pending = None;
+            self.workflows_pending_done();
         }
         self.workflows.menu = None;
         self.force_dirty = true;
@@ -183,6 +229,22 @@ impl App {
             return;
         }
         let id = cx::requests::next();
+        if matches!(op, Op::Run(_) | Op::FormRun) {
+            self.workflows.pending_at = Some(Instant::now());
+            self.workflows.starting_row = match &op {
+                Op::Run(index) => self
+                    .workflows
+                    .items
+                    .get(*index)
+                    .map(|i| (i.id.clone(), i.project.clone())),
+                _ => self.workflows.form.as_ref().map(|f| {
+                    (
+                        f.selector["id"].as_str().unwrap_or("").to_owned(),
+                        f.selector["project"].as_str().map(str::to_owned),
+                    )
+                }),
+            };
+        }
         self.workflows.pending = Some((id, op));
         self.force_dirty = true;
         self.launch_asked(action.into(), params, cx::requests::tag(OWNER, id));
@@ -210,10 +272,17 @@ impl App {
 
     /// Return or a click on a row.
     pub(in crate::app) fn workflows_activate(&mut self, index: usize) {
+        if self.workflows_check_lost() {
+            // Said: it is not known whether the last one started, so this press starts nothing.
+            return;
+        }
         let Some(item) = self.workflows.items.get(index) else {
             return;
         };
         if self.workflows.busy() {
+            if self.workflows.starting() {
+                self.workflows.message = Some("A run is on its way.".into());
+            }
             return;
         }
         self.workflows.message = None;
@@ -312,19 +381,30 @@ impl App {
         // A list that is fading out is gone: what it waited for is told in a notice.
         let live = self.overlay == Overlay::Workflows
             && !matches!(self.popover_transition, Some((_, false)));
+        let op = match op {
+            // The list may have been read again since: the row is found by what it is.
+            Op::Run(_) => Op::Run(
+                self.workflows
+                    .items
+                    .iter()
+                    .position(|i| self.workflows.is_starting(i))
+                    .unwrap_or(usize::MAX),
+            ),
+            other => other,
+        };
         let body = cx::requests::body(reply);
         // The card was put away while the run was on its way: a notice says how it went.
-        let unseen = matches!(op, Op::Run(_)) && !live
+        let unseen = matches!(op, Op::Run(at) if !live || at == usize::MAX)
             || matches!(op, Op::FormRun) && (!live || self.workflows.form.is_none());
         if unseen {
-            self.workflows.pending = None;
+            self.workflows_pending_done();
             self.workflows_run_unseen(body);
             return true;
         }
         if !live {
             return true;
         }
-        self.workflows.pending = None;
+        self.workflows_pending_done();
         self.force_dirty = true;
         if let Some(error) = body["error"]["message"].as_str() {
             let error = text_safe::clean(error);
@@ -335,6 +415,15 @@ impl App {
                 }
                 Op::List => self.workflows.phase = Phase::Failed(error),
                 Op::Check => self.workflows_form_failed(error, true),
+                Op::FormRun if body["error"]["code"] == "conflict" => {
+                    // The file changed since the card read it: read it again, and say so.
+                    self.workflows_form_failed(error, false);
+                    if let Some(form) = &mut self.workflows.form {
+                        form.wrong = None;
+                        form.fresh = false;
+                    }
+                    self.workflows_check();
+                }
                 Op::FormRun => self.workflows_form_failed(error, false),
                 _ => self.workflows.message = Some(error),
             }
@@ -363,6 +452,47 @@ impl App {
             }
         }
         let _ = name;
+        true
+    }
+
+    /// The request that was pending has its answer: nothing waits any more.
+    fn workflows_pending_done(&mut self) {
+        self.workflows.pending = None;
+        self.workflows.pending_at = None;
+        self.workflows.starting_row = None;
+    }
+
+    /// A run that was sent long ago and has no answer: the window does not know whether it
+    /// started, says so, and points to the panes that run, instead of silently letting it go.
+    pub(in crate::app) fn workflows_check_lost(&mut self) -> bool {
+        if !self.workflows.lost() {
+            return false;
+        }
+        let name = self
+            .workflows
+            .starting_row
+            .as_ref()
+            .and_then(|(id, project)| {
+                self.workflows
+                    .items
+                    .iter()
+                    .find(|i| i.id == *id && i.project == *project)
+                    .map(|i| i.name.clone())
+            })
+            .unwrap_or_else(|| "The workflow".to_owned());
+        self.workflows_pending_done();
+        let text = format!(
+            "Seyal does not know whether \u{201c}{}\u{201d} started. Look at the panes that are running before you run it again.",
+            text_safe::clean(&name)
+        );
+        self.notices.push(
+            crate::app::notices::Level::Error,
+            &text,
+            None,
+            Instant::now(),
+        );
+        self.workflows.message = Some(text);
+        self.force_dirty = true;
         true
     }
 

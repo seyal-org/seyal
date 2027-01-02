@@ -11,24 +11,23 @@ pub(crate) enum TrustDecision {
     AskProduction,
     Ready,
 }
-/// The source without its top-level `pinned` line: pinning a workflow is not a change of what it
-/// runs, so it neither asks for a new look at a project file nor forgets the last answers.
-fn without_pin(source: &str) -> String {
-    let mut in_table = false;
-    let mut out = String::with_capacity(source.len());
-    for line in source.split_inclusive('\n') {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with('[') {
-            in_table = true;
-        }
-        let pin = !in_table
-            && trimmed.starts_with("pinned")
-            && trimmed["pinned".len()..].trim_start().starts_with('=');
-        if !pin {
-            out.push_str(line);
-        }
+/// The file as it was parsed, without its real top-level `pinned` entry: pinning a workflow is
+/// not a change of what it runs, so it neither asks for a new look at a project file nor forgets
+/// the last answers. Nothing is cut from raw text: a `pinned` inside a string or a table, or one
+/// that is not a yes or no, is part of the file like any other field, unknown fields included.
+/// A file that does not parse stays as it is.
+fn canonical(source: &str) -> String {
+    let Ok(document) = toml_edit::Document::parse(source) else {
+        return source.to_owned();
+    };
+    let mut document = document.into_mut();
+    if document
+        .get("pinned")
+        .is_some_and(|item| item.as_bool().is_some())
+    {
+        document.remove("pinned");
     }
-    out
+    document.to_string()
 }
 
 impl Trust {
@@ -41,7 +40,7 @@ impl Trust {
             Place::Mac => b"mac".as_slice(),
             Place::Project => b"project".as_slice(),
         });
-        hash.update(without_pin(workflow.source()).as_bytes());
+        hash.update(canonical(workflow.source()).as_bytes());
         for step in workflow.steps() {
             hash.update((step.command.len() as u64).to_be_bytes());
             hash.update(step.command.as_bytes());
