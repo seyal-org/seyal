@@ -44,12 +44,17 @@ fn qc_config_hosts_list_without_a_connection() {
     for words in [
         "From your SSH config",
         "~/.ssh/config",
-        "These work now. Save them to add groups, labels and forwards.",
         "Save These Hosts\u{2026}",
         "new tab",
     ] {
         assert!(says(&app, words), "{words}");
     }
+    // The note wraps to the card's width, so it is read as its lines together.
+    assert!(
+        drawn(&app).join(" ").contains("These work now."),
+        "{:?}",
+        drawn(&app)
+    );
     assert!(!says(&app, "go"), "Enter opens a new tab on a first run");
     assert!(acts(&app).is_empty(), "listing asks nothing that connects");
     let pane = app.focused.clone();
@@ -1278,10 +1283,7 @@ fn a_long_line_is_kept_whole_and_past_the_limit_says_so_and_runs_nothing() {
     }
     let mut app = typed_in(&line(4097));
     assert_eq!(app.cx.quick.field, line(4097), "kept as it came");
-    assert!(says(
-        &app,
-        "Too long: shorten it to 4096 bytes or less to run or save it."
-    ));
+    assert!(says(&app, "Too long: shorten it to 4096 bytes or less."));
     enter(&mut app, ModifiersState::empty());
     assert!(acts(&app).is_empty());
     assert!(
@@ -1428,13 +1430,17 @@ fn tab_reaches_every_control_of_a_card_with_no_row() {
     // A search that finds nothing has the links under it.
     let mut app = opened_with(hosts(&[host("h1", "db", json!({}))]));
     type_in(&mut app, "zz zz");
-    for want in ["New Host\u{2026}", "Manage Connections", "New Host\u{2026}"] {
+    for want in [
+        "New Connection\u{2026}",
+        "Manage Connections",
+        "New Connection\u{2026}",
+    ] {
         tab(&mut app, false);
         assert_eq!(focused(&app), [want]);
     }
     // Typing takes the keyboard back.
     type_in(&mut app, "z");
-    assert!(focused(&app).iter().all(|f| f != "New Host\u{2026}"));
+    assert!(focused(&app).iter().all(|f| f != "New Connection\u{2026}"));
 }
 
 // ---------------------------------------------------------------- names and lengths

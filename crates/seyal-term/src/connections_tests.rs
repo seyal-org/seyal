@@ -178,33 +178,20 @@ fn after_a_handoff_an_unknown_location_is_never_this_mac() {
     assert!(!chip.historical);
 }
 
-/// The host list's chip and rail tile ask Core for the Connections view at the focused pane's
-/// saved host, and a second press closes it.
+/// The host list's chip and rail tile open the Connections list beside them; a second press
+/// closes it, and so do a screen reader's.
 #[test]
-fn a_press_on_the_chip_opens_connections_at_the_panes_host_and_closes_it_again() {
+fn a_press_on_the_chip_opens_the_list_and_a_second_press_closes_it() {
     let mut app = App::with_runtime(None, super::super::Runtime::new());
     app.viewport_size = (1488, 846);
     app.reduced_motion = true;
-    let id = app.call(
-        "host.add",
-        json!({"label":"alpha","host":"alpha.example","user":"me"}),
-    )["host_id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    app.refresh_hosts();
-    let mut rows = crate::app::panels::pane_rows(&json!({"rows":[
-        {"pane":"p1","title":"t","focused":true,"host":"me@alpha.example"}]}));
-    app.panels.rows.append(&mut rows);
-    app.open_connections_at_focus();
-    assert!(app.connections_front());
-    assert_eq!(app.cx_selected_host().as_deref(), Some(id.as_str()));
-    // Pressing it again goes to the tab there is: the chip does not close it.
-    app.open_connections_at_focus();
-    assert!(app.connections_front() && app.window_tabs.ids().len() == 1);
-    // A screen reader's press on the chip does the same.
+    app.open_connections_list();
+    assert!(app.overlay == Overlay::QuickConnect);
+    assert!(!app.connections_exists(), "it is the list, not the tab");
+    app.open_connections_list();
+    assert!(app.overlay == Overlay::None);
     assert!(app.accessible_chip_click(accesskit::NodeId(A11Y_HOST_CHIP)));
-    assert!(app.connections_front());
+    assert!(app.overlay == Overlay::QuickConnect);
 }
 
 #[test]

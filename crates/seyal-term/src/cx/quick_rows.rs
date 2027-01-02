@@ -63,6 +63,11 @@ pub(in crate::app) enum Target {
     SaveAs(String),
     /// The first row of a lone scope word: make it a pill.
     Offer,
+    /// One open pane of a server, listed under it: Return goes there.
+    Pane {
+        host: String,
+        pane: String,
+    },
     /// Go to the pane of the host whose actions are listed.
     GoPane,
     /// Item of the host's action menu, by its position there.
@@ -167,6 +172,9 @@ pub(in crate::app) struct Row {
     pub buttons_below: bool,
     /// What a screen reader says.
     pub spoken: String,
+    /// Rows listed under this one, in order (a server's open panes). Only data: the list
+    /// flattens them after the row.
+    pub children: Vec<Row>,
 }
 
 impl Row {
@@ -191,6 +199,7 @@ impl Row {
             return_mark: false,
             buttons: Vec::new(),
             buttons_below: false,
+            children: Vec::new(),
         }
     }
 

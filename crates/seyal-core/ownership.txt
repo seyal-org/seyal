@@ -80,6 +80,7 @@ keyactions/broadcast.rs workspace
 # crates/seyal-term/src/app/window_report.rs desktop event loop
 # crates/seyal-term/src/app/window_tabs.rs desktop window tabs
 # crates/seyal-term/src/panel_ctl/run_mismatch.rs desktop agents
+# crates/seyal-term/src/cx/quick_place.rs desktop connections
 # crates/seyal-term/src/app/window_review.rs desktop window tabs
 # crates/seyal-term/src/app/review_tab_tests.rs desktop window tabs
 # crates/seyal-term/src/cx/guard_page_tests.rs desktop window tabs

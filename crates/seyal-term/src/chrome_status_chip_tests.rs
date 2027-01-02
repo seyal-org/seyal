@@ -213,7 +213,10 @@ fn p10_connections_footer_is_named_and_opens_the_existing_view() {
         f64::from(y + h / 2.0) * f64::from(app.scale),
     );
     assert!(app.panel_click_at_pointer());
-    assert!(app.connections_front());
+    assert!(
+        app.overlay == Overlay::QuickConnect,
+        "the row opens the list"
+    );
 }
 
 #[test]

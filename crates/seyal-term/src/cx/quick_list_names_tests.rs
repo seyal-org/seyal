@@ -170,7 +170,7 @@ fn every_link_of_the_card_is_reachable_from_a_selected_row() {
     // A saved host is selected: Shift+Tab goes back onto the links.
     let mut app = opened_with(hosts(&[host("h1", "db", json!({}))]));
     let row = focused(&app);
-    for want in ["Manage Connections", "New Host\u{2026}"] {
+    for want in ["Manage Connections", "New Connection\u{2026}"] {
         tab(&mut app, true);
         assert_eq!(focused(&app), want);
     }
@@ -191,7 +191,7 @@ fn every_link_of_the_card_is_reachable_from_a_selected_row() {
         seen.push(on);
     }
     assert_eq!(seen.len(), 4, "{seen:?}");
-    assert_eq!(seen[2..], ["New Host\u{2026}", "Manage Connections"]);
+    assert_eq!(seen[2..], ["New Connection\u{2026}", "Manage Connections"]);
     // The first run: `Save These Hosts…` too.
     let mut app = opened_with(Stub::default());
     answer(&mut app, IMPORT_DRY_RUN, dry_run());
@@ -202,7 +202,11 @@ fn every_link_of_the_card_is_reachable_from_a_selected_row() {
     }
     assert_eq!(
         seen[..3],
-        [rows::SAVE_THESE, "New Host\u{2026}", "Manage Connections"]
+        [
+            rows::SAVE_THESE,
+            "New Connection\u{2026}",
+            "Manage Connections"
+        ]
     );
     tab(&mut app, true);
     tab(&mut app, true);

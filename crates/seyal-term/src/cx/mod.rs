@@ -95,7 +95,7 @@ pub(super) const RUN_MAX: usize = 4096;
 /// The most a field of such a line takes in; an insert past it is refused whole, so that nothing
 /// is ever cut to fit.
 pub(super) const HOLD_MAX: usize = 16 * RUN_MAX;
-pub(super) const TOO_LONG: &str = "Too long: shorten it to 4096 bytes or less to run or save it.";
+pub(super) const TOO_LONG: &str = "Too long: shorten it to 4096 bytes or less.";
 /// An insert a field with a limit of its own refused.
 const HOLD_LENGTH: &str = "This field takes at most 65,536 bytes. Nothing was added.";
 pub(super) const NOT_ADDED: &str = "Too long for this field. Nothing was added.";

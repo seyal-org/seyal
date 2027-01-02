@@ -77,7 +77,16 @@ pub(in super::super) fn accessible(app: &App) -> panels::AccessiblePanel {
     // The empty card's one `New Host…` is its button.
     // A pill's level has no links under it.
     if layout.control_rect(&Hit::NewHost).is_some() {
-        out.push((NEW_ID, NEW_HOST.into(), false));
+        out.push((
+            NEW_ID,
+            if layout.rule.is_some() {
+                NEW_CONNECTION
+            } else {
+                NEW_HOST
+            }
+            .into(),
+            false,
+        ));
     }
     if layout.control_rect(&Hit::Manage).is_some() {
         out.push((MANAGE_ID, MANAGE.into(), false));

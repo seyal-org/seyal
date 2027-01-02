@@ -5,14 +5,17 @@ use super::super::UiRect;
 use super::flow;
 use super::paint;
 use super::rows::{self, Button, Tile};
-use super::{App, Item, Row, Target, card, contains, selected};
-use crate::app::{keys, kit};
+use super::{App, Item, Row, Target, contains, selected};
+use crate::app::kit;
 
 // The design's sizes, in points.
 pub(super) const PAD: f32 = 8.0;
 pub(super) const FIELD: f32 = 40.0;
 const HEAD: f32 = PAD + FIELD + PAD;
-const LINKS: f32 = 53.0;
+/// The two rows under the list: each `LINK` high, `LINKS_TOP` under the rule.
+const LINK: f32 = 30.0;
+const LINKS_TOP: f32 = 8.0;
+const LINKS: f32 = LINKS_TOP + 2.0 * LINK + 4.0;
 pub(super) const HINT_LINE: f32 = 20.0;
 const FOOT_PAD: f32 = 9.0;
 const ERROR: f32 = 24.0;
@@ -51,6 +54,10 @@ pub(super) const EXAMPLE: &str = "ops@10.0.4.21";
 pub(super) const EXAMPLE_AFTER: &str = " above to connect.";
 pub(super) const COME_BACK: &str = "Save it afterwards if you\u{2019}ll come back.";
 pub(super) const NEW_HOST: &str = "New Host\u{2026}";
+/// The same, as the row under the list says it.
+pub(super) const NEW_CONNECTION: &str = "New Connection\u{2026}";
+/// What the row that opens the Connections tab says at its right.
+pub(super) const OPENS_TAB: &str = "opens a tab";
 pub(super) const CHOOSE: &str = "Choose an SSH Config File\u{2026}";
 pub(super) const MANAGE: &str = "Manage Connections";
 pub(super) const READ_AS: &str = "Read as";
@@ -175,14 +182,6 @@ fn hint_words(mac: bool, selected: Option<&Target>) -> Vec<(String, &'static str
     }
 }
 
-pub(super) fn manage_chord() -> String {
-    let command = keys::Command::OpenConnections;
-    let mac = kit::MAC;
-    keys::chord_of_command(mac, command).map_or_else(String::new, |(mods, key)| {
-        kit::join_labels(&keys::chord_labels(mac, mods, key), mac)
-    })
-}
-
 /// Places the footer's hints, wrapping them to the card; returns them and the number of lines.
 fn place_hints(x: f32, width: f32, keys: Vec<(String, &'static str)>) -> (Vec<Hint>, usize) {
     let mut out: Vec<Hint> = Vec::new();
@@ -216,8 +215,7 @@ struct Frame {
 }
 
 fn frame(app: &App, list: &[Item]) -> Frame {
-    let [_, _, width, height] = app.geometry().viewport;
-    let card = card(width, height);
+    let card = super::place::room(app).rect;
     let chosen = selected(app, list).map(|(_, row)| &row.target);
     // With the keyboard on one of the card's controls, its key is the only one.
     let keys = if app.cx.quick.link.is_some() {
@@ -269,8 +267,7 @@ fn last_first(heights: &[f32], avail: f32) -> usize {
 
 fn heights(app: &App, list: &[Item]) -> (Vec<f32>, Option<usize>) {
     let chosen = selected(app, list).map(|(line, _)| line);
-    let [_, _, width, height] = app.geometry().viewport;
-    let row = card(width, height)[2] - 2.0 * PAD;
+    let row = super::place::room(app).rect[2] - 2.0 * PAD;
     let heights = list
         .iter()
         .enumerate()
@@ -374,14 +371,17 @@ pub(super) fn layout(app: &App, list: &[Item]) -> Layout {
         }
         at += h;
     }
+    // Beside the sidebar the card keeps its height whatever the list holds, so no row moves when
+    // one is added above or below it.
+    if super::place::room(app).beside {
+        at = top + avail;
+    }
     let list_rect = [x, top, w, at - top];
     let rule = at + BOTTOM;
     if links_height > 0.0 {
-        let links = rule + 15.0;
-        hits.push(([x + PAD + 4.0, links, new_host_width(), 32.0], Hit::NewHost));
-        let manage = manage_width();
-        let left = x + w - PAD - 4.0 - manage;
-        hits.push(([left, links, manage, 32.0], Hit::Manage));
+        let links = rule + LINKS_TOP;
+        hits.push(([x + PAD, links, w - 2.0 * PAD, LINK], Hit::NewHost));
+        hits.push(([x + PAD, links + LINK, w - 2.0 * PAD, LINK], Hit::Manage));
     }
     let foot_top = rule + links_height;
     for hint in &mut hints {
@@ -417,14 +417,6 @@ impl Layout {
             _ => None,
         })
     }
-}
-
-pub(super) fn new_host_width() -> f32 {
-    14.0 + 7.0 + kit::text_width(NEW_HOST, 12.5) + 16.0
-}
-
-pub(super) fn manage_width() -> f32 {
-    14.0 + 7.0 + kit::text_width(MANAGE, 12.5) + 6.0 + kit::keycap_width(&manage_chord()) + 16.0
 }
 
 pub(super) fn empty_buttons([x, y, _, _]: UiRect) -> [UiRect; 2] {

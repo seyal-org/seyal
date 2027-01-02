@@ -111,7 +111,8 @@ fn new_host_keeps_keyboard_focus_when_ssh_config_adds_save_these_hosts() {
         answer(&mut app, IMPORT_DRY_RUN, config_with_one_alias());
         app.cx.quick.moved.age();
 
-        assert_eq!(focused_labels(&app), ["New Host\u{2026}"]);
+        // The empty card's button is now the list's row of the same meaning.
+        assert_eq!(focused_labels(&app), ["New Connection\u{2026}"]);
         named(&mut app, activation);
         assert_eq!(
             acts(&app),

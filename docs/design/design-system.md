@@ -132,7 +132,7 @@ Each component lists its states: default, hover, selected, keyboard focus, disab
   - ⌘J jumps to the next waiting agent; ⇧⌘A opens approvals; ⌘⇧B opens the inbox.
 - **Toast:** bottom-right, tier 3. A toast that needs you is sticky, with a glyph tile, title, `workspace › tab · message`, Jump ⌘J and Later; information toasts time out. Toast duration, position and kinds are settings.
 - **Right panel:** one panel with a segmented control for Changes ⇧⌘G, Files ⇧⌘O and Activity ⌘⌥0, and a close button. It is resizable.
-- **Connections:** a host chip in the sidebar footer opens the Connections tab (§9). *(Owner decision 2026-12-25. Superseded text: "a host chip in the sidebar footer opens a popover", with the three items below.)*
+- **Connections:** the Connections row in the sidebar footer opens the Connections list beside it (§9); its Manage Connections row opens the tab. *(Owner decision 2026-12-25. Superseded text: "a host chip in the sidebar footer opens a popover", with the three items below.)*
   - *Superseded:* Live and saved hosts, each with Focus (open) or Open Pane (saved).
   - *Superseded:* Add Host…, which runs the existing `host.add`.
   - *Superseded:* Open SSH Pane Here….
@@ -194,7 +194,7 @@ Rules:
 On 25 December 2026 the owner decided:
 
 - **Connections**, a tab of the window (⌥⇧⌘K; Ctrl+Alt+Shift+K elsewhere; in the list of tabs, not in Core's layout), replaces the planned Targets sidebar view.
-- **Quick Connect**, a centred card (⇧⌘K; Ctrl+Shift+K), replaces the Connections popover.
+- **Quick Connect** (⇧⌘K; Ctrl+Shift+K), replaces the Connections popover. One list: beside the sidebar's Connections row (440 wide, at most 520 high, gap 8 above the row, right of the rail's tile), in the middle (600 wide, dimmed) when the sidebar is hidden or the window is under 320 high.
 - **New Host** opens inside Connections.
 - The **right panel** stays as approved: Changes, Files, Activity.
 
@@ -204,7 +204,7 @@ Logical measurements as built (points):
 
 | Part | Measurement |
 |---|---|
-| Quick Connect card | 600 wide, centred, hung 74 from the top (higher in short windows), 16 margins in narrow windows; rows 48, field 40 |
+| Quick Connect card | Beside the sidebar: 440 wide, at most 520 high, 8 above the Connections row, its height fixed while open; in the middle (hidden sidebar): 600 wide, hung 74 from the top (higher in short windows), 16 margins in narrow windows. Rows 48 (pane rows 40), field 40, footer rows 30 |
 | Connections tab | the pane area inset 8; the sidebar and title bar stay; header 54 (50 narrow); no Done button |
 | Rail | 182, shown from 1100 wide |
 | Host panel | 404 beside the list (at most 44 % of the space left when the rail is a menu); the list keeps at least 360; rows 44 (48 narrow) |

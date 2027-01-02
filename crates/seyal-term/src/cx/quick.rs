@@ -26,6 +26,8 @@ mod act;
 mod draw;
 #[path = "quick_paint.rs"]
 mod paint;
+#[path = "quick_place.rs"]
+mod place;
 #[path = "quick_rows.rs"]
 mod rows;
 pub(in crate::app) use rows::{Command, Item, Mark, Row, Target, Tile};
@@ -883,7 +885,7 @@ fn current_hosts(app: &App) -> Vec<hosts::Host> {
     list
 }
 /// Under this width a row's buttons do not fit beside its words.
-const NARROW_CARD: f32 = 520.0;
+const NARROW_CARD: f32 = 400.0;
 
 fn items(app: &App) -> Vec<Item> {
     let state = &app.cx.quick;
@@ -914,9 +916,12 @@ fn items(app: &App) -> Vec<Item> {
         let lines = super::OLDER_LINES.map(|line| Item::Message(line.to_owned()));
         list.splice(0..0, lines);
     }
+    if !app.scopes.pilled() {
+        place::with_panes(app, &data.hosts, &mut list);
+    }
+    let mut list = place::flatten(list);
     // In a narrow card a row's buttons would cut what it says, so they go on a line under it.
-    let [_, _, width, height] = app.geometry().viewport;
-    if quick_rect(width, height)[2] < NARROW_CARD {
+    if place::room(app).rect[2] < NARROW_CARD {
         for item in &mut list {
             if let Item::Row(row) = item
                 && !row.buttons.is_empty()

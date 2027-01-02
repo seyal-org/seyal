@@ -16,8 +16,8 @@ The owner approved the [design system](design-system.md) as the target for deskt
 
 Added by the owner on 25 December 2026:
 
-8. **Connections** is a tab of the window (⌥⇧⌘K), not a layer over the panes, and replaces the planned Targets sidebar view. A page where you stay and work is a tab; a quick choice opens beside what was clicked; esc closes lists and cards, never a tab. New Host opens inside it. The Connections row at the foot of the sidebar opens it. The tab is in the list of tabs (left, top, rail), counts for ⌘1 to ⌘9, is not in Core's layout, and closes with ⌘W; there is no Done button.
-9. **Quick Connect**, a centred card (⇧⌘K), replaces the Connections popover. The right panel stays as approved (Changes, Files, Activity).
+8. **Connections** is a tab of the window (⌥⇧⌘K), not a layer over the panes, and replaces the planned Targets sidebar view. A page where you stay and work is a tab; a quick choice opens beside what was clicked; esc closes lists and cards, never a tab. New Host opens inside it. The Connections row at the foot of the sidebar opens the Connections **list** (below, item 9), whose last row, Manage Connections, opens the tab. The tab is in the list of tabs (left, top, rail), counts for ⌘1 to ⌘9, is not in Core's layout, and closes with ⌘W; there is no Done button.
+9. **Quick Connect** (⇧⌘K) replaces the Connections popover. It is one list: it hangs beside the Connections row of the sidebar (above it, 440 wide, at most 520 high, scrolls inside, the panes are not dimmed), to the right of the rail's tile, and in the middle of the window (600 wide, dimmed) only when the sidebar is hidden or the window is very low. Rows: find or type an address; Open now and Recent, each server with its prod or staging label and, under it, its open panes when more than one; New Connection… and Manage Connections ("opens a tab") at the foot; keys ⏎ go there, ⌘⏎ new tab, ⌥⏎ split. Nothing is edited in it. The right panel stays as approved (Changes, Files, Activity).
 
 Measurements and states: [design system §9](design-system.md#9-connections-surfaces-owner-decision-2026-12-25-built).
 

@@ -13,8 +13,8 @@ Seyal has two surfaces for your hosts.
 
 | Surface | Open it with | Use it to |
 |---|---|---|
-| **Quick Connect**, a card over the window | **Cmd+Shift+K** (**Ctrl+Shift+K** on Linux) | Find a host, or type an address, and connect |
-| **Connections**, a tab of the window (**not in release 1.0.0**; there it is a view over the panes) | **Cmd+Option+Shift+K** (**Ctrl+Alt+Shift+K** on Linux), the sidebar’s **Connections** row (**not in release 1.0.0**, where it shows the host name), or **Manage Connections** | Keep hosts, groups, forwards, keys and records in order |
+| **Quick Connect**, a card over the window (**Not in release 1.0.0**: the same list opens beside the sidebar's **Connections** row, and in the middle of the window only when the sidebar is hidden) | **Cmd+Shift+K** (**Ctrl+Shift+K** on Linux), or a click on the sidebar's **Connections** row | Find a host, or type an address, and connect |
+| **Connections**, a tab of the window (**not in release 1.0.0**; there it is a view over the panes) | **Cmd+Option+Shift+K** (**Ctrl+Alt+Shift+K** on Linux), the **Manage Connections** row at the foot of the list (**not in release 1.0.0**; there the sidebar's **Connections** row opens the tab and shows the host name) | Keep hosts, groups, forwards, keys and records in order |
 
 In the palette, **Connections** opens Quick Connect and **Manage Connections** opens the view. Add, edit or remove a host using its menu and fields. The CLI and agents can still run those actions. Opening, searching and browsing either surface makes no remote connection.
 
@@ -43,6 +43,8 @@ With no saved hosts, Quick Connect lists the SSH config aliases under **From you
 Listing them runs no `ssh`, so no `Match exec` line runs.
 
 ### Find a host in Quick Connect
+
+**Not in release 1.0.0.** A click on the **Connections** row at the foot of the sidebar opens this list beside the row, as tall as the window allows (it scrolls inside) and never over the panes. A second click on the row, **Esc** or a click outside closes it. With the sidebar as a narrow rail it opens to the right of the rail; with the sidebar hidden, or the window very low, it opens in the middle of the window as before. Nothing is edited in the list. **New Connection…** opens the New Host form in the Connections tab and **Manage Connections** (it says "opens a tab") opens the tab. **Return** or a click on an open server goes to its pane, on a closed one opens a tab; **Cmd+Return** always opens a new tab and **Option+Return** splits. A server with more than one open pane lists them under it, each with its tab, so the right one is a click away. Every row shows its label (prod, staging) and a screen reader reads the name, the label and the open panes. In a release 1.0.0 window the list is the card in the middle and the row opens the view.
 
 With nothing typed, Quick Connect lists these sections.
 

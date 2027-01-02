@@ -162,6 +162,10 @@ pub(super) fn connect(app: &mut App, target: &Target, how: How) {
                 None => open_host(app, id, how),
             }
         }
+        Target::Pane { host, pane } => match how {
+            How::Return => focus_pane(app, pane),
+            _ => open_host(app, host, how),
+        },
         Target::Typed(id) => open_unsaved(app, json!({"typed_id": id}), how),
         Target::Connect(text) => {
             let command = super::super::scopes::is_command_line(text)

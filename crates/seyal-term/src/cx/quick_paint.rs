@@ -480,22 +480,22 @@ fn draw_link(
     rect: UiRect,
     icon: Option<Icon>,
     text: &str,
-    chord: Option<&str>,
+    cap: Option<&str>,
     colors: ChromeColors,
 ) {
-    let [x, y, _, h] = rect;
+    let [x, y, w, h] = rect;
     if contains(rect, app.logical_pointer()) {
         fill(scene, rect, 9.0, tokens::hover(colors.dark));
     }
-    let ink = tokens::accent_ink(colors.accent, colors.dark);
+    let ink = tokens::text_secondary(colors.dark);
     let mid = y + h * 0.5;
     match icon {
-        Some(icon) => chrome::icon(scene, [x + 15.0, mid], icon, ink),
+        Some(icon) => chrome::icon(scene, [x + 20.0, mid], icon, ink),
         // Four small squares: everything, arranged.
         None => {
             for (dx, dy) in [(-5.0, -5.0), (1.0, -5.0), (-5.0, 1.0), (1.0, 1.0)] {
                 scene.shape(UiShape {
-                    rect: [x + 15.0 + dx, mid + dy, 4.5, 4.5],
+                    rect: [x + 20.0 + dx, mid + dy, 4.5, 4.5],
                     border: ink,
                     border_width: Some(1.2),
                     radii: [1.0; 4],
@@ -504,23 +504,24 @@ fn draw_link(
             }
         }
     }
-    let width = kit::text_width(text, 12.5) + 2.0;
+    let width = kit::text_width_w(text, 13.0, Weight::Medium) + 6.0;
     words(
         scene,
-        [x + 29.0, mid - 10.0, width, 20.0],
+        [x + 40.0, mid - 10.0, width, 20.0],
         text,
-        12.5,
-        ink,
+        13.0,
+        colors.text,
         Weight::Medium,
     );
-    if let Some(chord) = chord {
-        kit::keycap(
+    if let Some(cap) = cap {
+        let room = kit::text_width(cap, 12.0) + 6.0;
+        words(
             scene,
-            x + 29.0 + width + 4.0,
-            mid,
-            chord,
-            CapSurface::Plain,
-            colors,
+            [x + w - 10.0 - room, mid - 9.0, room, 18.0],
+            cap,
+            12.0,
+            ink,
+            Weight::Regular,
         );
     }
 }
@@ -741,11 +742,14 @@ fn button(app: &App, scene: &mut UiScene, rect: UiRect, label: &str, colors: Chr
 pub(in super::super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     let colors = app.chrome_colors();
     scene.start_overlay();
-    scene.shape(UiShape {
-        rect: [0.0, 0.0, width, height],
-        fill: tokens::scrim(colors.dark),
-        ..UiShape::default()
-    });
+    // Beside the sidebar nothing is covered: the panes stay as they are.
+    if !super::place::room(app).beside {
+        scene.shape(UiShape {
+            rect: [0.0, 0.0, width, height],
+            fill: tokens::scrim(colors.dark),
+            ..UiShape::default()
+        });
+    }
     scene.start_popover();
     let list = items(app);
     let layout = layout(app, &list);
@@ -791,18 +795,16 @@ pub(in super::super) fn draw(app: &App, scene: &mut UiScene, width: f32, height:
     }
     for (rect, hit) in &layout.hits {
         match hit {
-            Hit::NewHost if layout.rule.is_some_and(|rule| rect[1] > rule) => {
-                draw_link(app, scene, *rect, Some(Icon::Add), NEW_HOST, None, colors)
-            }
-            Hit::Manage => draw_link(
+            Hit::NewHost if layout.rule.is_some_and(|rule| rect[1] > rule) => draw_link(
                 app,
                 scene,
                 *rect,
+                Some(Icon::Add),
+                NEW_CONNECTION,
                 None,
-                MANAGE,
-                Some(&manage_chord()),
                 colors,
             ),
+            Hit::Manage => draw_link(app, scene, *rect, None, MANAGE, Some(OPENS_TAB), colors),
             _ => {}
         }
     }

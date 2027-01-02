@@ -242,7 +242,7 @@ fn qc_opens_centred_and_takes_the_keyboard() {
     assert!(y > 0.0);
     assert_eq!(card(440.0, 720.0)[2], 408.0, "the window less 32");
     assert!(says(&app, PLACEHOLDER) && !says(&app, TITLE));
-    for words in ["New Host\u{2026}", "Manage Connections"] {
+    for words in ["New Connection\u{2026}", "Manage Connections"] {
         assert!(says(&app, words), "{words}");
     }
     // With nothing to select no key does anything, so none is listed.
@@ -255,7 +255,7 @@ fn qc_opens_centred_and_takes_the_keyboard() {
 fn return_on_an_open_host_goes_to_its_pane() {
     let mut app = opened_with(hosts(&[host("h1", "orders-db", json!({}))]));
     panes_on(&mut app, "h1", "orders-db", &["p7", "p8"]);
-    assert_eq!(listed(&app), ["# Open now", "orders-db"]);
+    assert_eq!(listed(&app), ["# Open now", "orders-db", "t", "t"]);
     let db = row(&app, "orders-db");
     assert_eq!(
         (db.subtitle.as_str(), db.action),
@@ -656,6 +656,9 @@ fn retry_and_show_output_on_an_ended_host() {
 
 #[path = "quick_list_tests.rs"]
 mod list;
+
+#[path = "quick_beside_tests.rs"]
+mod beside;
 
 #[path = "scopes_tests.rs"]
 mod scopes;

@@ -380,22 +380,10 @@ pub(super) fn draw_location(
 // ---------------------------------------------------------------- the app side
 
 impl App {
-    /// A press on the host chip or the rail's tile: the Connections tab at the focused pane's
-    /// saved host.
-    pub(super) fn open_connections_at_focus(&mut self) {
-        let mut params = json!({"view": "manage"});
-        let row = self.panels.focused_row();
-        let id = row.and_then(|row| match &row.saved_host {
-            Some(saved) => Some(saved.id.clone()),
-            None => {
-                let saved = self.conn.hosts.iter().map(|h| (h.id.as_str(), &h.saved));
-                crate::app::cx::hosts::typed_host(row, saved).map(str::to_owned)
-            }
-        });
-        if let Some(id) = id {
-            params["host_id"] = json!(id);
-        }
-        self.cx_ask(params);
+    /// A press on the host chip or the rail's tile: the Connections list opens beside it, and a
+    /// second press closes it. Manage Connections, the list's last row, opens the tab.
+    pub(super) fn open_connections_list(&mut self) {
+        self.cx_request(super::cx::View::Quick);
     }
 
     /// An answer from a `host.*` action: the hosts may have changed. Which connect is over is
@@ -423,7 +411,7 @@ impl App {
                         chip.label
                     ),
                 },
-                self.connections_front(),
+                self.overlay == super::Overlay::QuickConnect,
             )],
         }
     }
@@ -433,7 +421,7 @@ impl App {
         if node.0 != A11Y_HOST_CHIP {
             return chrome::activate_window_control(self, node);
         }
-        self.open_connections_at_focus();
+        self.open_connections_list();
         self.sync();
         true
     }
