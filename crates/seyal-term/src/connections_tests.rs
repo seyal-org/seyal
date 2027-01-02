@@ -185,10 +185,10 @@ fn a_press_on_the_chip_opens_the_list_and_a_second_press_closes_it() {
     let mut app = App::with_runtime(None, super::super::Runtime::new());
     app.viewport_size = (1488, 846);
     app.reduced_motion = true;
-    app.open_connections_list();
+    app.open_host_list();
     assert!(app.overlay == Overlay::QuickConnect);
     assert!(!app.connections_exists(), "it is the list, not the tab");
-    app.open_connections_list();
+    app.open_host_list();
     assert!(app.overlay == Overlay::None);
     assert!(app.accessible_chip_click(accesskit::NodeId(A11Y_HOST_CHIP)));
     assert!(app.overlay == Overlay::QuickConnect);

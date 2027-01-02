@@ -209,7 +209,12 @@ pub(in crate::app) struct State {
     stub: Option<tests::Stub>,
 }
 
-/// Where the card may be drawn (it is as tall as what it lists).
+/// The room the card is in now: beside the sidebar's Connections row, or in the middle.
+pub(in crate::app) fn card_of(app: &App) -> UiRect {
+    place::room(app).rect
+}
+
+/// Where the middle card may be drawn (it is as tall as what it lists).
 pub(in crate::app) fn card(width: f32, height: f32) -> UiRect {
     let [x, y, w, h] = quick_rect(width, height);
     let narrow = w.min(WIDTH);

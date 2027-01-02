@@ -403,15 +403,15 @@ fn a_very_narrow_window_hides_the_sidebar_and_the_tabs_stand_in_the_title_bar() 
 #[test]
 fn a_page_tab_in_a_very_narrow_window_has_its_own_close_button_in_the_title_bar() {
     let (mut app, _) = window(2);
-    app.viewport_size = (500, 520);
+    app.viewport_size = (360, 520);
     app.panels.tabs_titlebar = false;
     app.cx_show(manage());
-    let toolbar = chrome::Toolbar::new(&app, 500.0);
+    let toolbar = chrome::Toolbar::new(&app, 360.0);
     assert!(toolbar.strip().is_none(), "no capsules at this width");
     let close = toolbar
         .control_rect(&chrome::Tool::TabClose(CONNECTIONS.into()))
         .expect("a close button");
-    assert!(close[0] + close[2] <= 500.0 && close[2] > 0.0);
+    assert!(close[0] + close[2] <= 360.0 && close[2] > 0.0);
     let rows = chrome::window_control_rows(&app);
     assert!(
         rows.iter()
@@ -426,7 +426,7 @@ fn a_page_tab_in_a_very_narrow_window_has_its_own_close_button_in_the_title_bar(
     assert!(app.activate_toolbar_at_pointer());
     assert!(!app.connections_exists());
     // Without a page tab in front there is none.
-    let toolbar = chrome::Toolbar::new(&app, 500.0);
+    let toolbar = chrome::Toolbar::new(&app, 360.0);
     assert!(
         toolbar
             .control_rect(&chrome::Tool::TabClose(CONNECTIONS.into()))

@@ -382,7 +382,7 @@ pub(super) fn draw_location(
 impl App {
     /// A press on the host chip or the rail's tile: the Connections list opens beside it, and a
     /// second press closes it. Manage Connections, the list's last row, opens the tab.
-    pub(super) fn open_connections_list(&mut self) {
+    pub(super) fn open_host_list(&mut self) {
         self.cx_request(super::cx::View::Quick);
     }
 
@@ -421,7 +421,7 @@ impl App {
         if node.0 != A11Y_HOST_CHIP {
             return chrome::activate_window_control(self, node);
         }
-        self.open_connections_list();
+        self.open_host_list();
         self.sync();
         true
     }

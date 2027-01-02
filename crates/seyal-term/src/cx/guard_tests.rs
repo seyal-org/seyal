@@ -347,11 +347,11 @@ fn a_click_outside_the_card_closes_it_and_one_inside_does_not() {
     app.viewport_size = (1280, 720);
     app.reduced_motion = true;
     show(&mut app, View::Quick);
-    let [x, y, ..] = quick::card(1280.0, 720.0);
+    let [x, y, ..] = quick::card_of(&app);
     move_to(&mut app, [x + 10.0, y + 10.0]);
     app.left_press();
     assert!(app.overlay == Overlay::QuickConnect);
-    move_to(&mut app, [x - 20.0, y + 10.0]);
+    move_to(&mut app, [x + 600.0, y + 10.0]);
     app.left_press();
     assert!(app.overlay == Overlay::None);
 }
