@@ -324,6 +324,8 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         .map_err(|e| bad(e.message))?;
     rt.save_layout();
     crate::persistence::restore::save_all(rt);
+    // What waits for agents and was not sent is on disk before the successor starts.
+    rt.persist_waiting();
 
     let history = super::restore::history_to_wire(rt);
     let mut envelope = json!({"schema": SCHEMA, "daemon": {"version": env!("CARGO_PKG_VERSION"),
@@ -406,6 +408,12 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         return Err(abort(
             &mut child,
             "The new service cannot carry the current task receipts or renamed agents. The current service is still running. Read any task results you need, then use a cold restart.".into(),
+        ));
+    }
+    if agent_adoption.has_waiting_messages() && hello["waiting_messages"] != true {
+        return Err(abort(
+            &mut child,
+            "The new service cannot carry the messages waiting for agents. The current service is still running. Wait until they are sent, then try again.".into(),
         ));
     }
     if agent_adoption.has_task_reply_parents() && hello["task_reply_parents"] != true {
@@ -650,7 +658,7 @@ pub fn preflight(hs: &Path) -> anyhow::Result<PendingAdoption> {
         &mut conn,
         &json!({"hello": SCHEMA, "channel": seyal_client::channel::DIR,
             "protocol": crate::proto::VERSION,
-            "grant_work": true, "command_reporting": true, "agent_receipts": true,
+            "grant_work": true, "command_reporting": true, "agent_receipts": true, "waiting_messages": true,
             "task_reply_parents": true, "managed_service": managed::enabled()}),
     )?;
     // This offer carries no descriptors, so a wrong-channel predecessor is refused before
@@ -803,6 +811,8 @@ pub fn adopt_pending(rt: &Arc<Runtime>, pending: PendingAdoption) -> Result<Unix
     }
     crate::agents::live_adoption::restore_for_accepted_sessions(rt, agent_adoption, &adopted)
         .map_err(|e| fail(&mut conn, e.message))?;
+    // What waits for an agent is typed when that agent is ready, as before the handoff.
+    rt.x_start_pump();
     crate::persistence::restore::history_from_wire(rt, &msg, &adopted);
     write_msg(
         &mut conn,

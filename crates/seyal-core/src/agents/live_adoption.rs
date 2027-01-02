@@ -26,7 +26,16 @@ pub(crate) struct LiveAgentAdoption {
     task_text: Vec<super::task_live_text::TaskLiveText>,
 }
 
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
 impl LiveAgentAdoption {
+    /// Waiting messages travel: the successor must know how to take them.
+    pub(crate) fn has_waiting_messages(&self) -> bool {
+        self.agents.iter().any(|agent| !agent.queue.is_empty())
+    }
+
     pub(crate) fn needs_receipt_support(&self) -> bool {
         !self.task_text.is_empty() || self.agents.iter().any(|agent| agent.rename_from.is_some())
     }
@@ -44,9 +53,26 @@ impl LiveAgentAdoption {
     }
 }
 
+/// A message that waits for the agent, carried to the same agent in the successor.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct WireQueued {
+    id: u64,
+    grant: Option<String>,
+    text: String,
+    queued_ms: u64,
+    delivered_ms: Option<u64>,
+    status: String,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct AdoptedAgent {
+    /// Additive: an older receiver refuses a receipt with it (the predecessor asks first).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    queue: Vec<WireQueued>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    next_queue: u64,
     run: super::runs::Identity,
     name: String,
     /// A person's rename keeps the original report channel, which is still in the worker's env.
@@ -291,7 +317,34 @@ pub(crate) fn snapshot_for_sessions(
                 "agent identity changed while its idle screen was checked",
             ));
         }
+        let (queue, next_queue) = rt
+            .x_per_of(&name, &session, |per| {
+                let team = per.team();
+                let rows: Vec<WireQueued> = team
+                    .queue
+                    .iter()
+                    .filter(|q| !matches!(q.status, "delivered"))
+                    .map(|q| WireQueued {
+                        id: q.id,
+                        grant: q.grant.clone(),
+                        text: q.text.clone(),
+                        queued_ms: q.queued_ms,
+                        delivered_ms: q.delivered_ms,
+                        status: q.status.to_owned(),
+                    })
+                    .collect();
+                (rows, team.next_queue)
+            })
+            .unwrap_or_default();
+        if queue.iter().any(|q| q.status == "sending") {
+            return Err(err(
+                "handoff_failed",
+                "a message is being sent to an agent; try again in a moment",
+            ));
+        }
         records.push(AdoptedAgent {
+            queue,
+            next_queue,
             run,
             name,
             rename_from,
@@ -361,6 +414,11 @@ pub(crate) fn restore_for_accepted_sessions(
             || record.lifetime != Lifetime::Persistent
             || record.child_pid <= 1
             || record.submission_generation == u64::MAX
+            || record.queue.len() > super::workflow::QUEUE_CAP * 2
+            || record.queue.iter().any(|q| {
+                !matches!(q.status.as_str(), "queued" | "removed" | "dropped" | "delivered")
+                    || q.text.chars().count() > 4096
+            })
             || record.agent_token.len() != 32
             || !record.agent_token.bytes().all(|b| b.is_ascii_hexdigit())
         {
@@ -406,6 +464,10 @@ pub(crate) fn restore_for_accepted_sessions(
     crate::agent::observe_submission_generation(max_generation)
         .map_err(|_| err("handoff_failed", "agent submission generation is exhausted"))?;
 
+    let adopted_sessions: Vec<String> = restored
+        .iter()
+        .map(|(record, _, _)| record.session.clone())
+        .collect();
     let mut agents = rt.agents.locked();
     let mut inner = rt.ext.inner.locked();
     if restored.iter().any(|(record, _, _)| {
@@ -476,9 +538,29 @@ pub(crate) fn restore_for_accepted_sessions(
             per.mark_manually_renamed();
         }
         per.turn = record.turn;
+        let team = per.team();
+        team.next_queue = record.next_queue;
+        team.queue = record
+            .queue
+            .into_iter()
+            .map(|q| super::team::Queued {
+                id: q.id,
+                grant: q.grant,
+                text: q.text,
+                queued_ms: q.queued_ms,
+                delivered_ms: q.delivered_ms,
+                status: match q.status.as_str() {
+                    "queued" => "queued",
+                    "dropped" => "dropped",
+                    "delivered" => "delivered",
+                    _ => "removed",
+                },
+            })
+            .collect();
     }
     drop(inner);
     drop(agents);
+    rt.note_adopted(&adopted_sessions);
     super::task_live_text::restore(rt, adoption.task_text, &accepted)
 }
 
@@ -646,6 +728,48 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_carries_waiting_messages_and_refuses_while_one_is_being_sent() {
+        let root = TestDir::new();
+        let rt = Runtime::with_state(Some(root.0.join("layout.json")));
+        let started = rt
+            .call(
+                "agent.start",
+                json!({
+                    "name":"adopted", "kind":"generic",
+                    "argv":["/bin/sh", "-c", "stty -echo; printf '> '; sleep 60"]
+                }),
+            )
+            .unwrap();
+        let session = started["session"].as_str().unwrap().to_owned();
+        until(|| {
+            let view = rt.call("agent.get", json!({"agent":"adopted"})).ok()?;
+            (view["state"] == "idle" && view["source"] == "observed").then_some(())
+        });
+        let push = |status: &'static str| {
+            rt.x_per("adopted", &session, |per| {
+                let team = per.team();
+                team.next_queue += 1;
+                let id = team.next_queue;
+                team.queue.push_back(crate::agents::team::Queued {
+                    id,
+                    grant: None,
+                    text: "words".into(),
+                    queued_ms: 1,
+                    delivered_ms: None,
+                    status,
+                });
+            })
+        };
+        push("queued");
+        let receipt = snapshot_for_sessions(&rt, std::slice::from_ref(&session)).unwrap();
+        assert!(receipt.has_waiting_messages());
+        assert_eq!(receipt.agents[0].queue[0].text, "words");
+        push("sending");
+        let refused = snapshot_for_sessions(&rt, std::slice::from_ref(&session));
+        assert!(refused.is_err(), "a message being sent blocks the handoff");
+    }
+
+    #[test]
     fn restore_requires_the_exact_accepted_live_process_and_advances_generation_floor() {
         let root = TestDir::new();
         let report_dir = root.0.join(super::super::REPORT_DIR);
@@ -669,6 +793,25 @@ mod tests {
         .unwrap();
         let receipt = LiveAgentAdoption {
             agents: vec![AdoptedAgent {
+                queue: vec![
+                    WireQueued {
+                        id: 4,
+                        grant: None,
+                        text: "still waiting".into(),
+                        queued_ms: 1,
+                        delivered_ms: None,
+                        status: "queued".into(),
+                    },
+                    WireQueued {
+                        id: 5,
+                        grant: None,
+                        text: "taken away".into(),
+                        queued_ms: 2,
+                        delivered_ms: None,
+                        status: "removed".into(),
+                    },
+                ],
+                next_queue: 5,
                 run: super::super::runs::Identity::observed(),
                 name: "adopted".into(),
                 rename_from: None,
@@ -740,6 +883,30 @@ mod tests {
         assert_eq!(per.report_file_epoch, 2);
         assert_eq!(per.control_seq, 3);
         drop(inner);
+        // The messages that waited for the agent wait for the same agent in the successor.
+        let list = rt
+            .call("agent.queue_messages", json!({"agent": "adopted"}))
+            .unwrap();
+        let rows: Vec<(u64, &str, &str)> = list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| {
+                (
+                    i["id"].as_u64().unwrap(),
+                    i["status"].as_str().unwrap(),
+                    i["text"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            vec![(4, "queued", "still waiting"), (5, "removed", "taken away")]
+        );
+        assert_eq!(
+            rt.x_per("adopted", "adopt-session", |per| per.team().next_queue),
+            5
+        );
         let _ = child.kill();
         let _ = child.wait();
     }

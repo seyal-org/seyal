@@ -5,7 +5,7 @@
 //! and a wake never pastes a sender-controlled body into a pane.
 
 use crate::sync::LockExt;
-use std::{collections::BTreeSet, os::unix::fs::MetadataExt, sync::Arc, time::Duration};
+use std::{collections::BTreeSet, os::unix::fs::MetadataExt, sync::Arc, time::{Duration, Instant}};
 
 use serde_json::{Value, json};
 
@@ -211,7 +211,16 @@ impl Runtime {
             .entry(name.to_string())
             .or_insert_with(|| super::Per::new(session));
         if p.session != session {
+            let old = std::mem::take(&mut p.team().queue);
+            let old_session = p.session.clone();
             *p = super::Per::new(session);
+            if old.iter().any(|q| matches!(q.status, "queued" | "sending" | "dropped")) {
+                self.packs.teamwork().retired.locked().push(super::waiting_store::Retired {
+                    agent: name.to_string(),
+                    session: old_session,
+                    rows: old,
+                });
+            }
         }
         f(p, manifest)
     }
@@ -259,6 +268,12 @@ impl Runtime {
         if crate::agents::ended(&v) {
             return Err(err("conflict", "agent has exited"));
         }
+        if self.waiting_rows() >= super::waiting_store::MAX_ROWS {
+            return Err(err(
+                "limit",
+                "too many messages are saved; send or remove some first",
+            ));
+        }
         let grant = Self::grant_token();
         let r = self.x_per(name, &sid, |per| {
             let team = per.team();
@@ -286,9 +301,10 @@ impl Runtime {
             }
             Ok(id)
         })?;
+        let saved = self.persist_waiting();
         self.x_start_pump();
         self.emit("agent.queue_changed", json!({"agent": name}));
-        Ok(json!({"agent": name, "id": r, "status": "queued",
+        Ok(json!({"agent": name, "id": r, "status": "queued", "kept_across_restart": saved,
             "policy": "delivered only when the agent is observed idle, nobody holds it and no person is typing"}))
     }
 
@@ -394,6 +410,7 @@ impl Runtime {
         // A window that shows them must read them again (the grant that queued them ended, or
         // the agent did).
         if dropped.is_some_and(|d| d > 0) {
+            self.persist_waiting();
             self.emit("agent.queue_changed", json!({"agent": n}));
         }
     }
@@ -410,12 +427,32 @@ impl Runtime {
         let Ok(s) = self.get(sid) else { return };
         // The text this pass types, so the submission can tell its echo from work.
         let next = self.x_per_of(n, sid, |p| {
+            if p.team()
+                .last_refused
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(1))
+            {
+                return None;
+            }
             let q = p.team().queue.iter().find(|q| q.status == "queued")?;
             Some((q.id, q.text.clone()))
         });
         let Some((next, typed)) = next.flatten() else {
             return;
         };
+        // Written to disk as "sending" before it is typed: a stop between typing and recording
+        // comes back as "may have been sent" and is never typed again by itself.
+        let claimed = self.x_per_of(n, sid, |p| {
+            p.team()
+                .queue
+                .iter_mut()
+                .find(|q| q.id == next && q.status == "queued")
+                .map(|q| q.status = "sending")
+                .is_some()
+        });
+        if claimed != Some(true) {
+            return;
+        }
+        self.persist_waiting();
         let text = Some(SubmissionText::Internal(&typed));
         let sent = self.submit_agent_input(n, sid, evidence, text, false, |kind| {
             self.x_per_with_manifest(n, sid, |p, profile| {
@@ -424,8 +461,8 @@ impl Runtime {
                     .team()
                     .queue
                     .iter_mut()
-                    .find(|q| q.status == "queued")
-                    .filter(|q| q.id == next && !held)
+                    .find(|q| q.id == next && q.status == "sending")
+                    .filter(|_| !held)
                     .ok_or_else(|| err("not_ready", "queued prompt is no longer eligible"))?;
                 let sent = self.while_granted(q.grant.as_deref(), || {
                     s.try_submit_raw_checked(
@@ -443,6 +480,21 @@ impl Runtime {
                 Ok(())
             })
         });
+        if sent.is_err() {
+            // Not typed: it waits again (unless it was dropped because its grant ended).
+            self.x_per_of(n, sid, |p| {
+                p.team().last_refused = Some(Instant::now());
+                if let Some(q) = p
+                    .team()
+                    .queue
+                    .iter_mut()
+                    .find(|q| q.id == next && q.status == "sending")
+                {
+                    q.status = "queued";
+                }
+            });
+        }
+        self.persist_waiting();
         if sent.is_ok() {
             self.emit(
                 "agent.reply_delivered",

@@ -92,6 +92,27 @@ fn a_task_core_says_was_retried_is_passed_over_and_reported() {
 }
 
 #[test]
+fn a_read_that_failed_is_not_taken_for_a_task_that_was_dealt_with() {
+    let tasks = vec![task("t1", "failed")];
+    let read = read_failed_card(&tasks, vec![], &|_: &str| Value::Null);
+    assert!(read.failed && read.card.is_none());
+    let mut app = super::ui_tests::app_with_real_tabs(1).0;
+    app.panels.run_evidence = Some(panels::RunEvidence {
+        run_id: "run-1".into(),
+        tasks,
+        failure_read: vec![],
+        ..Default::default()
+    });
+    let key = vec![("t1".to_owned(), "failed".to_owned())];
+    app.failed_card_read("run-1", key, read);
+    let run = app.panels.run_evidence.as_ref().unwrap();
+    assert!(
+        run.failure_read.is_empty(),
+        "it is read again at the next change"
+    );
+}
+
+#[test]
 fn the_card_is_read_again_only_when_task_ids_or_statuses_change() {
     let (mut app, _) = super::ui_tests::app_with_real_tabs(1);
     app.panels.run_evidence = Some(panels::RunEvidence {

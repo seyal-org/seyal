@@ -171,13 +171,20 @@ impl Runtime {
             };
             keep_done_results(&mut keep, |r| done.contains(r));
             // The agent and the giver must still be the ones that had the task.
+            // A task that came back from a restart has no live session to compare with: the
+            // person chose Try Again on it, so it goes to the agent that has that name now, and
+            // only if one lives.
+            let restored = t.delivery == "restored";
             let same = |name: &str, session: &str| {
-                agents.get(name).is_some_and(|a| a.session == session)
+                agents
+                    .get(name)
+                    .is_some_and(|a| restored || a.session == session)
             };
             if !same(&t.child, &t.child_session)
-                || e.run_id
-                    .as_ref()
-                    .is_some_and(|r| agents.get(&t.child).is_none_or(|a| &a.run.id != r))
+                || (!restored
+                    && e.run_id
+                        .as_ref()
+                        .is_some_and(|r| agents.get(&t.child).is_none_or(|a| &a.run.id != r)))
             {
                 return Err(err(
                     "agent_replaced",

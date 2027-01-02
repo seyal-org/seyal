@@ -80,6 +80,7 @@ mod task_store;
 mod task_table;
 mod task_verify;
 mod task_view;
+pub(crate) mod waiting_store;
 mod task_watch;
 pub(crate) mod team;
 pub(crate) mod titles;
@@ -946,9 +947,14 @@ impl Runtime {
             };
             let report = per.report_path.clone();
             let control = per.control_path.clone();
-            g.per.remove(name);
+            let rows = g.per.remove(name).map(|mut p| std::mem::take(&mut p.team().queue));
+            drop(g);
+            if let Some(rows) = rows {
+                self.retire_queue(name, session, rows);
+            }
             (report, control)
         };
+        self.persist_waiting();
         if let Some(path) = report {
             let _ = std::fs::remove_file(path);
         }

@@ -24,6 +24,25 @@ pub(super) struct FailedRead {
     pub card: Option<failed_task::FailedTask>,
     /// Tasks Core says were tried again: dealt with.
     pub retried: Vec<String>,
+    /// Core could not be asked (or did not answer): this says nothing about the task, and is
+    /// not taken for "it was dealt with".
+    pub failed: bool,
+    /// Which request this answers; only the newest request's answer is used.
+    pub ticket: u64,
+}
+
+static TICKETS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+thread_local! {
+    /// The newest request this window made: an answer to an older one arrives out of order and
+    /// is dropped (requests run on threads of their own).
+    static NEWEST: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+fn next_ticket() -> u64 {
+    let ticket = TICKETS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    NEWEST.with(|n| n.set(ticket));
+    ticket
 }
 
 /// Picks the task the card is about and reads its row, skipping tasks Core says were retried.
@@ -42,6 +61,14 @@ pub(super) fn read_failed_card(
             break;
         };
         let row = ask(&task);
+        if row.is_null() {
+            return FailedRead {
+                card: None,
+                retried,
+                failed: true,
+                ticket: 0,
+            };
+        }
         if row["retried_as"].as_str().is_some() {
             handled.push(task.clone());
             retried.push(task);
@@ -50,11 +77,15 @@ pub(super) fn read_failed_card(
         return FailedRead {
             card: failed_task::parse(&task, &row),
             retried,
+            failed: false,
+            ticket: 0,
         };
     }
     FailedRead {
         card: None,
         retried,
+        failed: false,
+        ticket: 0,
     }
 }
 
@@ -76,6 +107,7 @@ impl App {
             return;
         }
         run.failure_reading = key.clone();
+        let ticket = next_ticket();
         let (run_id, tasks, handled) = (
             run.run_id.clone(),
             run.tasks.clone(),
@@ -84,16 +116,18 @@ impl App {
         if let Some(proxy) = self.proxy.clone() {
             let rt = self.rt.clone();
             std::thread::spawn(move || {
-                let read = read_failed_card(&tasks, handled, &|task| {
+                let mut read = read_failed_card(&tasks, handled, &|task| {
                     rt.call("agent.delegation", json!({"task": task}))
                         .unwrap_or(Value::Null)
                 });
+                read.ticket = ticket;
                 let _ = proxy.send_event(UserEvent::FailedCard(run_id, key, read));
             });
         } else {
-            let read = read_failed_card(&tasks, handled, &|task| {
+            let mut read = read_failed_card(&tasks, handled, &|task| {
                 self.call("agent.delegation", json!({"task": task}))
             });
+            read.ticket = ticket;
             self.failed_card_read(&run_id, key, read);
         }
     }
@@ -113,8 +147,16 @@ impl App {
         else {
             return;
         };
-        run.failure_read = key;
+        // An answer to an older request comes after a newer one was made: the newer one decides.
+        if read.ticket != 0 && NEWEST.with(std::cell::Cell::get) != read.ticket {
+            return;
+        }
         run.failure_reading.clear();
+        if read.failed {
+            // Not read: the card stays as it was, and the next change reads again.
+            return;
+        }
+        run.failure_read = key;
         for task in read.retried {
             if !run.failure_handled.contains(&task) {
                 run.failure_handled.push(task);
