@@ -125,9 +125,7 @@ impl App {
             }
             n if n == FIRST_PART + 3 => {
                 self.commands.menu = None;
-                if let Some(item) = self.commands.a11y.as_ref().map(|s| s.item.clone()) {
-                    self.open_output(&session, &item);
-                }
+                self.open_command(&session, id);
             }
             n if (FIRST_PART..FIRST_PART + 3).contains(&n) => {
                 self.commands.menu = None;

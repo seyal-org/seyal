@@ -274,3 +274,44 @@ fn a_continuation_row_starts_without_the_space_it_was_broken_at_but_copy_keeps_i
     assert_eq!(doc.all(), "abcde   fgh");
     assert_eq!(doc.slice(Pos::default(), doc.end()), "abcde   fgh");
 }
+
+#[test]
+fn a_drag_never_cuts_a_character_from_its_accent_or_selector() {
+    use unicode_segmentation::UnicodeSegmentation;
+    let texts = [
+        "caf\u{65}\u{301} au lait",
+        "love \u{2764}\u{fe0f} and \u{1F468}\u{200d}\u{1F469} end",
+        "\u{2705} done \u{274C} failed \u{2728}\u{231B}\u{1F7E2}",
+    ];
+    for text in texts {
+        let doc = Doc::new(text);
+        let seg = doc.layout(200)[0];
+        let width: usize = text.chars().map(cells).sum();
+        let boundaries: Vec<usize> = text
+            .grapheme_indices(true)
+            .map(|(i, _)| i)
+            .chain([text.len()])
+            .collect();
+        // Every pointer column, both directions: each end is on a whole character.
+        for a in 0..=width {
+            for b in 0..=width {
+                let (pa, pb) = (doc.pos_at(seg, a), doc.pos_at(seg, b));
+                assert!(boundaries.contains(&pa.byte) && boundaries.contains(&pb.byte), "{text:?} {a} {b}");
+                assert_eq!(doc.slice(pa, pb), doc.slice(pb, pa));
+            }
+        }
+        // By word and by line, as a double or triple click would take them.
+        let whole = doc.slice(Pos::default(), doc.end());
+        assert_eq!(whole, text);
+        let word = doc.slice(doc.pos_at(seg, 0), doc.pos_at(seg, 4));
+        assert!(text.starts_with(&word));
+    }
+    let doc = Doc::new("caf\u{65}\u{301}!");
+    let seg = doc.layout(20)[0];
+    // Dragging from the start over the accented letter copies it whole.
+    assert_eq!(doc.slice(doc.pos_at(seg, 0), doc.pos_at(seg, 4)), "caf\u{65}\u{301}");
+    assert_eq!(doc.slice(doc.pos_at(seg, 4), doc.pos_at(seg, 0)), "caf\u{65}\u{301}");
+    for c in ['\u{2705}', '\u{274C}', '\u{2728}', '\u{231B}', '\u{1F7E2}'] {
+        assert_eq!(cells(c), 2, "{c}");
+    }
+}

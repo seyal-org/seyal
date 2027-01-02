@@ -427,6 +427,32 @@ impl App {
         self.force_dirty = true;
     }
 
+    /// The command a menu opened on `pane` means: the one under the pointer, else the chosen
+    /// one, else the newest the window holds. Taken when the menu opens, not when it is pressed.
+    pub(super) fn output_pick(&mut self, pane: &str) -> Option<(String, u64)> {
+        if let Some(target) = self.command_under_pointer()
+            && target.view.pane == pane
+        {
+            return Some((target.view.session.clone(), target.item.id));
+        }
+        let session = self.views.iter().find(|v| v.pane == pane)?.session.clone();
+        if let Some((s, id)) = self.commands.chosen.clone()
+            && s == session
+        {
+            return Some((s, id));
+        }
+        let (_, items) = self.commands.cache.get(&session)?;
+        items.first().map(|i| (session.clone(), i.id))
+    }
+
+    /// Opens one command by id, or says it is no longer kept.
+    pub(super) fn open_command(&mut self, session: &str, id: u64) {
+        match self.command_item_of(session, id) {
+            Some(item) => self.open_output(session, &item),
+            None => self.confirm("That command is no longer kept, so its output cannot be opened"),
+        }
+    }
+
     /// One finished command of `session` by id, from the list Core keeps.
     pub(super) fn command_item_of(&mut self, session: &str, id: u64) -> Option<Item> {
         let (screen, _) = self.rt.screen(session)?;

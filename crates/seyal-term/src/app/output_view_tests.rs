@@ -599,3 +599,51 @@ fn edit_copy_copies_the_selection_of_the_view_not_the_terminal_behind() {
     app.apply_menu_action(menu_model::MenuAction::Copy);
     assert_eq!(RealClipboard::peek().as_deref(), Some("beta"));
 }
+
+#[test]
+fn the_right_click_menu_opens_the_command_it_was_opened_on_even_when_others_end_meanwhile() {
+    let Some(mut app) = window() else { return };
+    run(&mut app, "PROMPT='$ '; PS1='$ '");
+    let (session, first) = run(&mut app, "echo alpha-one");
+    run(&mut app, "echo beta-two");
+    let pane = app.focused.clone();
+    let view = app.views.iter().find(|v| v.pane == pane).unwrap().clone();
+    let geo = app.geometry().view(&view);
+    wait_for(&mut app, "the kept list", |a| {
+        a.settle_commands();
+        a.output_available()
+    });
+    let (screen, _) = app.rt.screen(&session).unwrap();
+    let items = app.command_items(&session, &screen);
+    let old = items.iter().find(|i| i.id == first).expect("the first command");
+    let (_, row, _) = old.rows(command_results::viewport_top(&screen));
+    let (cw, ch) = (app.cell.0 / app.scale, app.cell.1 / app.scale);
+    pointer_at(&mut app, [geo.content[0] + 4.0 * cw, geo.content[1] + (row as f32 + 0.5) * ch]);
+    app.show_sidebar_menu_in_text_for_test(&pane);
+    assert_eq!(app.commands.menu_pick, Some((session.clone(), first)));
+    let at = app
+        .panels
+        .workspace_menu
+        .as_ref()
+        .unwrap()
+        .actions
+        .iter()
+        .position(|a| *a == panels::SidebarMenuAction::OpenOutput)
+        .expect("the entry");
+    // Another command ends while the menu is open.
+    run(&mut app, "echo gamma-three");
+    app.finish_workspace_menu(Some(at));
+    wait_for(&mut app, "the text", |a| {
+        a.commands.output.as_ref().is_some_and(|v| v.doc().is_some())
+    });
+    assert_eq!(text_of(&app), "alpha-one");
+}
+
+#[test]
+fn a_command_that_is_no_longer_kept_says_so() {
+    let Some(mut app) = window() else { return };
+    let (session, id) = run(&mut app, "echo gone");
+    app.open_command(&session, id + 1000);
+    assert_eq!(app.overlay, Overlay::None);
+    assert!(app.commands.output.is_none());
+}

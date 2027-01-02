@@ -143,6 +143,10 @@ impl App {
         in_text: bool,
     ) {
         use super::panels::{SidebarMenu, SidebarMenuAction::*};
+        self.commands.menu_pick = match &target {
+            NavigationTarget::Pane(id) if in_text => self.output_pick(id),
+            _ => None,
+        };
         let colors = self.chrome_colors();
         let mut caption = None;
         let mut run_id = None;
@@ -547,7 +551,10 @@ impl App {
                         self.terminal_input("pane.focus", json!({"pane": id}));
                         self.focused = id;
                     }
-                    self.open_chosen_output();
+                    match self.commands.menu_pick.take() {
+                        Some((session, id)) => self.open_command(&session, id),
+                        None => self.open_chosen_output(),
+                    }
                 }
                 (DownloadFromHost, NavigationTarget::Pane(id)) => self.open_download(&id),
                 (ClearStatus | SnoozeStatus | RestoreStatus, NavigationTarget::Pane(id)) => {
