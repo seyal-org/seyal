@@ -909,10 +909,15 @@ impl Runtime {
                     "repo_count": x["repos"].as_array().map_or(0, Vec::len) as u64
                         + x["repos_more"].as_u64().unwrap_or(0)});
                 // Additive: the role the agent was started with and its kind's own name.
-                if let Some(role) = x["role"].as_str().filter(|r| !r.is_empty()) {
+                if let Some(role) = x["role"].as_str().map(|r| plain(r, 48)).filter(|r| !r.is_empty()) {
                     row["role"] = json!(role);
                 }
-                if let Some(label) = x["kind"].as_str().and_then(|k| kind_labels.get(k)) {
+                if let Some(label) = x["kind"]
+                    .as_str()
+                    .and_then(|k| kind_labels.get(k))
+                    .map(|l| plain(l, 48))
+                    .filter(|l| !l.is_empty())
+                {
                     row["kind_label"] = json!(label);
                 }
                 // Not in the layout: `pane` is null as in 1.0.0, the id held for it is additive.

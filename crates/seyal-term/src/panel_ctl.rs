@@ -490,7 +490,11 @@ impl App {
                 activity.runs = super::panels::parse_runs(&value);
             }
             let held = self.agent_list_held();
-            if self.panels.receive_activity(activity, held) {
+            let (changed, clock_only) = self.panels.receive_activity(activity, held);
+            if clock_only && self.activity_clock_is_shown() {
+                self.force_dirty = true;
+            }
+            if changed {
                 if let Some(run_id) = selected_run.as_deref()
                     && let Some(index) = self
                         .panels
@@ -504,6 +508,10 @@ impl App {
             }
             if rows != self.panels.rows {
                 self.pane_rows_replaced(rows);
+                self.force_dirty = true;
+            }
+            // The pane rows came after the list: a finished agent in the focused pane is a row.
+            if self.panels.refold_for_selection() {
                 self.force_dirty = true;
             }
         }

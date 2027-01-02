@@ -608,6 +608,8 @@ impl App {
         self.cx.held_key = input.repeat;
         if self.overlay == Overlay::None {
             self.last_typed_at = Some(Instant::now());
+            // Typing ends the pointer's hold on the Agents rows at once.
+            self.settle_agent_list();
         }
         if self.popover_transition.is_some_and(|(started, opening)| {
             !opening && started.elapsed() < self.popover_span(false)
@@ -1321,6 +1323,7 @@ impl App {
             && (self.overlay == Overlay::None || self.overlay == Overlay::Attention)
         {
             self.last_typed_at = Some(Instant::now());
+            self.settle_agent_list();
             for session in self.input_sessions() {
                 self.terminal_input("session.type_text", json!({"session":session,"text":t}));
             }

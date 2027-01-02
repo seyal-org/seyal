@@ -422,6 +422,7 @@ fn the_second_line_says_the_role_and_the_name_of_the_kind() {
         {"agent":"refund-bot","kind":"custom","parent":"add-refunds","state_id":"working","state_word":"x"}]);
     let mut state = PanelsState::new();
     state.activity = parse_activity(&json!({"activity":{"agents": rows}}));
+    state.fold_finished_requests();
     let line = |name: &str, title: &str| {
         let agent = state
             .activity
@@ -628,4 +629,101 @@ fn a_held_list_keeps_an_ended_agent_in_its_place_and_never_folds_unfinished_work
     // Let go: it is gone.
     assert!(state.settle_list());
     assert!(state.activity.agents.iter().all(|a| a.name != "one-w6"));
+}
+
+#[test]
+fn a_role_that_is_one_of_seyals_words_is_not_shown_as_a_role() {
+    let rows = json!([
+        {"agent":"boss","kind":"claude","kind_label":"Claude Code","state_id":"working","state_word":"x"},
+        {"agent":"w1","kind":"claude","role":"working","kind_label":"Claude Code","parent":"boss","state_id":"working","state_word":"x"},
+        {"agent":"w2","kind":"claude","role":"lead","kind_label":"Claude Code","parent":"boss","state_id":"working","state_word":"x"},
+        {"agent":"w3","kind":"claude","role":"Needs you","kind_label":"Claude Code","parent":"boss","state_id":"working","state_word":"x"}]);
+    let mut state = PanelsState::new();
+    state.activity = parse_activity(&json!({"activity":{"agents": rows}}));
+    state.fold_finished_requests();
+    let line = |name: &str| {
+        let agent = state
+            .activity
+            .agents
+            .iter()
+            .find(|a| a.name == name)
+            .unwrap();
+        state.agent_second_line(agent, "Some task")
+    };
+    assert_eq!(
+        line("boss"),
+        "lead, Claude Code",
+        "an agent that leads says so itself"
+    );
+    for worker in ["w1", "w2", "w3"] {
+        assert_eq!(line(worker), format!("{worker}, Claude Code"), "{worker}");
+    }
+}
+
+#[test]
+fn the_pane_rows_arriving_after_the_list_bring_a_finished_agent_back_as_a_row() {
+    let mut state = PanelsState::new();
+    let mut agents =
+        vec![json!({"agent":"lead","state_id":"working","state_word":"x","pane":"p-lead"})];
+    agents.extend((1..=7).map(|i| {
+        json!({"agent":format!("w{i}"),"parent":"lead","state_id":"completed","state_word":"x",
+               "pane":format!("p-w{i}")})
+    }));
+    state.activity = parse_activity(&json!({"activity":{"agents": agents}}));
+    state.fold_finished_requests();
+    assert!(
+        state
+            .agent_rows()
+            .iter()
+            .any(|i| i.folded_lead() == Some(0))
+    );
+    let rows = pane_rows(&json!({"rows":[
+        {"pane":"p-w3","tab":"t1","workspace":"w1","title":"x","focused":true,"cwd":"/"}]}));
+    state.replace_pane_rows(rows);
+    assert!(state.refold_for_selection());
+    let names: Vec<String> = state
+        .agent_rows()
+        .into_iter()
+        .map(|i| name(&state, i))
+        .collect();
+    assert!(names.contains(&"w3".to_string()), "{names:?}");
+    assert!(!state.refold_for_selection(), "nothing more to do");
+}
+
+#[test]
+fn a_list_in_which_only_the_clock_moved_stores_the_new_times_and_asks_for_no_redraw() {
+    let at = |secs: u64| {
+        parse_activity(&json!({"activity":{"agents":[
+            {"agent":"a","state_id":"working","state_word":"x","state_secs":secs}],
+            "background":[{"kind":"process","label":"job","program":"p","secs":secs,"agent":"a"}]}}))
+    };
+    let mut state = PanelsState::new();
+    assert_eq!(state.receive_activity(at(5), false), (true, false));
+    assert_eq!(state.receive_activity(at(9), false), (false, true));
+    assert_eq!(state.activity.agents[0].state_secs, Some(9));
+    assert_eq!(state.activity.background[0].secs, 9);
+    let details = state.agent_hover_details(&state.activity.agents[0], None, None, "a");
+    assert!(
+        details.iter().any(|d| d == "In this state for 9 sec"),
+        "{details:?}"
+    );
+    assert_eq!(state.receive_activity(at(9), false), (false, true));
+}
+
+#[test]
+fn settling_reports_a_change_of_pins_even_when_no_row_moved() {
+    let mut state = PanelsState::new();
+    let state_of = |last: &str| {
+        let mut agents = vec![json!({"agent":"boss","state_id":"working","state_word":"x"})];
+        agents.extend((1..=8).map(|i| {
+            let st = if i == 8 { last } else { "working" };
+            json!({"agent":format!("k{i}"),"parent":"boss","state_id":st,"state_word":"x"})
+        }));
+        parse_activity(&json!({"activity":{"agents": agents}}))
+    };
+    state.receive_activity(state_of("working"), false);
+    let rows = state.agent_rows();
+    state.receive_activity(state_of("awaiting_input"), true);
+    assert_eq!(state.agent_rows(), rows, "held: no row moved");
+    assert!(state.settle_list(), "the new pin is a change");
 }

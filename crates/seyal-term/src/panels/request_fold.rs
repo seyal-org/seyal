@@ -53,6 +53,8 @@ pub(in crate::app) struct RequestFold {
     last_agents: HashMap<String, AgentNode>,
     /// For each request of more than [`FOLD_OVER`] agents, how many were not finished.
     unfinished: HashMap<String, usize>,
+    /// The agents that were kept as rows for being selected or in the focused pane.
+    kept: HashSet<String>,
     held: bool,
     /// When the pointer last moved over the list.
     touched: Option<std::time::Instant>,
@@ -84,20 +86,39 @@ impl PanelsState {
 
     /// The list as a refresh gave it. False (and nothing redrawn) when it is the list already
     /// held; otherwise the rows are set from it, held or not.
-    pub(in crate::app) fn receive_activity(&mut self, activity: Activity, held: bool) -> bool {
+    /// Returns whether the rows changed, and whether only the clock did.
+    pub(in crate::app) fn receive_activity(
+        &mut self,
+        activity: Activity,
+        held: bool,
+    ) -> (bool, bool) {
         if self
             .fold
             .received
             .as_ref()
             .is_some_and(|last| same_but_the_clock(last, &activity))
         {
-            return false;
+            // Only the time moved: keep the new times (a card that is open shows them) and draw
+            // nothing by itself.
+            for (mine, new) in self.activity.agents.iter_mut().zip(&activity.agents) {
+                mine.state_secs = new.state_secs;
+            }
+            for (mine, new) in self
+                .activity
+                .background
+                .iter_mut()
+                .zip(&activity.background)
+            {
+                mine.secs = new.secs;
+            }
+            self.fold.received = Some(activity);
+            return (false, true);
         }
         self.fold.received = Some(activity.clone());
         self.activity = activity;
         self.fold.held = held;
         self.fold_finished_requests();
-        true
+        (true, false)
     }
 
     /// Tells the list whether the pointer or the keys are in it. Held, a refresh changes what the
@@ -143,6 +164,19 @@ impl PanelsState {
     /// received, with what ended gone and what is new in. True when they changed.
     pub(in crate::app) fn settle_list(&mut self) -> bool {
         if !std::mem::take(&mut self.fold.held) {
+            return false;
+        }
+        let before = (self.fold.rows.clone(), self.fold.needs.clone());
+        self.activity.agents.truncate(self.fold.raw_agents);
+        self.refold();
+        before != (self.fold.rows.clone(), self.fold.needs.clone())
+    }
+
+    /// The agent the person selected or is in changed since the rows were set (the pane rows
+    /// arrive after the list): fold again so a finished agent in that pane is a row. True when the
+    /// rows changed.
+    pub(in crate::app) fn refold_for_selection(&mut self) -> bool {
+        if self.fold.held || self.kept_names() == self.fold.kept {
             return false;
         }
         let before = self.fold.rows.clone();
@@ -301,6 +335,7 @@ impl PanelsState {
 
     fn fresh_rows(&mut self, full: &[usize]) -> (Vec<agents::Item>, HashMap<usize, Vec<usize>>) {
         let keep = self.kept_names();
+        self.fold.kept = keep.clone();
         let agents = &self.activity.agents;
         let mut rows = Vec::with_capacity(full.len());
         let mut folded = HashMap::new();

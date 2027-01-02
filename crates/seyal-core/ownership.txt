@@ -352,3 +352,5 @@ frozen-dirs
 # seyal-term/src/panels/agents/window.rs terminal
 # seyal-term/src/panels/agents/parts.rs terminal
 # seyal-term/src/panels/tests/many_agents_tests.rs terminal
+# seyal-term/src/panels/agents/rail.rs terminal
+# seyal-term/src/app/panel_tests/agent_list.rs terminal

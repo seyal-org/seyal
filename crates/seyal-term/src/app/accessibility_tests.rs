@@ -1194,7 +1194,10 @@ fn the_agents_heading_and_the_fold_row_are_in_the_accessibility_tree() {
     state.fold_finished_requests();
     let nav = AccessibilityIds::default().navigation_panel(&state, Appearance::default());
     let texts: Vec<&str> = nav.rows.iter().map(|(_, t, _)| t.as_str()).collect();
-    assert!(texts.contains(&"8 agents, 1 need you, 1 failed"), "{texts:?}");
+    assert!(
+        texts.contains(&"8 agents, 1 need you, 1 failed"),
+        "{texts:?}"
+    );
     assert!(
         texts.iter().any(|t| t.starts_with("5 agents done")),
         "{texts:?}"

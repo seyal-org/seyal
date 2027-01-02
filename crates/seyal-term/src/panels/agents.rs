@@ -54,10 +54,14 @@ const GRAB: f32 = 5.0;
 
 #[path = "agents/parts.rs"]
 mod parts;
+#[path = "agents/rail.rs"]
+mod rail;
 #[path = "agents/window.rs"]
 mod window;
 #[cfg(test)]
 pub(in crate::app) use parts::heading_counts;
+use rail::draw_rail_agent;
+pub(in crate::app) use rail::rail_more_tile;
 
 /// A row of the list: an agent (its index in `activity.agents`), or the fold of a request's
 /// finished agents (see [`Item::fold`]).
@@ -556,7 +560,13 @@ impl PanelsState {
     /// then what its kind calls itself. A kind that only says it is custom or generic gives way
     /// to the agent's own name.
     pub(in crate::app) fn agent_second_line(&self, agent: &AgentNode, base_title: &str) -> String {
-        let role = self.activity.roles.get(&agent.name).map(String::as_str);
+        let role = self
+            .activity
+            .roles
+            .get(&agent.name)
+            .map(String::as_str)
+            .filter(|role| !self.role_is_seyals_word(agent, role))
+            .or_else(|| self.is_lead(agent).then_some("lead"));
         let own = (!base_title.eq_ignore_ascii_case(&agent.name)).then_some(agent.name.as_str());
         let kind = self
             .activity
@@ -573,6 +583,34 @@ impl PanelsState {
             (Some(who), None) => who.to_owned(),
             (None, None) => String::new(),
         }
+    }
+
+    /// A role that is one of Seyal's own words (a state, or "lead" for an agent that leads
+    /// nothing) would read as if Seyal said it.
+    fn role_is_seyals_word(&self, agent: &AgentNode, role: &str) -> bool {
+        const WORDS: &[&str] = &[
+            "needs you",
+            "working",
+            "waiting",
+            "approval",
+            "awaiting input",
+            "background",
+            "running",
+            "succeeded",
+            "completed",
+            "done",
+            "finished",
+            "failed",
+            "on hold",
+            "idle",
+            "exited",
+            "lost",
+            "stale",
+            "unknown",
+            "blocked",
+        ];
+        let lower = role.trim().to_lowercase();
+        WORDS.contains(&lower.as_str()) || (lower == "lead" && !self.is_lead(agent))
     }
 
     /// The agent kind and its workspace, then its branch and claimed subagent count.
@@ -1279,94 +1317,6 @@ fn more_words(hidden: usize, asking: usize) -> String {
     } else {
         format!("{hidden} more ({asking} need you)")
     }
-}
-
-/// What did not fit on the rail: a tile that counts it, centred in `rect`.
-pub(in crate::app) fn rail_more_tile(
-    scene: &mut UiScene,
-    rect: Rect,
-    hidden: usize,
-    colors: ChromeColors,
-) {
-    use crate::app::tokens;
-    let size = crate::app::icon_metrics::TILE_RAIL;
-    let tile = [
-        rect[0] + (rect[2] - size) * 0.5,
-        rect[1] + (rect[3] - size.min(rect[3])) * 0.5,
-        size,
-        size.min(rect[3]),
-    ];
-    shape(scene, tile, 9.0, tokens::tray(colors.dark), NONE);
-    scene.text(UiText {
-        rect: tile,
-        text: format!("+{hidden}"),
-        size: 12.0,
-        color: tokens::text_on_tray(colors.dark),
-        weight: true,
-        align_center: true,
-        ..Default::default()
-    });
-}
-
-fn draw_rail_agent(
-    scene: &mut UiScene,
-    rect: Rect,
-    item: Item,
-    state: &PanelsState,
-    pointer: Point,
-    colors: ChromeColors,
-    appearance: &super::super::appearance::Appearance,
-) {
-    use crate::app::tokens;
-    if item.fold_lead().is_some() {
-        // The finished agents of a request: a tile with the mark of a finished agent.
-        if contains(rect, pointer) {
-            shape(scene, rect, 12.0, tokens::row_hover(colors.dark), NONE);
-        }
-        let size = crate::app::icon_metrics::TILE_RAIL;
-        let tile = [
-            rect[0] + (rect[2] - size) * 0.5,
-            rect[1] + (rect[3] - size) * 0.5,
-            size,
-            size,
-        ];
-        shape(scene, tile, 9.0, tokens::tray(colors.dark), NONE);
-        crate::app::kit::state_mark(
-            scene,
-            [tile[0] + size * 0.5, tile[1] + size * 0.5],
-            Status::Completed,
-            crate::app::kit::MarkSize::Rail,
-            colors,
-        );
-        return;
-    }
-    let Some(agent) = state.activity.agents.get(item.0) else {
-        return;
-    };
-    if state.show_typing_outline(agent) {
-        crate::app::kit::row_focus_ring(scene, rect, colors);
-    } else if contains(rect, pointer) {
-        shape(scene, rect, 12.0, tokens::row_hover(colors.dark), NONE);
-    }
-    let process = agent_tile(state, agent);
-    let status = PanelsState::agent_status(agent)
-        .map(|status| crate::app::kit::lifecycle_mark(status).unwrap_or(status));
-    let size = crate::app::icon_metrics::TILE_RAIL;
-    let at = [
-        rect[0] + (rect[2] - size) * 0.5,
-        rect[1] + (rect[3] - size) * 0.5,
-    ];
-    // The rail carries the shared state silhouette.
-    super::draw::tile(
-        scene,
-        at,
-        size,
-        Some(&process),
-        status,
-        colors.sidebar,
-        colors,
-        appearance,
-    );
 }
 
 #[allow(clippy::too_many_arguments)]

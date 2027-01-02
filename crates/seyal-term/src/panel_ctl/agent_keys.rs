@@ -34,6 +34,19 @@ impl App {
             && contains(self.panels.sidebar_view(sidebar).agents.section, point)
     }
 
+    /// Whether something on screen shows the seconds an agent or a job has spent where it is: an
+    /// agent's card, or the Activity panel.
+    pub(in crate::app) fn activity_clock_is_shown(&self) -> bool {
+        let card = matches!(
+            self.hints.tip.shown(),
+            Some(crate::app::hints::Tip::Agent(_))
+        ) || self.hints.card.shown().is_some()
+            || (self.panels.focus == Some(PanelFocus::Sidebar)
+                && self.panels.keyboard_focus
+                && self.panels.agent_keyboard.is_some());
+        card || (self.panels.right_shown() && self.panels.mode == RightMode::Activity)
+    }
+
     /// When the pointer's hold on the list runs out, for the event loop to wake up.
     pub(in crate::app) fn agent_list_hold_due(&self) -> Option<Instant> {
         self.panels

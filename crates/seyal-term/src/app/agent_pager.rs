@@ -450,11 +450,15 @@ mod tests {
         rt.call("agent.report", json!({"agent":"b1","state":"blocked"}))
             .unwrap();
         // Back in the first request: its header says 1 of 3, whatever the other holds.
-        rt.call("workspace.activate", json!({"workspace":first["workspace"]}))
-            .unwrap();
+        rt.call(
+            "workspace.activate",
+            json!({"workspace":first["workspace"]}),
+        )
+        .unwrap();
         rt.call("tab.activate", json!({"tab":first["tab"]["id"]}))
             .unwrap();
-        rt.call("pane.focus", json!({"pane":first["pane"]})).unwrap();
+        rt.call("pane.focus", json!({"pane":first["pane"]}))
+            .unwrap();
         app.refresh_layout();
         app.refresh_panels();
         let right = app
