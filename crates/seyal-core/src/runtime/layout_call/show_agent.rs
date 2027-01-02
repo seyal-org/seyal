@@ -530,7 +530,28 @@ impl Runtime {
         let original = self.model.locked().clone();
         // An agent that has a pane already: only go there. Nothing is closed for it.
         if let Some(own) = pane_of_session(&original, &chosen.session) {
-            return self.reveal_pane(&original, &own);
+            // Only the person is taken to a pane; a tool never moves the focus or the tab in
+            // front (an agent never takes the keys).
+            if person {
+                return self.reveal_pane(&original, &own);
+            }
+            let same_tab = pane_of_session(&original, &chosen.session)
+                .and_then(|pane| original.tab_id_of_pane(&pane))
+                .zip(
+                    rows.iter()
+                        .filter(|r| r.root == chosen.root && r.run == r.root)
+                        .find_map(|r| pane_of_session(&original, &r.session))
+                        .and_then(|lead| original.tab_id_of_pane(&lead)),
+                )
+                .is_some_and(|(mine, lead)| mine == lead);
+            return if same_tab {
+                Ok(json!({"shown": true, "changed": false, "pane": own}))
+            } else {
+                Err(err(
+                    "invalid_state",
+                    "that agent already has a pane of its own in another tab",
+                ))
+            };
         }
         let members: Vec<&Row> = rows.iter().filter(|r| r.root == chosen.root).collect();
         // The lead's tab, or the tab of the member that has the pane now (the lead may be the

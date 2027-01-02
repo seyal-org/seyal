@@ -739,3 +739,47 @@ fn after_a_cold_restart_the_lead_and_every_agent_are_back_and_the_file_is_an_ord
         ok(&rt, "pane.reveal", json!({"pane":id}));
     }
 }
+
+#[test]
+fn a_tool_showing_an_agent_in_a_narrow_tab_never_moves_the_focus_or_the_tab_in_front() {
+    let (rt, _, _) = request();
+    let tab = ok(&rt, "agent.list", json!({}))[0]["tab"]["id"].clone();
+    ok(
+        &rt,
+        "layout.report_grid",
+        json!({"tab":tab,"columns":76,"rows":40}),
+    );
+    // The person picks w3: it is the one pane of the narrow tab.
+    ok(&rt, "agent.show", json!({"agent":"w3"}));
+    // Then the person works in another tab.
+    let workspace = ok(&rt, "agent.list", json!({}))[0]["workspace"].clone();
+    ok(
+        &rt,
+        "tab.create",
+        json!({"workspace":workspace,"name":"elsewhere"}),
+    );
+    let focus = front_focus(&rt);
+    let front = ok(&rt, "tab.list", json!({}))
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["active"] == true)
+        .map(|t| t["id"].clone())
+        .unwrap();
+    assert_ne!(front, tab, "the person is in another tab");
+    // A tool shows w3 again: nothing moves.
+    let out = as_tool(&rt, |rt| rt.call("agent.show", json!({"agent":"w3"})));
+    assert!(
+        out.is_err() || out.as_ref().is_ok_and(|v| v["changed"] == false),
+        "{out:?}"
+    );
+    assert_eq!(front_focus(&rt), focus, "the focus stayed");
+    let now = ok(&rt, "tab.list", json!({}))
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["active"] == true)
+        .map(|t| t["id"].clone())
+        .unwrap();
+    assert_eq!(now, front, "the tab in front stayed");
+}

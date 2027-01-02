@@ -337,3 +337,29 @@ fn a_right_press_on_a_closed_row_opens_the_same_list_as_cmd_k() {
     assert_eq!(menu.subject.label, "orders-db");
     assert_eq!(menu.items[0].title, "Reopen");
 }
+
+/// The first shape a closed row draws is its tile: its fill is the kind's own colour.
+fn tile_fill_of(icon: &str) -> crate::app::gpu::UiColor {
+    use crate::app::{appearance::Appearance, gpu::UiScene};
+    let mut scene = UiScene::default();
+    let chrome = Appearance::default().colors(true, false);
+    let row = json!({"closed_row":true,"title":"t","description":"d","badge":"b",
+        "icon":icon,"available":true});
+    draw::row(&mut scene, [0.0, 0.0, 400.0, 44.0], &row, false, chrome, 1.0);
+    scene.shapes()[0].fill
+}
+
+#[test]
+fn a_closed_agent_takes_the_agent_colour_and_a_closed_terminal_the_shell_colour() {
+    use crate::app::{appearance::Appearance, gpu::UiScene, process_tile};
+    let chrome = Appearance::default().colors(true, false);
+    let plain = |token: Option<&str>| {
+        let mut scene = UiScene::default();
+        process_tile::draw(&mut scene, [0.0, 0.0], 32.0, token, None, [0; 4], chrome);
+        scene.shapes()[0].fill
+    };
+    let agent_token = process_tile::agent_token("agent");
+    assert_eq!(tile_fill_of("agent"), plain(Some(agent_token.as_str())));
+    assert_eq!(tile_fill_of("terminal"), plain(None));
+    assert_ne!(tile_fill_of("agent"), tile_fill_of("terminal"), "two kinds, two colours");
+}

@@ -60,9 +60,11 @@ pub(in crate::app) fn row(
     } else {
         outcome
     };
+    // The same mark the sidebar and the palette's agent choosers resolve: the agent glyph in the
+    // manifest's agent hue, and the shell's own tile for a terminal.
+    let agent = crate::app::process_tile::agent_token("agent");
     let tile = match row["icon"].as_str() {
-        // Agent tiles take the manifest's agent hue, not the generic action hue.
-        Some("agent") => TileKind::Process(Some("agent")),
+        Some("agent") => TileKind::Process(Some(agent.as_str())),
         Some("host") => TileKind::Servers,
         Some("layout") => TileKind::Action("layout"),
         _ => TileKind::Process(None),

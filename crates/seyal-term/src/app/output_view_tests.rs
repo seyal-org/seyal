@@ -510,7 +510,7 @@ fn search_the_menu_bar_and_the_right_click_menu_offer_it_only_where_there_is_a_c
     };
     assert!(found(&app, "output") && found(&app, "command output"));
     assert!(!found(&app, "copy") && !found(&app, ""));
-    #[cfg(target_os = "macos")]
+    // The menu's own wording does not depend on the platform: the model is built from a state.
     let entry = |state: &menu_model::MenuState| {
         menu_model::model(state)
             .into_iter()
@@ -523,11 +523,15 @@ fn search_the_menu_bar_and_the_right_click_menu_offer_it_only_where_there_is_a_c
             })
             .expect("the Edit entry")
     };
-    #[cfg(target_os = "macos")]
-    {
-        let (title, enabled) = entry(&app.menu_state());
-        assert!(!enabled && title.contains("no finished command"), "{title}");
-    }
+    let pane_state = |has_output| menu_model::MenuState {
+        has_pane: true,
+        has_output,
+        ..menu_model::MenuState::default()
+    };
+    let (title, enabled) = entry(&pane_state(false));
+    assert!(!enabled && title.contains("no finished command"), "{title}");
+    let (title, enabled) = entry(&pane_state(true));
+    assert!(enabled && title == "Open Command Output", "{title}");
     let pane = app.focused.clone();
     app.sidebar_menu_for_target(accessibility::NavigationTarget::Pane(pane.clone()));
     let before = app.panels.workspace_menu.as_ref().unwrap().actions.clone();

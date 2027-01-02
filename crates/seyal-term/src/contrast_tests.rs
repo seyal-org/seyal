@@ -455,3 +455,24 @@ fn no_source_line_sets_a_text_size_under_the_floor() {
     }
     assert!(found.is_empty(), "sizes under 12 pt:\n{}", found.join("\n"));
 }
+
+/// The grey at the right of a list row (its hint: a chord, a count, a place) reads at 4.5:1 on the
+/// popover in every palette and finish, as do the row's own second line and the empty-state text.
+#[test]
+fn the_text_at_the_right_of_a_list_row_reads_on_the_popover_in_every_palette() {
+    use crate::app::gpu::UiScene;
+    use crate::app::kit::{self, RowSpec, RowState};
+    for (name, c) in palettes() {
+        let mut scene = UiScene::default();
+        let spec = RowSpec {
+            subtitle: Some("sub"),
+            hint: Some("hint"),
+            ..RowSpec::new("title")
+        };
+        let ink = kit::menu_row(&mut scene, [0.0, 0.0, 300.0, 40.0], &spec, RowState::Normal, c);
+        let fill = tokens::popover_fill(c.dark);
+        check(&format!("{name} hint"), ink.hint, fill);
+        check(&format!("{name} subtitle"), ink.subtitle, fill);
+        check(&format!("{name} muted"), c.muted, fill);
+    }
+}
