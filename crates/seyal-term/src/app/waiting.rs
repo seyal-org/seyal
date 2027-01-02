@@ -692,6 +692,7 @@ impl App {
                 Queue {
                     session,
                     why: Why::Working,
+                    next: None,
                     items: rows
                         .iter()
                         .enumerate()

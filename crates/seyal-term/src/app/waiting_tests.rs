@@ -824,6 +824,7 @@ fn the_text_of_a_message_that_was_not_sent_can_still_be_changed_before_it_is_sen
         Queue {
             session,
             why: Why::Working,
+            next: None,
             items: vec![Msg {
                 id: 1 << 40,
                 text: "old words".into(),
