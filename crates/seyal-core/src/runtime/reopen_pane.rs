@@ -736,6 +736,21 @@ mod tests {
                 ok(&self.r, "session.send_text", p);
             }
 
+            /// Types a line to `cat` and waits for its echo and for what `cat` wrote. The
+            /// terminal can echo the next line in the middle of a write, so a line typed
+            /// earlier would split this one's rows.
+            fn type_line_to_cat(&self, session: &str, line: &str) {
+                let copies = |text: &str| text.lines().filter(|l| l.trim_end() == line).count();
+                let before = copies(&screen_with(&self.r, session, ""));
+                self.type_line(session, line);
+                screen_until(&self.r, session, |text| {
+                    // The newline is a write of its own: the row is done once the cursor left it.
+                    copies(text) >= before + 2
+                        && ok(&self.r, "session.screen", json!({"session": session}))["cursor"]["x"]
+                            == 0
+                });
+            }
+
             fn save(&self, session: &str) {
                 ok(&self.r, "history.save", json!({"session": session}));
             }
@@ -827,18 +842,11 @@ mod tests {
                 .lines()
                 .filter(|l| l.contains("restored history"))
                 .collect();
-            e.type_line(&other, "zebra-a");
+            e.type_line_to_cat(&other, "zebra-a");
             for mark in &marks {
-                e.type_line(&other, mark.trim_end());
+                e.type_line_to_cat(&other, mark.trim_end());
             }
-            e.type_line(&other, "own-last");
-            // The PTY can echo the final input before cat has written its output.
-            screen_until(&e.r, &other, |text| {
-                text.lines()
-                    .filter(|line| line.trim_end() == "own-last")
-                    .count()
-                    >= 2
-            });
+            e.type_line_to_cat(&other, "own-last");
             e.save(&other);
             let got = ok(&e.r, "history.get", json!({"session": other}));
             let lines = got["lines"].as_array().unwrap();
@@ -1122,9 +1130,8 @@ mod tests {
             let shown = screen_with(&e.r, &e.session, "reconnected");
             let line = shown.lines().find(|l| l.contains("reconnected")).unwrap();
             for typed in ["own-before", line.trim_end(), "own-after"] {
-                e.type_line(&e.session, typed);
+                e.type_line_to_cat(&e.session, typed);
             }
-            screen_with(&e.r, &e.session, "own-after");
             e.save(&e.session);
             let got = e.saved_of(&e.session);
             assert!(

@@ -474,7 +474,14 @@ def unsuitable_session():
     out = sh(["ioreg", "-r", "-k", "IOConsoleLocked", "-d", "1"])
     if '"IOConsoleLocked" = Yes' in out:
         return "console is locked"
+    # A locked screen can leave IOConsoleLocked at No; the session record carries the lock.
+    if '"CGSSessionScreenIsLocked"=Yes' in out.replace(" ", ""):
+        return "screen is locked"
     return None
+
+
+# A first draw skipped while the window is being created lasts tens of milliseconds; longer means nobody could see it.
+OCCLUSION_LIMIT_US = 1_000_000
 
 
 def read_trace(path):
@@ -518,6 +525,9 @@ def read_trace(path):
     # content on screen, is a window nobody could see.
     first = out["events"].get("first_shell_content")
     if seen and seen[-1][0] != "window_unoccluded":
+        occluded += 1
+    # A window that waited for the screen (locked, display asleep, covered) is not a start-up time.
+    if seen and seen[-1][0] == "window_unoccluded" and seen[-1][1] - seen[0][1] > OCCLUSION_LIMIT_US:
         occluded += 1
     occluded += sum(1 for ev, t in seen if ev != "window_unoccluded" and first is not None and t > first)
     if out["epoch_ns"] is None:
@@ -928,6 +938,7 @@ def selftest():
     check(not trace_of(ps, '{"t_us":2,"ev":"surface_occluded"}', '{"t_us":3,"ev":"window_unoccluded"}', '{"t_us":9,"ev":"first_shell_content"}')["problems"], "a skipped first draw resolved by window_unoccluded is tolerated")
     check(any("occluded" in p for p in trace_of(ps, '{"t_us":2,"ev":"surface_occluded"}', '{"t_us":9,"ev":"first_shell_content"}')["problems"]), "an unresolved skipped draw is a problem")
     check(not trace_of(ps, '{"t_us":2,"ev":"window_occluded"}', '{"t_us":3,"ev":"window_unoccluded"}', '{"t_us":9,"ev":"first_shell_content"}')["problems"], "a brief occlusion while the window is created is tolerated")
+    check(any("occluded" in p for p in trace_of(ps, '{"t_us":2,"ev":"surface_occluded"}', '{"t_us":7000000,"ev":"window_unoccluded"}', '{"t_us":7001000,"ev":"first_shell_content"}')["problems"]), "a skipped first draw that lasted seconds is a problem, not a start-up time")
     check(any("occluded" in p for p in trace_of(ps, '{"t_us":5,"ev":"first_shell_content"}', '{"t_us":9,"ev":"window_occluded"}', '{"t_us":12,"ev":"window_unoccluded"}')["problems"]), "occlusion after first content is a problem")
     check(any("process_start" in p for p in trace_of('{"t_us":9,"ev":"present"}')["problems"]), "a trace without process_start is a problem")
     check(any("malformed" in p for p in trace_of(ps, '{"ev":"trace_capped"}', '{"t_us":9,"ev":"present"}')["problems"]), "an event without t_us is malformed, not a crash")

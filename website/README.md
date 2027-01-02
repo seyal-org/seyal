@@ -173,7 +173,7 @@ steady. Marks like `[[g:text]]` become classed spans; nothing is set as HTML. Sc
   `RELEASES_ALLOW_SHALLOW=1` for missing tags.
 - Deployment CI passes a GitHub Releases snapshot through `SITE_PUBLISHED_RELEASES`. The build only lists a
   reachable SemVer tag as public when it has a published release with matching channel, app archive, checksum and
-  cask assets. For production, `SITE_RELEASE_TAG` must resolve to the exact checkout and its release must pass
+  cask assets. For production, `SITE_RELEASE_TAG` must be part of the checkout and its release must pass
   these checks. Draft release text stays out of the export.
 - `deriveDownloadState` gives `no-public-release | prerelease-available | stable`. `site/download.ts` `installOptions` is the only
   source of install commands and archive links and returns nothing without a public release; the Download page, a build-from-source

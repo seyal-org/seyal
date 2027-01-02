@@ -157,6 +157,27 @@ pub(in crate::app) fn width(text: &str, size: f32, weight: W) -> Option<f32> {
     Some(w)
 }
 
+/// What the first frame measures: each weight at the small UI size. Shaping a face for the first
+/// time costs several milliseconds, so it is done once here, on a spare thread, while the window
+/// waits for its layout. A width does not depend on what was measured before.
+const WARM: [(f32, W); 3] = [(12.0, W::Regular), (12.0, W::Medium), (12.0, W::Semibold)];
+const WARM_TEXT: &str = "Tabs 0";
+
+/// Shapes one string in each weight, so the first frame finds the faces loaded.
+fn warm() {
+    for (size, weight) in WARM {
+        let _ = width(WARM_TEXT, size, weight);
+    }
+}
+
+/// Starts [`warm`] on a spare thread (once a face is installed). Without a thread to spare the first
+/// frame measures as it needs to.
+pub(in crate::app) fn prewarm() {
+    let _ = std::thread::Builder::new()
+        .name("text-warm".into())
+        .spawn(warm);
+}
+
 /// Keep the editor geometry in the same face as the glyphs.
 pub(in crate::app) fn set_mono_family(family: Option<String>) {
     if let Some(m) = MEASURER.lock().unwrap_or_else(|e| e.into_inner()).as_mut()
@@ -309,6 +330,44 @@ mod tests {
             big > regular * 1.6 && big < regular * 2.1,
             "{big} vs {regular}"
         );
+    }
+
+    /// The first frame's faces are shaped ahead of it, and no width changes because of that.
+    #[test]
+    fn warming_shapes_the_first_frames_weights_and_changes_no_width() {
+        if !face() {
+            return;
+        }
+        let cached = || {
+            let guard = MEASURER.lock().unwrap();
+            let m = guard.as_ref().unwrap();
+            WARM.iter().all(|&(size, weight)| {
+                m.cache
+                    .get(&(size.to_bits(), weight))
+                    .is_some_and(|texts| texts.contains_key(WARM_TEXT))
+            })
+        };
+        let before: Vec<f32> = WARM
+            .iter()
+            .map(|&(size, weight)| width(WARM_TEXT, size, weight).unwrap())
+            .collect();
+        // Another test may empty the shared cache between the two steps: try again, a few times.
+        let warmed = (0..5).any(|_| {
+            {
+                let mut guard = MEASURER.lock().unwrap();
+                let m = guard.as_mut().unwrap();
+                m.cache.clear();
+                m.entries = 0;
+            }
+            warm();
+            cached()
+        });
+        assert!(warmed, "warm() left the first frame's weights unmeasured");
+        let after: Vec<f32> = WARM
+            .iter()
+            .map(|&(size, weight)| width(WARM_TEXT, size, weight).unwrap())
+            .collect();
+        assert_eq!(before, after);
     }
 
     #[test]

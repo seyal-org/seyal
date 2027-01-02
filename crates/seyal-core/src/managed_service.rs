@@ -12,7 +12,6 @@ use std::{
 use rustix::{
     io::{Errno, FdFlags, fcntl_setfd, ioctl_fionbio},
     net::{AddressFamily, SocketAddrUnix, SocketType, connect, socket},
-    process::{Pid, getpgid, getpgrp},
 };
 
 pub(crate) const ENV: &str = "SEYAL_MANAGED_SERVICE";
@@ -23,10 +22,12 @@ pub(crate) fn enabled() -> bool {
 }
 
 pub(crate) fn in_service_group(pid: u32) -> bool {
+    let group = |pid| crate::platform::process::group_id(pid).ok().flatten();
+    // A group that cannot be named (0 in a PID namespace) is not shown to be this one.
     i32::try_from(pid)
         .ok()
-        .and_then(Pid::from_raw)
-        .is_some_and(|pid| getpgid(Some(pid)).is_ok_and(|group| group == getpgrp()))
+        .and_then(group)
+        .is_some_and(|group| Some(group) == crate::platform::process::own_group_id())
 }
 
 /// Keep the retiring daemon alive until its cold replacement has bound the public socket.
