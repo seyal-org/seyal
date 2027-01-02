@@ -20,10 +20,12 @@ use std::{
 
 const POLL: Duration = Duration::from_millis(40);
 /// One step of the script: its place, what to show in the header and the shell text to run.
+/// `hide` names the secret variables this step does not use; the step does not see them.
 pub(super) struct ScriptStep<'a> {
     pub number: usize,
     pub total: usize,
     pub command: &'a str,
+    pub hide: &'a [String],
 }
 
 fn header(command: &str) -> String {
@@ -38,55 +40,97 @@ fn header(command: &str) -> String {
 /// The script for the shell. `dir` is the working directory, `results` the private directory.
 /// Every value is a single-quoted word; each step runs through `eval` of one such word, in a
 /// subshell where the shell has one, so a syntax error or an `exit` fails that step only.
+///
+/// The script goes on to a step only when Core says so: after a step that passed it waits for
+/// `N.go`, and no `go` (or a results directory that is gone) ends the script. A failed step ends
+/// it at once.
+///
+/// A start file may have changed the shell under the script, so the script protects its own
+/// words: each is called past aliases and functions (`\builtin word`), functions that replace
+/// `builtin` are removed first, files are written with `>|` (no-clobber), `&& ok || fail` keeps
+/// `set -e` from ending it, and every expansion is quoted (a changed `IFS`). Its variables
+/// have long private names.
 pub(super) fn script(shell: Shell, dir: &Path, results: &Path, steps: &[ScriptStep<'_>]) -> String {
     let q = |text: &str| quoted(text, shell);
     let (d, r) = (q(&dir.to_string_lossy()), q(&results.to_string_lossy()));
     let mut out = String::new();
-    let fish = matches!(shell, Shell::Fish);
-    if fish {
-        out.push_str(&format!("set R {r}\nset D {d}\n"));
+    if matches!(shell, Shell::Fish) {
+        out.push_str(&format!(
+            "set -g __sy_r {r}\nset -g __sy_d {d}\nset -g __sy_cur 0\n"
+        ));
+        // `exit` inside a step ends the shell. The shell tells this handler the status, and the
+        // step that was running gets that status as its result.
         out.push_str(
-            "builtin cd -- $D 2>/dev/null; or begin; printf 'Cannot enter %s\\n' $D; exit 1; end\n",
+            "function __sy_exit --on-event fish_exit\n\
+             builtin test $__sy_cur -gt 0; and not builtin test -e $__sy_r/$__sy_cur.end; and builtin printf '%s\\n' $argv[1] > $__sy_r/$__sy_cur.end\n\
+             end\n\
+             builtin cd -- $__sy_d 2>/dev/null; or begin; builtin printf 'Cannot enter %s\\n' $__sy_d; builtin exit 1; end\n\
+             builtin printf '' > $__sy_r/ready\n",
         );
-        out.push_str("printf '' > $R/ready\n");
-    } else {
-        out.push_str(&format!("R={r}\nD={d}\n"));
-        out.push_str(
-            "cd -- \"$D\" 2>/dev/null || { printf 'Cannot enter %s\\n' \"$D\"; exit 1; }\n",
-        );
-        out.push_str(": >| \"$R/ready\"\n");
-    }
-    for step in steps {
-        let n = step.number;
-        let title = q(&header(step.command));
-        let body = q(step.command);
-        if fish {
+        for step in steps {
+            let (n, title, body) = (step.number, q(&header(step.command)), q(step.command));
+            let hide: String = step
+                .hide
+                .iter()
+                .map(|name| format!("builtin set -lx {name}; "))
+                .collect();
             out.push_str(&format!(
-                "printf '\\nStep %s of %s  %s\\n' {n} {} {title}\n\
-                 printf '' > $R/{n}.begin\n\
-                 begin; eval {body}; end\n\
-                 set s $status\n\
-                 builtin cd -- $D\n\
-                 printf '%s\\n' $s > $R/{n}.end\n\
-                 set w 0\n\
-                 while not test -e $R/{n}.ack; and test $w -lt 600; command sleep 0.05; set w (math $w + 1); end\n\
-                 test $s -eq 0; or exit $s\n",
+                "builtin printf '\\nStep %s of %s  %s\\n' {n} {} {title}\n\
+                 set -g __sy_cur {n}\n\
+                 builtin printf '' > $__sy_r/{n}.begin\n\
+                 begin; {hide}builtin eval {body}; end\n\
+                 builtin set __sy_s $status\n\
+                 builtin cd -- $__sy_d\n\
+                 builtin printf '%s\\n' $__sy_s > $__sy_r/{n}.end\n\
+                 builtin test $__sy_s -eq 0; or builtin exit $__sy_s\n",
                 step.total
             ));
-        } else {
-            // `&& s=0 || s=$?` keeps a start file's `set -e` from ending the script here.
+            if n < step.total {
+                out.push_str(&format!(
+                    "builtin set __sy_w 0\n\
+                     while not builtin test -e $__sy_r/{n}.go\n\
+                     builtin test -d $__sy_r; or builtin exit 1\n\
+                     builtin test $__sy_w -lt 600; or builtin exit 1\n\
+                     builtin command sleep 0.05\n\
+                     builtin set __sy_w (builtin math $__sy_w + 1)\n\
+                     end\n"
+                ));
+            }
+        }
+        out.push_str("builtin exit 0\n");
+        return out;
+    }
+    out.push_str(&format!("__sy_r={r}\n__sy_d={d}\n"));
+    out.push_str(
+        "\\unset -f builtin unset 2>/dev/null || :\n\
+         \\builtin unset -f printf eval exit cd test '[' sleep command 2>/dev/null || :\n\
+         \\builtin cd -- \"$__sy_d\" 2>/dev/null || { \\builtin printf 'Cannot enter %s\\n' \"$__sy_d\"; \\builtin exit 1; }\n\
+         : >| \"$__sy_r/ready\"\n",
+    );
+    for step in steps {
+        let (n, title, body) = (step.number, q(&header(step.command)), q(step.command));
+        let hide: String = step.hide.iter().map(|name| format!(" {name}")).collect();
+        out.push_str(&format!(
+            "\\builtin printf '\\nStep %s of %s  %s\\n' {n} {} {title}\n\
+             : >| \"$__sy_r/{n}.begin\"\n\
+             ( \\builtin unset __sy_r __sy_d{hide}; \\builtin eval {body} ) && __sy_s=0 || __sy_s=$?\n\
+             \\builtin printf '%s\\n' \"$__sy_s\" >| \"$__sy_r/{n}.end\"\n\
+             \\builtin test \"$__sy_s\" -eq 0 || \\builtin exit \"$__sy_s\"\n",
+            step.total
+        ));
+        if n < step.total {
             out.push_str(&format!(
-                "printf '\\nStep %s of %s  %s\\n' {n} {} {title}\n\
-                 : >| \"$R/{n}.begin\"\n\
-                 ( unset R D; eval {body} ) && s=0 || s=$?\n\
-                 printf '%s\\n' \"$s\" >| \"$R/{n}.end\"\n\
-                 w=0; while [ ! -e \"$R/{n}.ack\" ] && [ \"$w\" -lt 600 ]; do command sleep 0.05; w=$((w+1)); done\n\
-                 [ \"$s\" -eq 0 ] || exit \"$s\"\n",
-                step.total
+                "__sy_w=0\n\
+                 while \\builtin test ! -e \"$__sy_r/{n}.go\"; do\n\
+                 \\builtin test -d \"$__sy_r\" || \\builtin exit 1\n\
+                 \\builtin test \"$__sy_w\" -lt 600 || \\builtin exit 1\n\
+                 \\builtin command sleep 0.05 || :\n\
+                 __sy_w=$((__sy_w+1))\n\
+                 done\n"
             ));
         }
     }
-    out.push_str("exit 0\n");
+    out.push_str("\\builtin exit 0\n");
     out
 }
 
@@ -101,7 +145,9 @@ pub(super) fn argv(program: &Path, script: String) -> Vec<String> {
     ]
 }
 
-/// A private directory for the script's reports; removed with the run.
+/// A private directory (mode 0700) for the script's reports; removed with the run. It is not a
+/// secret from a step of the same user, who can read its path from the shell's command line;
+/// what Core reads from it is only small regular files.
 struct Results(PathBuf);
 impl Results {
     fn create() -> Result<Self, ErrorBody> {
@@ -119,16 +165,29 @@ impl Results {
     fn has(&self, name: &str) -> bool {
         self.0.join(name).exists()
     }
-    /// The exit status of a step, only from a whole line of 1 to 3 digits.
+    /// The exit status of a step, only from a small regular file with a whole line of 1 to 3
+    /// digits. A pipe or link with that name is not read.
     fn end(&self, number: usize) -> Option<u32> {
-        let text = fs::read_to_string(self.0.join(format!("{number}.end"))).ok()?;
+        use std::io::Read;
+        let path = self.0.join(format!("{number}.end"));
+        let meta = fs::symlink_metadata(&path).ok()?;
+        if !meta.file_type().is_file() || meta.len() > 8 {
+            return None;
+        }
+        let mut text = String::new();
+        fs::File::open(&path)
+            .ok()?
+            .take(9)
+            .read_to_string(&mut text)
+            .ok()?;
         let digits = text.strip_suffix('\n')?;
         (!digits.is_empty() && digits.len() <= 3 && digits.bytes().all(|b| b.is_ascii_digit()))
             .then(|| digits.parse().ok())
             .flatten()
     }
-    fn ack(&self, number: usize) {
-        let _ = fs::write(self.0.join(format!("{number}.ack")), b"");
+    /// Tells the script to start the step after `number`.
+    fn go(&self, number: usize) {
+        let _ = fs::write(self.0.join(format!("{number}.go")), b"");
     }
 }
 impl Drop for Results {
@@ -138,7 +197,8 @@ impl Drop for Results {
 }
 
 /// Ends every process that belongs to the pane's terminal session, except the shell itself
-/// unless `leader` is set. A program that started its own session escapes this.
+/// unless `leader` is set (and then also not the script's own wait). A program that started its
+/// own session escapes this.
 fn end_session(sid: i32, leader: bool) {
     use rustix::process::Signal;
     let sys = &crate::platform::sys::signal;
@@ -146,6 +206,16 @@ fn end_session(sid: i32, leader: bool) {
     if let Some(all) = crate::platform::process::pids() {
         for pid in all {
             if (pid != sid || leader) && crate::platform::process::session_of(pid) == Some(sid) {
+                let waiting = !leader
+                    && u32::try_from(pid).is_ok_and(|p| {
+                        crate::platform::process::parent(p) == u32::try_from(sid).ok()
+                            && crate::platform::process::argv(p).is_some_and(|a| {
+                                a.len() == 2 && a[0].ends_with("sleep") && a[1] == "0.05"
+                            })
+                    });
+                if waiting {
+                    continue;
+                }
                 let _ = sys(pid, Signal::KILL);
                 seen = true;
             }
@@ -154,6 +224,16 @@ fn end_session(sid: i32, leader: bool) {
     if !seen && leader && crate::platform::process::session_of(sid) == Some(sid) {
         let _ = crate::platform::sys::signal_group(sid, Signal::KILL);
         let _ = sys(sid, Signal::KILL);
+    }
+}
+
+/// Ends the pane's processes however the run is left.
+struct Cleanup(Option<i32>);
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        if let Some(sid) = self.0 {
+            end_session(sid, true);
+        }
     }
 }
 
@@ -248,17 +328,42 @@ pub(super) fn drive(
         return Ok(());
     };
     let total = work.stored.workflow.steps().len();
+    if life.stopping() || !allowed(rt, work, target) {
+        return Err(err("denied", "workflow execution is no longer authorized"));
+    }
     let results = Results::create()?;
+    #[cfg(test)]
+    rt.workflows
+        .test_results
+        .locked()
+        .insert(id.to_owned(), results.0.clone());
+    // Each step sees only the secrets it names.
+    let names: std::collections::BTreeSet<&String> = plan
+        .iter()
+        .flat_map(|d| d.prepared.environment.iter().map(|(name, _)| name))
+        .collect();
+    let hidden: Vec<Vec<String>> = plan
+        .iter()
+        .map(|d| {
+            names
+                .iter()
+                .filter(|name| !d.prepared.environment.iter().any(|(own, _)| own == **name))
+                .map(|name| (*name).clone())
+                .collect()
+        })
+        .collect();
     let text = script(
         work.invocation.shell,
         &work.invocation.cwd,
         &results.0,
         &plan
             .iter()
-            .map(|d| ScriptStep {
+            .zip(&hidden)
+            .map(|(d, hide)| ScriptStep {
                 number: d.index + 1,
                 total,
                 command: &d.prepared.command,
+                hide,
             })
             .collect::<Vec<_>>(),
     );
@@ -331,6 +436,8 @@ fn follow(
         .session(session)
         .and_then(|s| s.pids().0)
         .and_then(|pid| i32::try_from(pid).ok());
+    // However this function is left, the pane's programs end with it.
+    let _cleanup = Cleanup(sid);
     let leave = |leader: bool| {
         if let Some(sid) = sid {
             end_session(sid, leader);
@@ -338,8 +445,10 @@ fn follow(
     };
     let mut at = 0; // index in `plan` of the step the script is in
     loop {
-        // Read before the reports, so a step that ends just before the pane does is counted.
-        let gone = rt.session(session).is_none_or(|s| s.snapshot().exited);
+        // Read before the reports, so a step that ends just before the pane does is counted. A
+        // pane that was closed is gone even while its session is kept for Undo.
+        let gone = rt.session(session).is_none_or(|s| s.snapshot().exited)
+            || !rt.model.locked().panes.iter().any(|p| p.id == pane);
         // What the script reported, oldest first. A step that ended is final; the next begins.
         while let Some(step) = plan.get(at) {
             let number = step.index + 1;
@@ -362,7 +471,6 @@ fn follow(
             };
             // Anything the step left behind ends before the next one starts.
             leave(false);
-            results.ack(number);
             let mut runs = rt.workflows.runs.locked();
             let entry = runs.find(id)?;
             if entry.record.step_run.stopped {
@@ -380,14 +488,25 @@ fn follow(
                 return Ok(());
             }
             at += 1;
+            if at < plan.len() {
+                // The next step starts only on a clear go: the person still allows it and has
+                // not stopped the run. Nothing else lets the script go on.
+                if life.stopping() || !allowed(rt, work, target) {
+                    return Err(err("denied", "workflow execution is no longer authorized"));
+                }
+                let mut runs = rt.workflows.runs.locked();
+                if runs.find(id)?.record.step_run.stopped {
+                    return Ok(());
+                }
+                results.go(number);
+            }
         }
         if at == plan.len() {
             return Ok(());
         }
         let cancelled = life.stopping()
             || (rt.st.dir.is_some() && !rt.owns_state_dir())
-            || work.caller.grant().is_some_and(|g| !rt.grant_alive(g))
-            || !allowed(rt, work, target);
+            || work.caller.grant().is_some_and(|g| !rt.grant_alive(g));
         let stopped = rt
             .workflows
             .runs

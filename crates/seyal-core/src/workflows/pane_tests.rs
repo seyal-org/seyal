@@ -1,5 +1,6 @@
 //! Runs in a pane of their own, with real shells and real panes in a throwaway state folder.
 use super::{fill::Shell, pane_run};
+use crate::sync::LockExt;
 use crate::{
     runtime::Runtime,
     test_support::{remove_own, unique_dir},
@@ -10,6 +11,19 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+
+/// Alive and not a zombie (a zombie waits for a parent that never looks, as in a container).
+fn running(pid: i32) -> bool {
+    if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        return !stat
+            .rsplit(')')
+            .next()
+            .unwrap_or("")
+            .trim_start()
+            .starts_with('Z');
+    }
+    crate::childenv::pid_alive(pid)
+}
 
 fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     let end = Instant::now() + Duration::from_secs(20);
@@ -181,7 +195,7 @@ fn stop_ends_the_step_and_what_it_started() {
     f.rt.call("workflow.stop", json!({"run_id": id})).unwrap();
     let stopped = wait_for(&f.rt, &id, |r| r["active"] == false);
     assert_eq!(stopped["steps"], json!(["Unknown", "NotStarted"]));
-    wait_until("child gone", || !crate::childenv::pid_alive(pid));
+    wait_until("child gone", || !running(pid));
     assert!(!f.dir.join("after").exists());
 }
 
@@ -379,6 +393,7 @@ fn values_reach_each_shell_as_one_piece_of_text() {
                     number: 1,
                     total: 1,
                     command: &prepared.command,
+                    hide: &[],
                 }],
             );
             let out = std::process::Command::new(&path)
@@ -421,4 +436,485 @@ fn a_restart_during_a_pane_run_leaves_the_step_unknown_and_its_record_without_ou
     let disk = std::fs::read_to_string(f.state.join("workflow-runs.json")).unwrap();
     assert!(!disk.contains("pane-only-text"));
     assert!(!f.dir.join("after").exists());
+}
+
+/// The shells installed here, each once: (kind, path). Dedupes by the version line.
+fn installed() -> Vec<(Shell, PathBuf)> {
+    let mut seen = Vec::new();
+    let mut out = Vec::new();
+    for (kind, name, paths) in [
+        (
+            Shell::Bash,
+            "bash",
+            [
+                "/bin/bash",
+                "/usr/bin/bash",
+                "/opt/homebrew/bin/bash",
+                "/usr/local/bin/bash",
+            ],
+        ),
+        (
+            Shell::Zsh,
+            "zsh",
+            [
+                "/bin/zsh",
+                "/usr/bin/zsh",
+                "/opt/homebrew/bin/zsh",
+                "/usr/local/bin/zsh",
+            ],
+        ),
+        (
+            Shell::Fish,
+            "fish",
+            [
+                "/bin/fish",
+                "/usr/bin/fish",
+                "/opt/homebrew/bin/fish",
+                "/usr/local/bin/fish",
+            ],
+        ),
+    ] {
+        for path in paths {
+            let Ok(done) = std::process::Command::new(path).arg("--version").output() else {
+                continue;
+            };
+            let key = (name, String::from_utf8_lossy(&done.stdout).into_owned());
+            if !seen.contains(&key) {
+                seen.push(key);
+                out.push((kind, PathBuf::from(path)));
+            }
+        }
+    }
+    out
+}
+
+impl Fixture {
+    /// The shell at `real`, started with a private home whose start file is `rc`.
+    fn shell_with(&self, kind: Shell, real: &Path, n: usize, rc: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let home = self.dir.join(format!("home{n}"));
+        let bin = self.dir.join(format!("bin{n}"));
+        std::fs::create_dir_all(&bin).unwrap();
+        let (name, setup) = match kind {
+            Shell::Bash => {
+                std::fs::create_dir_all(&home).unwrap();
+                std::fs::write(
+                    home.join(".bash_profile"),
+                    "[ -f ~/.bashrc ] && . ~/.bashrc\n",
+                )
+                .unwrap();
+                std::fs::write(home.join(".bashrc"), rc).unwrap();
+                ("bash", String::new())
+            }
+            Shell::Zsh => {
+                std::fs::create_dir_all(&home).unwrap();
+                std::fs::write(home.join(".zshrc"), rc).unwrap();
+                ("zsh", format!("export ZDOTDIR='{}'", home.display()))
+            }
+            Shell::Fish => {
+                std::fs::create_dir_all(home.join(".config/fish")).unwrap();
+                std::fs::write(home.join(".config/fish/config.fish"), rc).unwrap();
+                (
+                    "fish",
+                    format!("export XDG_CONFIG_HOME='{}/.config'", home.display()),
+                )
+            }
+        };
+        let path = bin.join(name);
+        std::fs::write(
+            &path,
+            format!(
+                "#!/bin/sh\nexport HOME='{h}'\n{setup}\nexec '{real}' \"$@\"\n",
+                h = home.display(),
+                real = real.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+}
+
+const TRICKY: &str = "a !! b $(touch injected) `touch injected` 'q' \"d\" -x\nline";
+
+/// What a start file can do to the shell under the script: each case is one start file (for the
+/// bash and zsh family, and for fish) and the run must still pass with the value intact.
+fn rc_cases(kind: Shell) -> Vec<(&'static str, &'static str)> {
+    if matches!(kind, Shell::Fish) {
+        return vec![
+            (
+                "functions",
+                "function printf; echo hijacked; return 9; end\nfunction eval; return 9; end\nfunction exit; return 9; end\nfunction builtin; return 9; end\nfunction command; return 9; end\nfunction cd; return 9; end\nfunction test; return 9; end\nfunction sleep; return 9; end\nfunction set; return 9; end\nfunction math; return 9; end\n",
+            ),
+            (
+                "alias",
+                "alias printf 'echo hijacked'\nalias eval false\nalias exit false\nalias builtin false\nalias command false\nalias test false\nalias sleep false\n",
+            ),
+            ("prints", "echo start-file-text\necho more 1>&2\n"),
+            ("cd", "cd /\n"),
+            ("fails", "false\nnot-a-command-at-all\n"),
+        ];
+    }
+    let words = "printf eval exit builtin command cd test sleep unset";
+    let _ = words;
+    vec![
+        (
+            "aliases",
+            "alias printf='echo hijacked'\nalias eval=false\nalias exit=false\nalias builtin=false\nalias command=false\nalias cd=false\nalias test=false\nalias sleep=false\nalias unset=false\nalias read=false\n",
+        ),
+        (
+            "functions",
+            "printf() { echo hijacked; return 9; }\neval() { return 9; }\nexit() { return 9; }\ncd() { return 9; }\ntest() { return 9; }\nsleep() { return 9; }\ncommand() { return 9; }\n",
+        ),
+        ("set -e", "set -e\nfalse || true\n"),
+        ("set -u", "set -u\n"),
+        (
+            "noclobber",
+            "set -o noclobber 2>/dev/null || setopt NO_CLOBBER\n",
+        ),
+        ("IFS", "IFS='x'\n"),
+        (
+            "history expansion",
+            "set -H 2>/dev/null || setopt BANG_HIST\n",
+        ),
+        (
+            "prints and asks",
+            "printf 'Continue? '\nread -t 1 answer\necho start-file-text\n",
+        ),
+        ("cd", "cd /\n"),
+        ("fails", "false\nnot-a-command-at-all\n"),
+    ]
+}
+
+#[test]
+fn start_files_that_change_the_shell_cannot_break_the_run() {
+    let f = Fixture::new();
+    f.save(
+        "tricky",
+        "name = 'Tricky'\nplace = 'mac'\n[[prompts]]\nname = 'v'\nkind = 'text'\n[[steps]]\ncommand = '/usr/bin/printf %s {{v}} | tee out'\n[[steps]]\ncommand = 'touch second'\n",
+    );
+    let mut n = 0;
+    for (kind, real) in installed() {
+        for (case, rc) in rc_cases(kind) {
+            n += 1;
+            let _ = std::fs::remove_file(f.dir.join("out"));
+            let _ = std::fs::remove_file(f.dir.join("second"));
+            let shell = f.shell_with(kind, &real, n, rc);
+            let revision =
+                f.rt.call("workflow.get", json!({"id":"tricky"})).unwrap()["revision"].clone();
+            let run =
+                f.rt.call(
+                    "workflow.run",
+                    json!({"id":"tricky","cwd":f.dir,"shell":shell,"own_pane":true,
+                        "revision":revision,"answers":{"v":TRICKY}}),
+                )
+                .unwrap();
+            let done = wait_for(&f.rt, &run["run_id"], |r| r["active"] == false);
+            let label = format!("{} {case}: {done}", real.display());
+            assert_eq!(done["steps"], json!(["Passed", "Passed"]), "{label}");
+            assert_eq!(
+                std::fs::read_to_string(f.dir.join("out")).unwrap(),
+                TRICKY,
+                "{label}"
+            );
+            assert!(!f.dir.join("injected").exists(), "{label}");
+            assert!(f.dir.join("second").exists(), "{label}");
+        }
+    }
+}
+
+#[test]
+fn in_fish_a_step_that_calls_exit_has_a_result() {
+    let Some((_, fish)) = installed()
+        .into_iter()
+        .find(|(k, _)| matches!(k, Shell::Fish))
+    else {
+        crate::test_support::skipped("fish is not installed");
+        return;
+    };
+    let f = Fixture::new();
+    f.save(
+        "quit",
+        "name = 'Quit'\nplace = 'mac'\n[[steps]]\ncommand = 'exit 3'\n[[steps]]\ncommand = 'touch second'\n",
+    );
+    let shell = f.shell_with(Shell::Fish, &fish, 1, "");
+    let run = f.run("quit", &shell, json!({}));
+    let done = wait_for(&f.rt, &run["run_id"], |r| r["active"] == false);
+    assert_eq!(done["steps"], json!(["Failed", "NotStarted"]));
+    assert!(!f.dir.join("second").exists());
+}
+
+fn plain_row(f: &Fixture, id: &str, shell: &Path, answers: Value) -> Value {
+    let revision = f.rt.call("workflow.get", json!({"id": id})).unwrap()["revision"].clone();
+    f.rt.call(
+        "workflow.run",
+        json!({"id": id, "cwd": f.dir, "shell": shell, "own_pane": true,
+                "revision": revision, "answers": answers}),
+    )
+    .unwrap()
+}
+fn pane_session(rt: &Arc<Runtime>, pane: &Value) -> String {
+    rt.model
+        .locked()
+        .panes
+        .iter()
+        .find(|p| Some(p.id.as_str()) == pane.as_str())
+        .map(|p| p.session.clone())
+        .unwrap_or_default()
+}
+fn session_ended(rt: &Arc<Runtime>, session: &str, within: Duration) -> bool {
+    let end = Instant::now() + within;
+    while Instant::now() < end {
+        if rt.session(session).is_none_or(|s| s.snapshot().exited) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+#[test]
+fn the_pane_ends_soon_after_a_run_that_passed_or_failed() {
+    let f = Fixture::new();
+    f.save("two", TWO);
+    f.save(
+        "bad",
+        "name = 'Bad'\nplace = 'mac'\n[[steps]]\ncommand = 'false'\n[[steps]]\ncommand = 'touch never'\n",
+    );
+    for (kind, real) in installed() {
+        for (n, id) in ["two", "bad"].into_iter().enumerate() {
+            let shell = f.shell_with(kind, &real, 100 + n, "");
+            let run = plain_row(&f, id, &shell, json!({}));
+            let done = wait_for(&f.rt, &run["run_id"], |r| r["active"] == false);
+            let session = pane_session(&f.rt, &done["pane"]);
+            assert!(
+                session_ended(&f.rt, &session, Duration::from_secs(4)),
+                "{} {id}: the pane stayed busy",
+                real.display()
+            );
+        }
+    }
+    assert!(!f.dir.join("never").exists());
+}
+
+#[test]
+fn stop_between_two_steps_starts_nothing_more() {
+    let f = Fixture::new();
+    f.save(
+        "pair",
+        "name = 'Pair'\nplace = 'mac'\n[[steps]]\ncommand = 'touch one'\n[[steps]]\ncommand = 'touch second'\n",
+    );
+    for (kind, real) in installed() {
+        let shell = f.shell_with(kind, &real, 200, "");
+        let mut stopped_in_time = 0;
+        for _ in 0..12 {
+            let _ = std::fs::remove_file(f.dir.join("one"));
+            let _ = std::fs::remove_file(f.dir.join("second"));
+            let run = plain_row(&f, "pair", &shell, json!({}));
+            wait_until("first step", || f.dir.join("one").exists());
+            let stopped = f.rt.call("workflow.stop", json!({"run_id": run["run_id"]}));
+            wait_for(&f.rt, &run["run_id"], |r| r["active"] == false);
+            if stopped.is_ok() {
+                stopped_in_time += 1;
+                std::thread::sleep(Duration::from_millis(600));
+                let row = row(&f.rt, &run["run_id"]);
+                let ran_second = f.dir.join("second").exists();
+                assert!(
+                    !ran_second || row["steps"][1] != "NotStarted",
+                    "{}: step 2 ran after Stop: {row}",
+                    real.display()
+                );
+                assert!(!ran_second, "{}: step 2 ran after Stop", real.display());
+            }
+        }
+        let _ = stopped_in_time;
+    }
+}
+
+#[test]
+fn a_results_folder_that_disappears_ends_the_script() {
+    let f = Fixture::new();
+    f.save(
+        "gone",
+        "name = 'Gone'\nplace = 'mac'\n[[steps]]\ncommand = 'sleep 1; touch one'\n[[steps]]\ncommand = 'touch second'\n",
+    );
+    for (kind, real) in installed() {
+        let _ = std::fs::remove_file(f.dir.join("one"));
+        let shell = f.shell_with(kind, &real, 300, "");
+        let run = plain_row(&f, "gone", &shell, json!({}));
+        let id = run["run_id"].as_str().unwrap().to_owned();
+        wait_until("results folder", || {
+            f.rt.workflows.test_results.locked().contains_key(&id)
+        });
+        let path =
+            f.rt.workflows
+                .test_results
+                .locked()
+                .get(&id)
+                .cloned()
+                .unwrap();
+        let _ = std::fs::remove_dir_all(&path);
+        let done = wait_for(&f.rt, &run["run_id"], |r| r["active"] == false);
+        assert!(
+            session_ended(
+                &f.rt,
+                &pane_session(&f.rt, &done["pane"]),
+                Duration::from_secs(5)
+            ),
+            "{}",
+            real.display()
+        );
+        assert!(!f.dir.join("second").exists(), "{}: {done}", real.display());
+        f.rt.workflows.test_results.locked().remove(&id);
+    }
+}
+
+/// `exit` replaced by an alias or a function must not let the script go on after a failure.
+#[test]
+fn a_replaced_exit_does_not_let_a_failed_run_go_on() {
+    let f = Fixture::new();
+    f.save(
+        "fails",
+        "name = 'Fails'\nplace = 'mac'\n[[steps]]\ncommand = 'false'\n[[steps]]\ncommand = 'touch never'\n",
+    );
+    let mut n = 400;
+    for (kind, real) in installed() {
+        let cases: [&str; 2] = if matches!(kind, Shell::Fish) {
+            [
+                "alias exit 'echo detach'\n",
+                "function exit; echo detach; end\n",
+            ]
+        } else {
+            ["alias exit='echo detach'\n", "exit() { echo detach; }\n"]
+        };
+        for rc in cases {
+            n += 1;
+            let shell = f.shell_with(kind, &real, n, rc);
+            let run = plain_row(&f, "fails", &shell, json!({}));
+            let done = wait_for(&f.rt, &run["run_id"], |r| r["active"] == false);
+            assert_eq!(
+                done["steps"],
+                json!(["Failed", "NotStarted"]),
+                "{} {rc}",
+                real.display()
+            );
+            assert!(session_ended(
+                &f.rt,
+                &pane_session(&f.rt, &done["pane"]),
+                Duration::from_secs(5)
+            ));
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(!f.dir.join("never").exists(), "{} {rc}", real.display());
+        }
+    }
+}
+
+#[test]
+fn a_step_sees_only_the_secrets_it_names() {
+    let f = Fixture::new();
+    f.save(
+        "two-secrets",
+        "name = 'Two'\nplace = 'mac'\n[[prompts]]\nname = 'a'\nkind = 'secret'\n[[prompts]]\nname = 'b'\nkind = 'secret'\n[[steps]]\ncommand = \"sh -c 'env > env1'; /usr/bin/printf %s {{a}} | wc -c\"\n[[steps]]\ncommand = \"sh -c 'env > env2'; /usr/bin/printf %s {{b}} | wc -c\"\n",
+    );
+    for (kind, real) in installed() {
+        let _ = std::fs::remove_file(f.dir.join("env1"));
+        let _ = std::fs::remove_file(f.dir.join("env2"));
+        let shell = f.shell_with(kind, &real, 500, "");
+        let revision =
+            f.rt.call("workflow.get", json!({"id":"two-secrets"}))
+                .unwrap()["revision"]
+                .clone();
+        let run =
+            f.rt.call(
+                "workflow.run",
+                json!({"id":"two-secrets","cwd":f.dir,"shell":shell,
+            "own_pane":true,"revision":revision,
+            "secrets":{"a":"alpha-secret-111","b":"beta-secret-222"}}),
+            )
+            .unwrap();
+        let done = wait_for(&f.rt, &run["run_id"], |r| r["active"] == false);
+        assert_eq!(
+            done["steps"],
+            json!(["Passed", "Passed"]),
+            "{}",
+            real.display()
+        );
+        let (one, two) = (
+            std::fs::read_to_string(f.dir.join("env1")).unwrap(),
+            std::fs::read_to_string(f.dir.join("env2")).unwrap(),
+        );
+        assert!(
+            one.contains("alpha-secret-111") && !one.contains("beta-secret-222"),
+            "{}",
+            real.display()
+        );
+        assert!(
+            two.contains("beta-secret-222") && !two.contains("alpha-secret-111"),
+            "{}",
+            real.display()
+        );
+    }
+}
+
+/// `cd` in, or closing, the pane the run was started from does not touch a running step.
+#[test]
+fn changing_or_closing_the_source_pane_does_not_kill_a_running_step() {
+    for close in [false, true] {
+        let dir = unique_dir("pane-source");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(".bash_profile"), "PS1='$ '\n").unwrap();
+        let rt = Runtime::try_with_state(Some(dir.join("layout.json"))).unwrap();
+        let bash = crate::platform::find_on_path("bash").expect("bash");
+        let session = rt.reserve_session_id().unwrap();
+        rt.spawn_session_for_with_meta(
+            &session,
+            &[],
+            None,
+            None,
+            Some(&dir),
+            &[
+                ("SHELL".into(), bash.to_str().unwrap().into()),
+                ("HOME".into(), dir.to_str().unwrap().into()),
+                ("INPUTRC".into(), "/dev/null".into()),
+                ("SEYAL_SHELL_INTEGRATION".into(), "1".into()),
+            ],
+            crate::pane_env::PaneRef::Uncredentialed,
+            Default::default(),
+        )
+        .unwrap();
+        let pane = rt.get(&session).unwrap();
+        wait_until("prompt", || pane.shell_at_prompt());
+        rt.call(
+            "workflow.save",
+            json!({"id":"slow","source":"name = 'Slow'\nplace = 'mac'\n[[steps]]\ncommand = 'sleep 2; touch done'\n[[steps]]\ncommand = 'touch second'\n"}),
+        )
+        .unwrap();
+        let revision = rt.call("workflow.get", json!({"id":"slow"})).unwrap()["revision"].clone();
+        let run = rt
+            .call(
+                "workflow.run",
+                json!({"id":"slow","session":session,"own_pane":true,"revision":revision}),
+            )
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        if close {
+            rt.call("session.close", json!({"session": session}))
+                .unwrap();
+        } else {
+            rt.call(
+                "session.type_text",
+                json!({"session": session, "text": "cd /\n"}),
+            )
+            .unwrap();
+        }
+        let done = wait_for(&rt, &run["run_id"], |r| r["active"] == false);
+        // The step was not ended; a later step needs the person's consent again, and the
+        // folder is no longer the one the run started in, so only the first step is certain.
+        assert_eq!(done["steps"][0], "Passed", "close={close}: {done}");
+        assert!(dir.join("done").exists(), "close={close}");
+        drop(pane);
+        rt.shutdown(Duration::from_secs(2));
+        drop(rt);
+        remove_own(dir).unwrap();
+    }
 }
