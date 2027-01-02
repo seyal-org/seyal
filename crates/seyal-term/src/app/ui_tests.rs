@@ -697,6 +697,8 @@ fn closing_the_last_pane_closes_the_tab_and_the_last_tab_closes_the_window() {
 }
 
 /// Types `exit` in the pane's shell and waits until the service has closed the pane.
+/// With a status: a plain `exit` repeats the last one of the machine's own start files, and a pane
+/// whose shell reports a failure stays open.
 fn exit_shell_in(app: &mut App, pane: &str) -> String {
     let layout = app.call("layout.get", json!({}));
     let session = layout["model"]["panes"]
@@ -708,7 +710,7 @@ fn exit_shell_in(app: &mut App, pane: &str) -> String {
     std::thread::sleep(Duration::from_millis(500));
     app.call(
         "session.send_text",
-        json!({"session":session,"text":"exit\n"}),
+        json!({"session":session,"text":"exit 0\n"}),
     );
     let end = Instant::now() + Duration::from_secs(10);
     loop {

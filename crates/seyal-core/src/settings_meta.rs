@@ -330,7 +330,7 @@ const META: &[Meta] = &[
     // general: Startup
     m("core.restore", "general", "Startup", "Restore layout on start", "Recreate the saved layout, with fresh shells, when the service starts.").o(&[("on", "On"), ("off", "Off")]),
     m("core.restore_card", "general", "Startup", "Offer to resume programs", "After a restart, ask before starting any program that can be resumed."),
-    m("shell.program", "general", "Startup", "Shell", "The program new panes start: the full path of an executable file, or a name found on PATH. Empty, or a value that cannot start, uses your login shell.").c(Control::Select).src("shells"),
+    m("shell.program", "general", "Startup", "Shell", "The program new panes start: a full path, or a name on PATH. Empty uses your login shell.").c(Control::Select).src("shells"),
     // general: Connections (CONN-004): the one human switch; labels live in the config file.
     m("connections.revoke_close_panes", "general", "Connections", "Close agent panes on revoke", "Also close the panes an agent opened when its access ends."),
     m("connections.protection", "general", "Connections", "Protect production targets", "Ask before a multi-line paste or broadcast into a protected pane, such as prod.").x("Labels come from the [environments.<name>] tables of the config file; only prod is protected unless you change it. Agents need a grant that includes protected targets. Typing is never interrupted. Off turns every protection off and keeps the labels."),
