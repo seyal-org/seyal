@@ -85,7 +85,6 @@ impl App {
 
     /// The host chip of `pane`'s header, in the pane's coordinates. `None` when the pane is not
     /// shown or its header has no chip.
-    #[allow(dead_code, reason = "a press on the chip is tested against it")]
     pub(in crate::app) fn pane_location_rect(&self, pane: &str) -> Option<UiRect> {
         let view = self.views.iter().find(|view| view.pane == pane)?;
         let (screen, _) = self.rt.screen(&view.session)?;

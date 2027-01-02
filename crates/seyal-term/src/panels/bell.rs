@@ -497,7 +497,7 @@ fn fit(entries: &[InboxEntry], first: usize, room: f32) -> usize {
 }
 
 /// `first`, moved only as far as needed for entry `selected` to be shown in a window
-/// `window_height` high.
+/// `bounds` high.
 pub(in crate::app) fn inbox_first(
     bounds: InboxBounds,
     entries: &[InboxEntry],

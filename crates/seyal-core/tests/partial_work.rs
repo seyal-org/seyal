@@ -4,7 +4,7 @@ mod common;
 
 use std::{fs, path::PathBuf, sync::Arc};
 
-use serde_json::{Value, json};
+use serde_json::json;
 use seyal_core::runtime::Runtime;
 
 fn rt(name: &str) -> (Arc<Runtime>, PathBuf) {
@@ -251,6 +251,3 @@ fn a_cancelled_job_leaves_nothing_running_and_says_it_was_cancelled() {
     assert_ne!(w["state"], "running", "{w}");
     assert_eq!(w["state"], "cancelled", "{w}");
 }
-
-#[allow(dead_code, reason = "shared helper shape")]
-fn _unused(_: Value) {}

@@ -12,8 +12,6 @@ mod model;
 mod records;
 mod run;
 mod save_approval;
-#[cfg(test)]
-mod store;
 mod target;
 mod trust;
 mod yaml;

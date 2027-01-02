@@ -1147,7 +1147,7 @@ impl App {
         self.profiler.sync_end();
     }
     pub(super) fn draw(&mut self) {
-        self.profiler.frame_begin(perf::WakeReason::Other);
+        self.profiler.frame_begin();
         let now = Instant::now();
         let pane_progress = self.pane_progress(now);
         let (popover_progress, popover_opening) = self.popover_progress(now);

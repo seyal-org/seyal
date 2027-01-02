@@ -263,7 +263,6 @@ pub(in crate::app) struct State {
 
 impl App {
     /// The saved host the panel is about: the one selected, unless several are.
-    #[allow(dead_code, reason = "read by the panel")]
     pub(in crate::app) fn cx_selected_host(&self) -> Option<String> {
         match list::cursor(self) {
             Some(Cursor::Host(id)) if self.cx.view.marked.is_empty() => Some(id),
@@ -272,7 +271,6 @@ impl App {
     }
 
     /// What is typed in the view's search field.
-    #[allow(dead_code, reason = "read by the pages")]
     pub(in crate::app) fn cx_view_query(&self) -> &str {
         &self.cx.view.query
     }

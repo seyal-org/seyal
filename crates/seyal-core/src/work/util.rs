@@ -129,42 +129,6 @@ pub fn hash_open(mut f: std::fs::File) -> R<(String, u64)> {
     Ok((hex(&h.finalize()), n))
 }
 
-/// Streams a file through SHA-256. Returns (hash, size).
-pub fn hash_file(path: &Path) -> R<(String, u64)> {
-    let meta = std::fs::metadata(path).map_err(|e| WorkErr {
-        code: "not_found",
-        msg: format!("{}: {e}", path.display()),
-    })?;
-    if !meta.is_file() {
-        return fail("invalid_params", "path is not a regular file");
-    }
-    if meta.len() > MAX_HASH_FILE {
-        return fail("invalid_params", "file too large to register");
-    }
-    let mut f = std::fs::File::open(path).map_err(|e| WorkErr {
-        code: "io_failed",
-        msg: e.to_string(),
-    })?;
-    let mut h = Sha256::new();
-    let mut buf = [0u8; 64 * 1024];
-    let mut n = 0u64;
-    loop {
-        let k = f.read(&mut buf).map_err(|e| WorkErr {
-            code: "io_failed",
-            msg: e.to_string(),
-        })?;
-        if k == 0 {
-            break;
-        }
-        n += k as u64;
-        if n > MAX_HASH_FILE {
-            return fail("invalid_params", "file too large to register");
-        }
-        h.update(&buf[..k]);
-    }
-    Ok((hex(&h.finalize()), n))
-}
-
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 pub fn b64_encode(d: &[u8]) -> String {

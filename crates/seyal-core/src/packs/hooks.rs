@@ -130,13 +130,15 @@ pub(crate) struct InboxEntry {
     pub at_ms: u64,
 }
 
-/// What a pack gives core. Every method defaults to doing nothing. `freeze`, `rollback`, `repair`
-/// and `get` have no core call site yet: each arrives with the first pack that needs it.
-#[allow(dead_code)]
+/// What a pack gives core. Every method defaults to doing nothing.
 pub(crate) trait PackHooks: Any + Send + Sync {
     /// The pack id in [`super::PACKS`].
     fn id(&self) -> &'static str;
     /// Typed access to the pack's own state, for its tests and nothing else (core never downcasts).
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "read only through the test-only typed lookup")
+    )]
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         None
     }

@@ -318,7 +318,13 @@ fn project_origin_and_snapshot_cannot_be_spoofed() {
         "name=\"x\"\nplace=\"mac\"\n[[steps]]\ncommand=\"printf ok\"",
     )
     .unwrap();
-    let loaded = read_project_file(&root, &path).unwrap();
+    let library = crate::workflows::library::Library::project(&root, true)
+        .unwrap()
+        .unwrap();
+    library
+        .replace("run", Some(&std::fs::read_to_string(&path).unwrap()), false)
+        .unwrap();
+    let loaded = library.read("run").unwrap().unwrap();
     assert_eq!(loaded.place(), Place::Project);
     assert_eq!(
         Trust::default().decision(&loaded, "/repo", false),
@@ -397,13 +403,20 @@ fn project_walk_rejects_parent_symlink_and_diagnostics_use_table_spans() {
     )
     .unwrap();
     std::os::unix::fs::symlink(&inside, root.join("link")).unwrap();
-    assert!(read_project_file(&root, &root.join("link/run.toml")).is_err());
+    let source = std::fs::read_to_string(inside.join("run.toml")).unwrap();
+    let project = crate::workflows::library::Library::project(&inside, true)
+        .unwrap()
+        .unwrap();
+    project.replace("run", Some(&source), false).unwrap();
     assert_eq!(
-        read_project_file(&root, &inside.join("run.toml"))
-            .unwrap()
-            .place(),
+        project.read("run").unwrap().unwrap().place(),
         Place::Project
     );
+    // A symlinked parent below the root is refused, not followed.
+    let linked = root.join("linked");
+    std::fs::create_dir_all(&linked).unwrap();
+    std::os::unix::fs::symlink(inside.join(".seyal"), linked.join(".seyal")).unwrap();
+    assert!(crate::workflows::library::Library::project(&linked, false).is_err());
     let broken = parse("name=\"x\"\nplace=\"mac\"\n# [[steps]]\n[[steps]]\ncommand=3");
     assert!(matches!(broken, Err(Error::Invalid { line: 4, .. })));
 }

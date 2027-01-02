@@ -53,7 +53,7 @@ Differences between baseline and candidate are within run-to-run spread. No perf
 
 ## Reconciling the earlier claims
 
-Sources: `docs/status.md` (two rows plus "Platform evidence"), `docs/perf-core.md`. `docs/design/perf.md` has no benchmark claims.
+Sources: `docs/status.md` (two rows plus "Platform evidence"), `docs/perf-core.md`.
 
 - **"200 MiB throughput phase exceeded its 120 s limit"** (status.md M10/M11 row, recorded at 795a926, 2026-12-13 03:46). The workload is 200 MB, not 200 MiB, and the bound covers spawn, marker and exit. **Not reproduced.** Built at 795a926 with the same toolchain and run 3 times here, `--bench` completed every time with PTY 77.4 MiB/s (76.3-79.1), about 2.6 s for the phase. The same phase passes 6 of 6 on 3063abc and b46c5d8 (about 2.3 s). The old record has no load, exit status, marker or stage data, so the cause is unknown (an interrupted/loaded run or an environment problem are untested guesses). It is an unexplained single failure, not a baseline result; the harness now records stage and status for any future timeout.
 - **"M5 results"** (status.md; recorded at eaa4a1e/ab8a5c3, single undocumented samples, same machine class: Apple M5 Pro, Metal). Only 795a926 was re-run, so each metric is judged against that commit, per metric:

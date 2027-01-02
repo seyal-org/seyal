@@ -65,7 +65,6 @@ fn screen(rt: &Arc<Runtime>, s: &str) -> String {
         .to_string()
 }
 
-#[allow(dead_code, reason = "not every test in this binary starts a job")]
 fn job_done(rt: &Arc<Runtime>, argv: Value) -> (String, Value) {
     let id = rt.call("job.start", json!({"argv": argv})).unwrap()["job"]
         .as_str()
