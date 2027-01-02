@@ -19,6 +19,8 @@ struct Probe {
     copy_mode: bool,
     closing: bool,
     asking: bool,
+    rights: usize,
+    downs: usize,
 }
 
 fn leaves(node: &Value, out: &mut Vec<String>) {
@@ -37,6 +39,16 @@ fn leaves(node: &Value, out: &mut Vec<String>) {
     }
 }
 
+/// How many splits of this direction the tab's tree holds.
+fn splits(node: &Value, dir: &str) -> usize {
+    let own = usize::from(node["type"] == "split" && node["dir"] == dir);
+    own + ["a", "b"]
+        .iter()
+        .filter(|k| node[**k].is_object())
+        .map(|k| splits(&node[*k], dir))
+        .sum::<usize>()
+}
+
 fn probe(app: &mut App) -> Probe {
     app.refresh_layout();
     let ws = app.last_layout["model"]["workspaces"]
@@ -51,11 +63,13 @@ fn probe(app: &mut App) -> Probe {
         .filter_map(|t| t["id"].as_str().map(str::to_owned))
         .collect();
     let mut here = Vec::new();
+    let mut here_root = None;
     if let Some(t) = ws["tabs"]
         .as_array()
         .and_then(|all| all.iter().find(|t| t["id"] == app.tab.as_str()))
     {
         leaves(&t["root"], &mut here);
+        here_root = Some(t["root"].clone());
     }
     Probe {
         tabs,
@@ -68,6 +82,8 @@ fn probe(app: &mut App) -> Probe {
         copy_mode: app.copy_mode,
         closing: app.close_window,
         asking: app.strip.is_some(),
+        rights: here_root.as_ref().map_or(0, |r| splits(r, "right")),
+        downs: here_root.as_ref().map_or(0, |r| splits(r, "down")),
     }
 }
 
@@ -224,7 +240,7 @@ struct Case {
     /// Where the window starts: a closure that sets up the focus or the tab.
     setup: fn(&mut World),
     /// Whether the key did what it says.
-    ok: fn(&World, &Probe, &Probe) -> bool,
+    ok: fn(&World, &Probe, &Probe, &Value) -> bool,
 }
 
 fn idx(w: &World, i: usize) -> String {
@@ -254,54 +270,62 @@ fn case(action: &str, params: &Value) -> Option<Case> {
     Some(match (action, dir) {
         ("tab.create", _) => Case {
             setup: grid_start,
-            ok: |_, b, a| a.tabs.len() == b.tabs.len() + 1,
+            ok: |_, b, a, _| a.tabs.len() == b.tabs.len() + 1,
         },
         ("pane.split", _) => Case {
             setup: grid_start,
-            ok: |_, b, a| a.panes_here == b.panes_here + 1,
+            ok: |_, b, a, p| {
+                // One more pane, and the split has the direction asked for.
+                a.panes_here == b.panes_here + 1
+                    && if p["dir"] == "right" {
+                        a.rights == b.rights + 1 && a.downs == b.downs
+                    } else {
+                        a.downs == b.downs + 1 && a.rights == b.rights
+                    }
+            },
         },
         ("pane.close" | "tab.close" | "pane.terminate", _) => Case {
             setup: grid_start,
-            ok: |_, b, a| {
+            ok: |_, b, a, _| {
                 a.prompt || a.asking || a.panes_here < b.panes_here || a.tabs.len() < b.tabs.len()
             },
         },
         ("pane.zoom" | "pane.zoom_toggle", _) => Case {
             setup: grid_start,
-            ok: |_, b, a| a.zoomed != b.zoomed,
+            ok: |_, b, a, _| a.zoomed != b.zoomed,
         },
         ("pane.focus_directional", "left") => Case {
             setup: |w| {
                 go(w, 1);
                 focus(w, 1)
             },
-            ok: |w, _, a| a.focused == w.grid[0],
+            ok: |w, _, a, _| a.focused == w.grid[0],
         },
         ("pane.focus_directional", "right") => Case {
             setup: grid_start,
-            ok: |w, _, a| a.focused == w.grid[1],
+            ok: |w, _, a, _| a.focused == w.grid[1],
         },
         ("pane.focus_directional", "up") => Case {
             setup: |w| {
                 go(w, 1);
                 focus(w, 2)
             },
-            ok: |w, _, a| a.focused == w.grid[0],
+            ok: |w, _, a, _| a.focused == w.grid[0],
         },
         ("pane.focus_directional", "down") => Case {
             setup: grid_start,
-            ok: |w, _, a| a.focused == w.grid[2],
+            ok: |w, _, a, _| a.focused == w.grid[2],
         },
         ("pane.cycle", "next") => Case {
             setup: |w| {
                 go(w, 1);
                 focus(w, 3)
             },
-            ok: |_, b, a| a.focused != b.focused,
+            ok: |_, b, a, _| a.focused != b.focused,
         },
         ("pane.cycle", "previous") => Case {
             setup: grid_start,
-            ok: |_, b, a| a.focused != b.focused,
+            ok: |_, b, a, _| a.focused != b.focused,
         },
         ("pane.focus_previous", _) => Case {
             setup: |w| {
@@ -309,38 +333,38 @@ fn case(action: &str, params: &Value) -> Option<Case> {
                 focus(w, 0);
                 focus(w, 1)
             },
-            ok: |w, _, a| a.focused == w.grid[0],
+            ok: |w, _, a, _| a.focused == w.grid[0],
         },
         ("tab.navigate", "next") => Case {
             setup: |w| go(w, 1),
-            ok: |w, _, a| a.tab == w.tabs[2],
+            ok: |w, _, a, _| a.tab == w.tabs[2],
         },
         ("tab.navigate", "previous") => Case {
             setup: |w| go(w, 1),
-            ok: |w, _, a| a.tab == w.tabs[0],
+            ok: |w, _, a, _| a.tab == w.tabs[0],
         },
         ("tab.history", _) => Case {
             setup: |w| {
                 go(w, 0);
                 go(w, 2)
             },
-            ok: |w, _, a| a.tab == w.tabs[0],
+            ok: |w, _, a, _| a.tab == w.tabs[0],
         },
         ("tab.select", _) => Case {
             setup: |_| {},
-            ok: |_, _, _| true,
+            ok: |_, _, _, _| true,
         },
         ("pane.break_out", _) => Case {
             setup: grid_start,
-            ok: |_, b, a| a.tabs.len() == b.tabs.len() + 1,
+            ok: |_, b, a, _| a.tabs.len() == b.tabs.len() + 1,
         },
         ("window.close", _) => Case {
             setup: grid_start,
-            ok: |_, _, a| a.closing,
+            ok: |_, _, a, _| a.closing,
         },
         ("help.keys" | "layout.choose", _) => Case {
             setup: grid_start,
-            ok: |_, _, a| a.prompt,
+            ok: |_, _, a, _| a.prompt,
         },
         ("layout.template.cycle", _) => Case {
             setup: |w| {
@@ -356,15 +380,15 @@ fn case(action: &str, params: &Value) -> Option<Case> {
                 let c = w.grid[2].clone();
                 w.app.call("pane.split", json!({"pane": c, "dir": "down"}));
             },
-            ok: |_, b, a| a.model != b.model,
+            ok: |_, b, a, _| a.model != b.model,
         },
         ("copymode.enter", _) => Case {
             setup: grid_start,
-            ok: |_, _, a| a.copy_mode,
+            ok: |_, _, a, _| a.copy_mode,
         },
         ("tab.rename" | "workspace.rename", _) => Case {
             setup: grid_start,
-            ok: |_, _, a| a.prompt,
+            ok: |_, _, a, _| a.prompt,
         },
         ("pane.balance" | "pane.rotate_split", _) => Case {
             setup: |w| {
@@ -373,11 +397,11 @@ fn case(action: &str, params: &Value) -> Option<Case> {
                 let a = w.grid[0].clone();
                 w.app.call("pane.resize", json!({"pane": a, "ratio": 0.8}));
             },
-            ok: |_, b, a| a.model != b.model,
+            ok: |_, b, a, _| a.model != b.model,
         },
         ("session.search", _) => Case {
             setup: grid_start,
-            ok: |_, _, a| a.prompt,
+            ok: |_, _, a, _| a.prompt,
         },
         _ => return None,
     })
@@ -423,7 +447,7 @@ fn check(
     press_steps(&mut w.app, chord);
     std::thread::sleep(Duration::from_millis(30));
     let after = probe(&mut w.app);
-    (!(c.ok)(&w, &before, &after)).then(|| {
+    (!(c.ok)(&w, &before, &after, params)).then(|| {
         format!(
             "{chord}: {action} {params} had no effect\n{}\n{}",
             before.model, after.model
@@ -474,33 +498,35 @@ bind t select-layout tiled
 bind -n F5 new-window
 ";
 
-#[test]
-fn every_command_of_a_tmux_file_that_is_shown_as_works_does_what_it_says() {
+/// Imports `text`, checks what the plan says, and presses every key that is shown as working.
+/// `left` are the keys the file names that must be left out.
+fn every_row_of(text: &'static str, format: &'static str, left: &[&str], at_least: usize) {
     let mut failures = Vec::new();
-    // What the file says, as the plan shows it.
     let sock = serve_for_window_tests(Runtime::new());
     let app = window_on(&sock);
-    let plan = app.call("keys.import", json!({"text": EVERY_COMMAND}));
+    let plan = app.call("keys.import", json!({"text": text, "format": format}));
     let rows = plan["keys"].as_array().expect("rows").clone();
-    let not_works: Vec<_> = rows
+    let mut out: Vec<String> = rows
         .iter()
         .filter(|r| r["status"] != "works")
-        .map(|r| format!("{} {}", r["file_key"], r["reason"]))
+        .map(|r| r["file_key"].as_str().unwrap_or("").to_owned())
         .collect();
+    out.sort();
+    let mut want: Vec<String> = left.iter().map(|s| (*s).to_owned()).collect();
+    want.sort();
+    assert_eq!(out, want, "the keys that are left out");
     assert!(
-        not_works.is_empty(),
-        "every line of the file is mapped: {not_works:?}"
+        rows.len() >= at_least,
+        "the file is read: {} keys",
+        rows.len()
     );
-    let n = rows.len();
-    assert!(n >= 34, "the file is read: {n} keys");
-    for r in rows {
+    for r in rows.iter().filter(|r| r["status"] == "works") {
         let chord = r["chord"].as_str().unwrap().to_owned();
         let action = r["action"].as_str().unwrap().to_owned();
         let params = r["params"].clone();
         let install = |app: &mut App| {
-            let plan = app.call("keys.import", json!({"text": EVERY_COMMAND}));
-            let mut apply = json!({"text": EVERY_COMMAND, "plan": plan["plan"]});
-            apply["plan"] = plan["plan"].clone();
+            let plan = app.call("keys.import", json!({"text": text, "format": format}));
+            let apply = json!({"text": text, "format": format, "plan": plan["plan"]});
             let _ = app.call("keys.import", apply);
         };
         if let Some(why) = check(&chord, &action, &params, false, &install) {
@@ -508,6 +534,57 @@ fn every_command_of_a_tmux_file_that_is_shown_as_works_does_what_it_says() {
         }
     }
     no_failures(failures);
+}
+
+#[test]
+fn every_command_of_a_tmux_file_that_is_shown_as_works_does_what_it_says() {
+    every_row_of(EVERY_COMMAND, "tmux", &[], 34);
+}
+
+/// Every short name of the config file (`tests/fixtures/key-names.txt` in Core, which Core's own
+/// test keeps equal to the names it accepts) and some actions by their ids.
+const EVERY_NAME: &str = include_str!("../../../seyal-core/tests/fixtures/key-names.txt");
+
+#[test]
+fn every_name_and_action_of_a_toml_file_does_what_it_says() {
+    const KEYS: &str = "abcdefghijklmnopqrstuvwxyz";
+    let mut text = String::from("[keys]\nprefix = \"ctrl+a\"\n");
+    let mut at = 0;
+    for name in EVERY_NAME.lines() {
+        text += &format!("{name} = \"prefix+{}\"\n", &KEYS[at..=at]);
+        at += 1;
+    }
+    let actions = [
+        "tab.create",
+        "pane.zoom_toggle",
+        "pane.break_out",
+        "help.keys",
+        "window.close",
+        "copymode.enter",
+        "tab.rename",
+        "layout.choose",
+        "pane.focus_previous",
+        "pane.rotate_split",
+    ];
+    let mut listed = Vec::new();
+    for a in actions {
+        listed.push(format!("prefix+{}", &KEYS[at..=at]));
+        text += &format!("\"{a}\" = \"prefix+{}\"\n", &KEYS[at..=at]);
+        at += 1;
+    }
+    // Actions that need a value a key cannot give are left out, not guessed.
+    let needs: Vec<String> = ["pane.cycle", "tab.history", "pane.resize"]
+        .iter()
+        .map(|a| {
+            let key = format!("prefix+{}", &KEYS[at..=at]);
+            text += &format!("\"{a}\" = \"{key}\"\n");
+            at += 1;
+            key
+        })
+        .collect();
+    let text: &'static str = Box::leak(text.into_boxed_str());
+    let left: Vec<&str> = needs.iter().map(String::as_str).collect();
+    every_row_of(text, "toml", &left, 20);
 }
 
 fn every_key_of(old: bool) {

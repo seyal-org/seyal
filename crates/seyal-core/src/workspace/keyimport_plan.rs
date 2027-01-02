@@ -458,6 +458,12 @@ fn row_of(b: &Bind, first: &str, all: &super::keys::Effective, terminal: &str) -
         row.reason = "a person sets this up from Seyal itself, not from a key".into();
         return row;
     }
+    // A key gives no values of its own. The window fills in the pane, tab, workspace or session
+    // the key was pressed in; anything else the action needs cannot come from a key.
+    if let Some(missing) = missing_required(&target.action, &target.params) {
+        row.reason = format!("needs a value ({missing}) that a key cannot give");
+        return row;
+    }
     let full = match b.table {
         Table::Prefix => format!("{first} {}", b.chord),
         Table::Root => b.chord.clone(),
@@ -507,4 +513,32 @@ fn typing_key(chord: &str) -> bool {
     let named =
         !(key.chars().count() == 1 || key.starts_with('f') && key[1..].parse::<u8>().is_ok());
     only_shift && named
+}
+
+/// The first required parameter of `action` that `params` lacks, other than the ones the window
+/// fills in from where the key is pressed.
+fn missing_required(action: &str, params: &Value) -> Option<String> {
+    // The window asks for the value itself (a name, a layout, a search) when a key gives none:
+    // `app/bound.rs` runs these through its own flow. The window test presses each of them.
+    const ASKS_ITSELF: &[&str] = &[
+        "tab.rename",
+        "workspace.rename",
+        "pane.title",
+        "layout.choose",
+        "session.find",
+        "session.search",
+        "copymode.enter",
+    ];
+    if ASKS_ITSELF.contains(&action) {
+        return None;
+    }
+    let spec = spec_of(action)?;
+    crate::schema::parse(spec.params)
+        .into_iter()
+        .find(|a| {
+            a.required
+                && !matches!(a.name.as_str(), "pane" | "tab" | "workspace" | "session")
+                && params.get(a.name.as_str()).is_none_or(Value::is_null)
+        })
+        .map(|a| a.name)
 }

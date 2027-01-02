@@ -566,3 +566,55 @@ fn take_names_a_key_so_one_yes_on_an_inline_table_takes_one_key() {
     assert_eq!(taken, [json!("root:alt+left")]);
     assert_eq!(plan["counts"]["to_use"], 1);
 }
+
+#[test]
+fn the_names_of_the_config_file_are_the_names_the_window_test_presses() {
+    // tests/fixtures/key-names.txt is read by the window test that presses every one of them.
+    let listed: Vec<&str> = include_str!("fixtures/key-names.txt").lines().collect();
+    let names: Vec<&str> = seyal_core::userconfig::KEY_NAMES
+        .iter()
+        .map(|(n, _, _)| *n)
+        .collect();
+    assert_eq!(
+        listed, names,
+        "a new name needs its key pressed in the window test"
+    );
+}
+
+#[test]
+fn an_action_that_needs_a_value_a_key_cannot_give_is_left_out_of_a_toml_file() {
+    let d = common::unique_dir("kimp-required");
+    let rt = runtime(&d);
+    let text = "[keys]\n\"pane.zoom_toggle\" = \"prefix+z\"\n\"pane.cycle\" = \"prefix+o\"\n\"pane.resize\" = \"prefix+r\"\nnext_pane = \"prefix+n\"\n\"tab.create\" = \"prefix+c\"\n";
+    let plan = ok(&rt, "keys.import", json!({"text": text, "format": "toml"}));
+    let status = |key: &str| {
+        plan["keys"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|k| k["file_key"] == key)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(status("prefix+z")["status"], "works");
+    assert_eq!(status("prefix+c")["status"], "works");
+    assert_eq!(
+        status("prefix+o")["status"],
+        "left_out",
+        "needs a direction: {}",
+        status("prefix+o")
+    );
+    assert!(
+        status("prefix+o")["reason"]
+            .as_str()
+            .unwrap()
+            .contains("direction")
+    );
+    assert_eq!(status("prefix+r")["status"], "left_out");
+    let next = status("prefix+n");
+    assert_eq!(next["status"], "works");
+    assert_eq!(
+        next["params"]["wrap"], true,
+        "one source with the built-in keys"
+    );
+}

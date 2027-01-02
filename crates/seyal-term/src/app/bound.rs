@@ -31,6 +31,13 @@ impl App {
         if action == "pane.zoom" && params.get("on").is_none() {
             return self.run_user_binding("pane.zoom_toggle", params);
         }
+        // Focus goes round at the edge, as a prefix key `o` is meant to. The keys written by earlier
+        // builds lack `wrap`; they are treated when they run, so nobody has to choose the style again.
+        if action == "pane.cycle" && params.get("wrap").is_none() {
+            let mut with = params.as_object().cloned().unwrap_or_default();
+            with.insert("wrap".into(), json!(true));
+            return self.run_user_binding(action, &Value::Object(with));
+        }
         if action == pick::recently_closed::REOPEN_LAST {
             self.reopen_last_closed();
             return;

@@ -69,7 +69,7 @@ const PRESET_PREFIX: &[Entry] = &[
         "global",
         "ctrl+b o",
         "pane.cycle",
-        r#"{"direction":"next","wrap":true}"#,
+        crate::userconfig::PANE_NEXT,
         false,
     ),
     (

@@ -1,6 +1,8 @@
 //! What a command of a tmux file does in Seyal (I10.3), and which keys a terminal program
-//! already uses (I10.4). Both are plain tables: a command without a row is left out with a
-//! reason, never guessed.
+//! already uses (I10.4). The rule: a key is "Works" only if EVERY word of its command was
+//! understood. Each command has one list of the flags it knows and which of them take a value;
+//! a flag, a bundle of flags, a target, a number or a missing value that is not understood leaves
+//! the key out with a reason. Nothing falls through to a default.
 
 use serde_json::{Value, json};
 
@@ -31,15 +33,15 @@ fn left(did: &str, reason: &str) -> Mapped {
     }
 }
 
-/// Flags of one command: the letters given, the values of the flags that take one, and the
-/// words that are not flags.
-struct Flags {
+/// The words of a command after its name: the flags given (a letter each), the values of the
+/// flags that take one, and the words that are not flags.
+struct Words {
     on: Vec<char>,
     values: Vec<(char, String)>,
     rest: Vec<String>,
 }
 
-impl Flags {
+impl Words {
     fn has(&self, f: char) -> bool {
         self.on.contains(&f)
     }
@@ -51,8 +53,11 @@ impl Flags {
     }
 }
 
-fn flags(args: &[String], takes: &str) -> Flags {
-    let mut f = Flags {
+/// Reads `args` with the flags a command knows: `bools` take no value, `vals` take one (the rest
+/// of the word, or the next word). A bundle (`-ht`, `-Zt 2`) goes through the same list. Any
+/// other flag is an error, and so is a flag that lacks its value.
+fn read(args: &[String], bools: &str, vals: &str) -> Result<Words, Box<str>> {
+    let mut w = Words {
         on: vec![],
         values: vec![],
         rest: vec![],
@@ -61,46 +66,91 @@ fn flags(args: &[String], takes: &str) -> Flags {
     while i < args.len() {
         let a = &args[i];
         i += 1;
-        if a.len() > 1 && a.starts_with('-') && f.rest.is_empty() {
-            for c in a.chars().skip(1) {
-                if takes.contains(c) {
-                    f.values.push((c, args.get(i).cloned().unwrap_or_default()));
+        if a == "--" {
+            w.rest.extend(args[i..].iter().cloned());
+            break;
+        }
+        if a.len() < 2 || !a.starts_with('-') {
+            w.rest.push(a.clone());
+            w.rest.extend(args[i..].iter().cloned());
+            break;
+        }
+        let letters: Vec<char> = a.chars().skip(1).collect();
+        let mut k = 0;
+        while k < letters.len() {
+            let c = letters[k];
+            k += 1;
+            if bools.contains(c) {
+                w.on.push(c);
+            } else if vals.contains(c) {
+                let attached: String = letters[k..].iter().collect();
+                let value = if attached.is_empty() {
+                    let v = args
+                        .get(i)
+                        .cloned()
+                        .ok_or_else(|| Box::<str>::from(format!("the flag -{c} has no value")))?;
                     i += 1;
+                    v
                 } else {
-                    f.on.push(c);
-                }
+                    attached
+                };
+                w.values.push((c, value));
+                break;
+            } else {
+                return Err(format!("the flag -{c} is not one Seyal understands").into());
             }
-        } else {
-            f.rest.push(a.clone());
         }
     }
-    f
+    Ok(w)
 }
 
-/// Whether the command names a window or pane other than the current one (`-t`, `-s`): Seyal
-/// would act on the wrong one, so such a key is left out.
-fn names_a_target(args: &[String]) -> bool {
-    args.iter().any(|a| {
-        a == "-t"
-            || a == "-s"
-            || (a.len() > 2
-                && (a.starts_with("-t") || a.starts_with("-s"))
-                && a[2..].starts_with(|c: char| ":.%$@+-".contains(c) || c.is_ascii_digit()))
+/// `-c "#{pane_current_path}"` (the same folder) is what Seyal does anyway; any other folder is
+/// not something a key can give.
+fn folder_ok(w: &Words) -> Result<(), Box<str>> {
+    match w.value('c') {
+        None | Some("#{pane_current_path}") => Ok(()),
+        Some(_) => Err("starts in a fixed folder, which Seyal does not choose from a key".into()),
+    }
+}
+
+/// Shorthand: read the flags, or leave the key out with why.
+fn with(
+    did: &str,
+    args: &[String],
+    bools: &str,
+    vals: &str,
+    then: impl FnOnce(Words) -> Mapped,
+) -> Mapped {
+    match read(args, bools, vals) {
+        Ok(w) => then(w),
+        Err(why) => left(did, &why),
+    }
+}
+
+/// `then`, when the command has no word beyond the flags it knows.
+fn plain(
+    did: &str,
+    args: &[String],
+    bools: &str,
+    vals: &str,
+    then: impl FnOnce(Words) -> Mapped,
+) -> Mapped {
+    with(did, args, bools, vals, |w| {
+        if w.rest.is_empty() {
+            then(w)
+        } else {
+            left(did, "has words Seyal does not understand")
+        }
     })
 }
 
-const TARGET_WHY: &str = "names another window or pane, and Seyal would act on the wrong one";
-
-fn direction(f: &Flags) -> Option<(&'static str, &'static str)> {
-    [
-        ('L', ("left", "Pane to the left")),
-        ('R', ("right", "Pane to the right")),
-        ('U', ("up", "Pane above")),
-        ('D', ("down", "Pane below")),
-    ]
-    .into_iter()
-    .find(|(c, _)| f.has(*c))
-    .map(|(_, v)| v)
+fn pane_cycle(direction: &str) -> Value {
+    serde_json::from_str(if direction == "next" {
+        crate::userconfig::PANE_NEXT
+    } else {
+        crate::userconfig::PANE_PREVIOUS
+    })
+    .unwrap_or(Value::Null)
 }
 
 /// The command `words[0]` with its arguments. `base_index` is the number the file gives the
@@ -108,127 +158,64 @@ fn direction(f: &Flags) -> Option<(&'static str, &'static str)> {
 pub(crate) fn map_command(words: &[String], base_index: i64) -> Mapped {
     let name = words[0].as_str();
     let args = &words[1..];
-    // Commands that act on the current window or pane. An explicit target is left out for them
-    // (select-window and select-pane read theirs).
-    if matches!(
-        name,
-        "new-window"
-            | "neww"
-            | "split-window"
-            | "splitw"
-            | "kill-pane"
-            | "killp"
-            | "kill-window"
-            | "killw"
-            | "next-window"
-            | "next"
-            | "previous-window"
-            | "prev"
-            | "last-window"
-            | "last"
-            | "last-pane"
-            | "lastp"
-            | "resize-pane"
-            | "resizep"
-            | "break-pane"
-            | "breakp"
-            | "copy-mode"
-            | "rename-window"
-            | "renamew"
-            | "next-layout"
-            | "nextl"
-            | "previous-layout"
-            | "prevl"
-            | "select-layout"
-            | "selectl"
-            | "detach-client"
-            | "detach"
-    ) && names_a_target(args)
-    {
-        return left(&format!("Runs {name}"), TARGET_WHY);
-    }
     match name {
-        "new-window" | "neww" => {
-            let f = flags(args, "cnFtTe");
-            if f.rest.is_empty() {
-                act("New window", "tab.create", json!({}))
-            } else {
-                left("New window running a command", "runs a command")
-            }
-        }
+        "new-window" | "neww" => plain("New window", args, "", "c", |w| match folder_ok(&w) {
+            Ok(()) => act("New window", "tab.create", json!({})),
+            Err(why) => left("New window", &why),
+        }),
         "split-window" | "splitw" => {
-            let f = flags(args, "cltepF");
-            let right = f.has('h');
-            let did = if right {
-                "Split left and right"
-            } else {
-                "Split top and bottom"
-            };
-            if f.rest.is_empty() {
-                act(
-                    did,
-                    "pane.split",
-                    json!({"dir": if right {"right"} else {"down"}}),
-                )
-            } else {
-                left(did, "runs a command")
-            }
-        }
-        "kill-pane" | "killp" => {
-            if flags(args, "t").has('a') {
-                left("Close the other panes", "closes the other panes at once")
-            } else {
-                act("Close the pane", "pane.close", json!({}))
-            }
-        }
-        "kill-window" | "killw" => {
-            if flags(args, "t").has('a') {
-                left(
-                    "Close the other windows",
-                    "closes the other windows at once",
-                )
-            } else {
-                act("Close the window", "tab.close", json!({}))
-            }
-        }
-        "next-window" | "next" => act("Next window", "tab.navigate", json!({"direction": "next"})),
-        "previous-window" | "prev" => act(
-            "Previous window",
-            "tab.navigate",
-            json!({"direction": "previous"}),
-        ),
-        "last-window" | "last" => act(
-            "Back to the last window",
-            "tab.history",
-            json!({"direction": "back"}),
-        ),
-        "select-window" | "selectw" => select_window(args, base_index),
-        "select-pane" | "selectp" => {
-            let f = flags(args, "tTP");
-            if let Some((d, did)) = direction(&f) {
-                act(did, "pane.focus_directional", json!({"direction": d}))
-            } else if f.has('l') {
-                act("Last pane", "pane.focus_previous", json!({}))
-            } else {
-                match f.value('t').map(|t| t.trim_start_matches([':', '.'])) {
-                    Some("+") => act(
-                        "Next pane",
-                        "pane.cycle",
-                        json!({"direction": "next", "wrap": true}),
-                    ),
-                    Some("-") => act(
-                        "Previous pane",
-                        "pane.cycle",
-                        json!({"direction": "previous", "wrap": true}),
-                    ),
-                    _ => left("Pick a pane", "names a pane Seyal cannot pick by key"),
+            let did = |w: &Words| {
+                if w.has('h') {
+                    "Split left and right"
+                } else {
+                    "Split top and bottom"
                 }
-            }
+            };
+            plain("Split the pane", args, "hv", "c", |w| {
+                if w.has('h') && w.has('v') {
+                    return left("Split the pane", "asks for both directions");
+                }
+                let d = did(&w);
+                match folder_ok(&w) {
+                    Ok(()) => act(
+                        d,
+                        "pane.split",
+                        json!({"dir": if w.has('h') {"right"} else {"down"}}),
+                    ),
+                    Err(why) => left(d, &why),
+                }
+            })
         }
-        "last-pane" | "lastp" => act("Last pane", "pane.focus_previous", json!({})),
-        "resize-pane" | "resizep" => {
-            let f = flags(args, "txy");
-            if f.has('Z') {
+        "kill-pane" | "killp" => plain("Close the pane", args, "", "", |_| {
+            act("Close the pane", "pane.close", json!({}))
+        }),
+        "kill-window" | "killw" => plain("Close the window", args, "", "", |_| {
+            act("Close the window", "tab.close", json!({}))
+        }),
+        "next-window" | "next" => plain("Next window", args, "", "", |_| {
+            act("Next window", "tab.navigate", json!({"direction": "next"}))
+        }),
+        "previous-window" | "prev" => plain("Previous window", args, "", "", |_| {
+            act(
+                "Previous window",
+                "tab.navigate",
+                json!({"direction": "previous"}),
+            )
+        }),
+        "last-window" | "last" => plain("Back to the last window", args, "", "", |_| {
+            act(
+                "Back to the last window",
+                "tab.history",
+                json!({"direction": "back"}),
+            )
+        }),
+        "select-window" | "selectw" => select_window(args, base_index),
+        "select-pane" | "selectp" => select_pane(args),
+        "last-pane" | "lastp" => plain("Last pane", args, "", "", |_| {
+            act("Last pane", "pane.focus_previous", json!({}))
+        }),
+        "resize-pane" | "resizep" => plain("Resize the pane", args, "Z", "", |w| {
+            if w.has('Z') {
                 act("Zoom the pane", "pane.zoom_toggle", json!({}))
             } else {
                 left(
@@ -236,34 +223,37 @@ pub(crate) fn map_command(words: &[String], base_index: i64) -> Mapped {
                     "Seyal has no key that resizes by a set step",
                 )
             }
-        }
-        "break-pane" | "breakp" => act(
-            "Move the pane to its own window",
-            "pane.break_out",
-            json!({}),
-        ),
-        "copy-mode" => act("Copy mode", "copymode.enter", json!({})),
-        "rename-window" | "renamew" => {
-            if flags(args, "t").rest.is_empty() {
-                act("Rename the window", "tab.rename", json!({}))
-            } else {
-                left("Rename the window", "sets a fixed name")
-            }
-        }
-        "next-layout" | "nextl" => act(
-            "Next layout",
-            "layout.template.cycle",
-            json!({"direction": "next"}),
-        ),
-        "previous-layout" | "prevl" => act(
-            "Previous layout",
-            "layout.template.cycle",
-            json!({"direction": "previous"}),
-        ),
-        "select-layout" | "selectl" => {
-            let f = flags(args, "t");
-            match f.rest.first().map(String::as_str) {
-                Some(l) if l.starts_with("even-") || l == "tiled" => {
+        }),
+        "break-pane" | "breakp" => plain("Move the pane to its own window", args, "", "", |_| {
+            act(
+                "Move the pane to its own window",
+                "pane.break_out",
+                json!({}),
+            )
+        }),
+        "copy-mode" => plain("Copy mode", args, "", "", |_| {
+            act("Copy mode", "copymode.enter", json!({}))
+        }),
+        "rename-window" | "renamew" => plain("Rename the window", args, "", "", |_| {
+            act("Rename the window", "tab.rename", json!({}))
+        }),
+        "next-layout" | "nextl" => plain("Next layout", args, "", "", |_| {
+            act(
+                "Next layout",
+                "layout.template.cycle",
+                json!({"direction": "next"}),
+            )
+        }),
+        "previous-layout" | "prevl" => plain("Previous layout", args, "", "", |_| {
+            act(
+                "Previous layout",
+                "layout.template.cycle",
+                json!({"direction": "previous"}),
+            )
+        }),
+        "select-layout" | "selectl" => with("Change the layout", args, "", "", |w| {
+            match w.rest.as_slice() {
+                [l] if l.starts_with("even-") || l == "tiled" => {
                     act("Even out the panes", "pane.balance", json!({}))
                 }
                 _ => left(
@@ -271,17 +261,10 @@ pub(crate) fn map_command(words: &[String], base_index: i64) -> Mapped {
                     "a layout Seyal does not have under that name",
                 ),
             }
-        }
-        "detach-client" | "detach" => {
-            if flags(args, "tEs").has('a') {
-                left(
-                    "Detach the other clients",
-                    "detaches the other clients, not this window",
-                )
-            } else {
-                act("Detach", "window.close", json!({}))
-            }
-        }
+        }),
+        "detach-client" | "detach" => plain("Detach", args, "", "", |_| {
+            act("Detach", "window.close", json!({}))
+        }),
         "send-prefix" => left(
             "Send the prefix to the program",
             "built in: press the prefix twice",
@@ -299,48 +282,93 @@ pub(crate) fn map_command(words: &[String], base_index: i64) -> Mapped {
     }
 }
 
+fn select_pane(args: &[String]) -> Mapped {
+    const DID: &str = "Pick a pane";
+    with(DID, args, "LRUDl", "t", |w| {
+        if !w.rest.is_empty() {
+            return left(DID, "has words Seyal does not understand");
+        }
+        let dirs: Vec<char> = "LRUD".chars().filter(|c| w.has(*c)).collect();
+        let picks = dirs.len() + usize::from(w.has('l')) + usize::from(w.value('t').is_some());
+        if picks != 1 {
+            return left(DID, "asks for more or less than one pane to go to");
+        }
+        if let Some(c) = dirs.first() {
+            let (d, did) = match c {
+                'L' => ("left", "Pane to the left"),
+                'R' => ("right", "Pane to the right"),
+                'U' => ("up", "Pane above"),
+                _ => ("down", "Pane below"),
+            };
+            return act(did, "pane.focus_directional", json!({"direction": d}));
+        }
+        if w.has('l') {
+            return act("Last pane", "pane.focus_previous", json!({}));
+        }
+        match w.value('t').map(|t| t.trim_start_matches([':', '.'])) {
+            Some("+") => act("Next pane", "pane.cycle", pane_cycle("next")),
+            Some("-") => act("Previous pane", "pane.cycle", pane_cycle("previous")),
+            _ => left(DID, "names a pane Seyal cannot pick by key"),
+        }
+    })
+}
+
 fn select_window(args: &[String], base_index: i64) -> Mapped {
-    let f = flags(args, "t");
-    if f.has('n') {
-        return act("Next window", "tab.navigate", json!({"direction": "next"}));
-    }
-    if f.has('p') {
-        return act(
-            "Previous window",
-            "tab.navigate",
-            json!({"direction": "previous"}),
-        );
-    }
-    if f.has('l') {
-        return act(
-            "Back to the last window",
-            "tab.history",
-            json!({"direction": "back"}),
-        );
-    }
-    let target = f.value('t').unwrap_or("").trim_start_matches([':', '=']);
-    match target {
-        "+" | "+1" => act("Next window", "tab.navigate", json!({"direction": "next"})),
-        "-" | "-1" => act(
-            "Previous window",
-            "tab.navigate",
-            json!({"direction": "previous"}),
-        ),
-        "^" => act("Go to the first window", "tab.select", json!({"index": 0})),
-        "$" => act(
-            "Go to the last window in the list",
-            "tab.select",
-            json!({"last": true}),
-        ),
-        n => match n.parse::<i64>() {
-            Ok(v) if v >= base_index && v - base_index < 64 => act(
-                &format!("Go to window {v}"),
-                "tab.select",
-                json!({"index": v - base_index}),
+    const DID: &str = "Pick a window";
+    with(DID, args, "npl", "t", |w| {
+        if !w.rest.is_empty() {
+            return left(DID, "has words Seyal does not understand");
+        }
+        let picks = usize::from(w.has('n'))
+            + usize::from(w.has('p'))
+            + usize::from(w.has('l'))
+            + usize::from(w.value('t').is_some());
+        if picks != 1 {
+            return left(DID, "asks for more or less than one window to go to");
+        }
+        if w.has('n') {
+            return act("Next window", "tab.navigate", json!({"direction": "next"}));
+        }
+        if w.has('p') {
+            return act(
+                "Previous window",
+                "tab.navigate",
+                json!({"direction": "previous"}),
+            );
+        }
+        if w.has('l') {
+            return act(
+                "Back to the last window",
+                "tab.history",
+                json!({"direction": "back"}),
+            );
+        }
+        let target = w.value('t').unwrap_or("").trim_start_matches([':', '=']);
+        match target {
+            // "+N" and "-N" above one are not "next" and "previous".
+            "+" | "+1" => act("Next window", "tab.navigate", json!({"direction": "next"})),
+            "-" | "-1" => act(
+                "Previous window",
+                "tab.navigate",
+                json!({"direction": "previous"}),
             ),
-            _ => left("Pick a window", "names a window Seyal cannot pick by key"),
-        },
-    }
+            "^" => act("Go to the first window", "tab.select", json!({"index": 0})),
+            "$" => act(
+                "Go to the last window in the list",
+                "tab.select",
+                json!({"last": true}),
+            ),
+            n if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => match n.parse::<i64>() {
+                Ok(v) if v >= base_index && v - base_index < 64 => act(
+                    &format!("Go to window {v}"),
+                    "tab.select",
+                    json!({"index": v - base_index}),
+                ),
+                _ => left(DID, "names a window Seyal cannot pick by key"),
+            },
+            _ => left(DID, "names a window Seyal cannot pick by key"),
+        }
+    })
 }
 
 /// The default of the `keys.terminal_keys` setting: keys that programs in the terminal already
@@ -403,4 +431,183 @@ pub(crate) fn describe(action: &str, params: &Value) -> Option<String> {
         }
         .to_owned(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(s: &str) -> Vec<String> {
+        s.split_whitespace().map(str::to_owned).collect()
+    }
+
+    fn mapped(s: &str) -> Mapped {
+        map_command(&words(s), 0)
+    }
+
+    fn works(s: &str) -> bool {
+        matches!(mapped(s), Mapped::Action { .. })
+    }
+
+    fn action_of(s: &str) -> (String, Value) {
+        match mapped(s) {
+            Mapped::Action { action, params, .. } => (action, params),
+            Mapped::Left { reason, .. } => panic!("{s}: left out: {reason}"),
+        }
+    }
+
+    /// Every command that is understood, with the words it is understood with.
+    const SUPPORTED: &[&str] = &[
+        "new-window",
+        "new-window -c #{pane_current_path}",
+        "split-window -h",
+        "split-window -v",
+        "split-window -h -c #{pane_current_path}",
+        "kill-pane",
+        "kill-window",
+        "next-window",
+        "previous-window",
+        "last-window",
+        "select-window -n",
+        "select-window -p",
+        "select-window -l",
+        "select-window -t :3",
+        "select-pane -L",
+        "select-pane -R",
+        "select-pane -U",
+        "select-pane -D",
+        "select-pane -l",
+        "select-pane -t :.+",
+        "last-pane",
+        "resize-pane -Z",
+        "break-pane",
+        "copy-mode",
+        "rename-window",
+        "next-layout",
+        "previous-layout",
+        "select-layout tiled",
+        "detach-client",
+    ];
+
+    #[test]
+    fn every_command_is_understood_as_it_is_written() {
+        for s in SUPPORTED {
+            assert!(works(s), "{s}");
+        }
+    }
+
+    #[test]
+    fn a_word_that_is_not_understood_never_gives_a_key_that_works() {
+        for s in SUPPORTED {
+            let (name, rest) = s.split_once(' ').unwrap_or((s, ""));
+            // An unknown flag, alone and in a bundle with one the command knows.
+            for flag in ["-Q", "-QZ", "-hQ", "-Zt", "-ht", "-9"] {
+                let with = |at_start: bool| {
+                    if at_start {
+                        format!("{name} {flag} {rest}")
+                    } else {
+                        format!("{name} {rest} {flag}")
+                    }
+                };
+                for at_start in [true, false] {
+                    let line = with(at_start);
+                    // A flag that is known for this command (such as -Zt for resize-pane with a
+                    // value) may still work only when it means what it says.
+                    if works(&line) {
+                        let (a, _) = action_of(&line);
+                        let (base, _) = action_of(s);
+                        assert_eq!(a, base, "{line} works with another meaning");
+                        // A known bundle must not add a word that changes nothing visible.
+                        assert!(!flag.contains('Q'), "{line}: an unknown flag works");
+                    }
+                }
+            }
+            // A word after the command that it does not take.
+            if !s.starts_with("select-layout") {
+                assert!(!works(&format!("{s} extra")), "{s} extra");
+            }
+            // A target of every form, for a command that does not read one.
+            if !s.starts_with("select-window") && !s.starts_with("select-pane") {
+                for target in [
+                    ":1", "3", ":.2", "sess:3", "+2", "-3", "+1", "{next}", "!", "%5", "@2", "=x",
+                    "",
+                ] {
+                    for flag in ["-t", "-s"] {
+                        assert!(
+                            !works(&format!("{s} {flag} {target}")),
+                            "{s} {flag} {target:?} works"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_target_of_select_window_and_select_pane_is_read_exactly_or_left_out() {
+        for (t, want) in [
+            ("+1", Some(("tab.navigate", "next"))),
+            ("+", Some(("tab.navigate", "next"))),
+            ("-1", Some(("tab.navigate", "previous"))),
+            ("-", Some(("tab.navigate", "previous"))),
+            ("+2", None),
+            ("-3", None),
+            ("sess:3", None),
+            (":1.2", None),
+            ("{next}", None),
+            ("!", None),
+            ("%5", None),
+            ("@2", None),
+            ("=x", None),
+            ("1x", None),
+            ("", None),
+        ] {
+            let line = format!("select-window -t {t}");
+            match (works(&line), want) {
+                (true, Some((a, d))) => {
+                    let (act, p) = action_of(&line);
+                    assert_eq!(
+                        (act.as_str(), p["direction"].as_str()),
+                        (a, Some(d)),
+                        "{line}"
+                    );
+                }
+                (false, None) => {}
+                (w, x) => panic!("{line}: works {w}, expected {x:?}"),
+            }
+        }
+        for t in [
+            "+2", "-1", "{next}", ":.{last}", "%5", "sess:.+", "1", ":.2", "!", "",
+        ] {
+            assert!(
+                !works(&format!("select-pane -t {t}")),
+                "select-pane -t {t:?}"
+            );
+        }
+        for t in [":.+", ".+", "+", ":.-", "-"] {
+            assert!(works(&format!("select-pane -t {t}")), "select-pane -t {t}");
+        }
+        // More than one place to go, or none.
+        assert!(!works("select-pane -L -R"));
+        assert!(!works("select-pane"));
+        assert!(!works("select-window"));
+        assert!(!works("select-window -n -p"));
+        assert!(!works("select-pane -L -t :.+"));
+    }
+
+    #[test]
+    fn a_folder_other_than_the_current_one_is_left_out() {
+        assert!(!works("new-window -c /tmp"));
+        assert!(!works("split-window -h -c ~"));
+        assert!(!works("new-window -n name"));
+        assert!(!works("new-window -d"));
+        assert!(!works("split-window -h -l 30"));
+        assert!(!works("split-window -h -b"));
+        assert!(!works("split-window -h -v"));
+        assert!(!works("kill-pane -a"));
+        assert!(!works("copy-mode -u"));
+        assert!(!works("detach-client -a"));
+        assert!(!works("select-layout -n"));
+        assert!(!works("select-layout main-vertical"));
+    }
 }

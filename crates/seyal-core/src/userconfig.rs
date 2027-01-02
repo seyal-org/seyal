@@ -98,6 +98,13 @@ pub fn is_toml(p: &Path) -> bool {
     p.extension().and_then(|e| e.to_str()) == Some("toml")
 }
 
+/// The parameters of "next pane" and "previous pane": one source for the built-in keys and the
+/// keys read from a file, in either format. Focus goes round at the edge. (The names of the config
+/// file keep the parameters they had in 1.0.0; the window adds `wrap` to any `pane.cycle` key when
+/// it runs.)
+pub(crate) const PANE_NEXT: &str = r#"{"direction":"next","wrap":true}"#;
+pub(crate) const PANE_PREVIOUS: &str = r#"{"direction":"previous","wrap":true}"#;
+
 /// Short names for the bindings people change most. Any registered action id also works.
 pub const KEY_NAMES: &[(&str, &str, &str)] = &[
     ("new_tab", "tab.create", "{}"),

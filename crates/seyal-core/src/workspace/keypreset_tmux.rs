@@ -54,7 +54,7 @@ pub(super) const PRESET_TMUX: &[Entry] = &[
         "global",
         "ctrl+b o",
         "pane.cycle",
-        r#"{"direction":"next","wrap":true}"#,
+        crate::userconfig::PANE_NEXT,
         false,
     ),
     ("global", "ctrl+b ;", "pane.focus_previous", "null", false),

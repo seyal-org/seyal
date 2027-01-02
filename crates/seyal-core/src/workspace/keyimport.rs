@@ -372,6 +372,7 @@ fn tmux_bind(n: usize, line: &str, args: &[String], base_index: i64, out: &mut P
     let mut table = Some(Table::Prefix);
     let mut other_table = None;
     let mut repeat = false;
+    let mut unknown: Option<char> = None;
     while i < args.len() && args[i].starts_with('-') && args[i].len() > 1 {
         let flags = &args[i];
         i += 1;
@@ -390,7 +391,7 @@ fn tmux_bind(n: usize, line: &str, args: &[String], base_index: i64, out: &mut P
                         }
                     }
                 }
-                _ => {}
+                other => unknown = Some(other),
             }
         }
     }
@@ -427,6 +428,12 @@ fn tmux_bind(n: usize, line: &str, args: &[String], base_index: i64, out: &mut P
             "Several commands".to_string(),
             Err("runs several commands in a row, which Seyal does not chain".to_string()),
         ),
+    };
+    let target = match unknown {
+        Some(f) => Err(format!(
+            "the flag -{f} of bind is not one Seyal understands"
+        )),
+        None => target,
     };
     let (chord, target) = match chord {
         Ok(c) => (c, target),
@@ -575,10 +582,22 @@ fn parse_toml(text: &str, out: &mut Parsed) {
         }
         let known = KEY_NAMES.iter().find(|(n, _, _)| *n == name);
         let target = match known {
-            Some((_, a, p)) => Ok(Target {
-                action: (*a).to_string(),
-                params: serde_json::from_str(p).unwrap_or(json!({})),
-            }),
+            Some((_, a, p)) => {
+                let mut params: Value = serde_json::from_str(p).unwrap_or(json!({}));
+                // A key that goes to the next pane goes round at the edge, as the built-in keys do.
+                if *a == "pane.cycle" {
+                    params = serde_json::from_str(if params["direction"] == "previous" {
+                        crate::userconfig::PANE_PREVIOUS
+                    } else {
+                        crate::userconfig::PANE_NEXT
+                    })
+                    .unwrap_or(params);
+                }
+                Ok(Target {
+                    action: (*a).to_string(),
+                    params,
+                })
+            }
             None if crate::runtime::ACTIONS.iter().any(|a| a.name == name) => Ok(Target {
                 action: name.to_string(),
                 params: json!({}),
@@ -800,14 +819,14 @@ mod tests {
                 .target
                 .as_ref()
                 .unwrap_err()
-                .contains("other clients")
+                .contains("understand")
         );
         assert!(
             p.binds[1]
                 .target
                 .as_ref()
                 .unwrap_err()
-                .contains("wrong one")
+                .contains("understand")
         );
         assert!(
             p.binds[5].target.is_ok(),

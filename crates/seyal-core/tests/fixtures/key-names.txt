@@ -1,0 +1,13 @@
+new_tab
+next_tab
+previous_tab
+split_right
+split_down
+close_pane
+zoom_pane
+balance_panes
+next_pane
+focus_left
+focus_right
+focus_up
+focus_down
