@@ -129,6 +129,8 @@ fn many_tabs_keep_a_minimum_width_and_overflow_into_a_list() {
 
 #[test]
 fn seven_tabs_fit_at_1180_in_content_sized_capsules_without_overflow() {
+    // The widths a person sees: without the real font they are a wider estimate.
+    let _ = crate::app::gpu::text_measure::install_system_ui_for_tests();
     let mut app = app_with_tabs(7);
     let names = [
         "dev",
