@@ -48,6 +48,7 @@ session/message.rs terminal
 session/report_capture.rs terminal
 session/zsh_prompt_end.rs terminal
 shell_integ.rs terminal
+shell_program.rs terminal
 termnav.rs terminal
 termnav/command_results.rs terminal
 system_theme.rs terminal

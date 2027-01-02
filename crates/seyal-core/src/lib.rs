@@ -119,6 +119,7 @@ runtime_modules! {
     pub(crate) mod settings_meta;
     pub mod seyalctl;
     pub mod shell_integ;
+    mod shell_program;
     pub mod standalone;
     pub mod store_schema;
     pub(crate) mod store_writer;

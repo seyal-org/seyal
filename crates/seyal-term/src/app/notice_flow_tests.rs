@@ -278,3 +278,25 @@ fn the_real_refusals_of_core_are_the_ones_the_window_keeps_quiet() {
         );
     }
 }
+
+#[test]
+fn settings_stays_reachable_when_the_chosen_shell_program_ends_at_once() {
+    let mut app = fresh();
+    app.rt
+        .call(
+            "settings.set",
+            json!({"key": "shell.program", "value": "/usr/bin/true"}),
+        )
+        .unwrap();
+    let ws = app
+        .rt
+        .call("workspace.create", json!({"name": "gone"}))
+        .unwrap()["workspace"]
+        .clone();
+    let _ = app.rt.call("tab.create", json!({"workspace": ws}));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    app.open_settings(Some("shell"));
+    assert!(app.settings_sheet.is_some(), "Settings did not open");
+    let fixed = app.call("settings.set", json!({"key": "shell.program", "value": ""}));
+    assert!(fixed.get("error").is_none(), "{fixed}");
+}

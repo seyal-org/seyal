@@ -134,3 +134,95 @@ fn every_documented_setting_has_a_reader() {
         );
     }
 }
+
+/// Every value of `shell.program` that cannot start is ignored: the login shell opens, SHELL is
+/// left alone, and `config.issues` names the value and why.
+#[test]
+fn a_shell_program_that_cannot_start_is_ignored_and_reported() {
+    let dir = common::unique_dir("shell-program-bad");
+    let no_interpreter = dir.join("nointerp");
+    common::write_program(&no_interpreter, "#!/no/such/interpreter\n");
+    let not_executable = dir.join("noexec");
+    std::fs::write(&not_executable, "#!/bin/sh\n").unwrap();
+    for value in [
+        "/no/such/shell",
+        "zsh-that-is-not-installed",
+        "/bin/sh --login",
+        "~/bin/zsh",
+        "/usr/bin",
+        "/etc/hosts",
+        no_interpreter.to_str().unwrap(),
+        not_executable.to_str().unwrap(),
+    ] {
+        let rt = Runtime::new();
+        rt.call(
+            "settings.set",
+            json!({"key": "shell.program", "value": value}),
+        )
+        .unwrap();
+        let issues = rt.call("config.issues", json!({})).unwrap();
+        let said = issues["issues"].to_string();
+        assert!(
+            said.contains("shell.program is ignored") && said.contains("login shell"),
+            "{value}: {said}"
+        );
+        let ws = rt.call("workspace.create", json!({"name": "p"})).unwrap()["workspace"].clone();
+        let tab = rt
+            .call("tab.create", json!({"workspace": ws}))
+            .unwrap_or_else(|e| panic!("{value}: tab.create failed: {} {}", e.code, e.message));
+        let sid = tab["session"].clone();
+        let marker = dir.join(format!("shell-{}", common::unique_id()));
+        rt.call(
+            "session.send_text",
+            json!({"session": sid, "text": format!("echo \"$SHELL\" > '{}'\n", marker.display())}),
+        )
+        .unwrap();
+        let end = Instant::now() + Duration::from_secs(10);
+        let seen = loop {
+            if let Ok(text) = std::fs::read_to_string(&marker)
+                && !text.is_empty()
+            {
+                break text;
+            }
+            assert!(
+                Instant::now() < end,
+                "{value}: the login shell never answered"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        assert!(
+            !seen.contains(value),
+            "{value}: SHELL was changed to {seen}"
+        );
+    }
+}
+
+/// A valid program that ends at once leaves a pane that has ended; the value can still be
+/// changed and the next pane starts the login shell again.
+#[test]
+fn a_program_that_exits_at_once_can_be_replaced() {
+    let rt = Runtime::new();
+    rt.call(
+        "settings.set",
+        json!({"key": "shell.program", "value": "/usr/bin/true"}),
+    )
+    .unwrap();
+    assert!(
+        rt.call("config.issues", json!({})).unwrap()["issues"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let ws = rt.call("workspace.create", json!({"name": "p"})).unwrap()["workspace"].clone();
+    let _ = rt.call("tab.create", json!({"workspace": ws}));
+    rt.call("settings.set", json!({"key": "shell.program", "value": ""}))
+        .unwrap();
+    let tab = rt.call("tab.create", json!({"workspace": ws})).unwrap();
+    let sid = tab["session"].clone();
+    std::thread::sleep(Duration::from_millis(800));
+    let read = rt.call("session.read", json!({"session": sid})).unwrap();
+    assert!(
+        read["exited"] != json!(true),
+        "the login shell must stay: {read}"
+    );
+}
