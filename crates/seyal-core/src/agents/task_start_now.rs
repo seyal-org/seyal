@@ -76,7 +76,7 @@ impl Runtime {
             let child = self.x_team(|i| {
                 i.tasks
                     .get(id)
-                    .filter(|t| t.delivery == "restored")
+                    .filter(|t| t.ext.as_ref().is_some_and(|e| e.cold_restored))
                     .map(|t| t.child.clone())
             });
             let (possible, reason) = match child {

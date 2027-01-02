@@ -317,13 +317,15 @@ pub(crate) fn snapshot_for_sessions(
                 "agent identity changed while its idle screen was checked",
             ));
         }
-        let (queue, next_queue) = rt
+        let (queue, next_queue, sending) = rt
             .x_per_of(&name, &session, |per| {
                 let team = per.team();
                 let rows: Vec<WireQueued> = team
                     .queue
                     .iter()
-                    .filter(|q| !matches!(q.status, "delivered"))
+                    // What still waits (or was dropped with its agent); removed and delivered
+                    // rows are not worth a handoff that an older service would have to refuse.
+                    .filter(|q| matches!(q.status, "queued" | "dropped"))
                     .map(|q| WireQueued {
                         id: q.id,
                         grant: q.grant.clone(),
@@ -333,10 +335,11 @@ pub(crate) fn snapshot_for_sessions(
                         status: q.status.to_owned(),
                     })
                     .collect();
-                (rows, team.next_queue)
+                let next = if rows.is_empty() { 0 } else { team.next_queue };
+                (rows, next, team.queue.iter().any(|q| q.status == "sending"))
             })
             .unwrap_or_default();
-        if queue.iter().any(|q| q.status == "sending") {
+        if sending {
             return Err(err(
                 "handoff_failed",
                 "a message is being sent to an agent; try again in a moment",
@@ -561,6 +564,17 @@ pub(crate) fn restore_for_accepted_sessions(
     drop(inner);
     drop(agents);
     rt.note_adopted(&adopted_sessions);
+    // Tasks whose agent came through the handoff are not "after a restart": their agent is the
+    // same one, and Try Again keeps checking that it is.
+    rt.x_team(|t| {
+        for task in t.tasks.values_mut() {
+            if accepted.contains(task.child_session.as_str())
+                && let Some(e) = task.ext.as_mut()
+            {
+                e.cold_restored = false;
+            }
+        }
+    });
     super::task_live_text::restore(rt, adoption.task_text, &accepted)
 }
 

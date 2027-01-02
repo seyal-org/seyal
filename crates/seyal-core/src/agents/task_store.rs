@@ -1212,6 +1212,7 @@ impl Runtime {
                         .map(String::from),
                     finished: true,
                     restored_result_at_ms: r["result"]["at_ms"].as_u64(),
+                    cold_restored: true,
                     inferred: super::task_live_text::read_inferred(&r["inferred"]),
                     ..Default::default()
                 };

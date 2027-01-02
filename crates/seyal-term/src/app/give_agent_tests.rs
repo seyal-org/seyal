@@ -8,6 +8,7 @@ fn give() -> Give {
         new_kinds: vec!["generic".into()],
         repo: Some("/work".into()),
         origin: None,
+        unsent: None,
     }
 }
 

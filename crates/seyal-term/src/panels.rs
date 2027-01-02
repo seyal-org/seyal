@@ -1068,6 +1068,7 @@ impl PanelsState {
                     .as_str()
                     .is_some_and(|id| requests.insert(id)),
                 Some("notice") => row["error"] == true,
+                Some("unsent") => true,
                 Some("mail") => entry.group == bell::Group::NeedsYou,
                 // Keep clearable outcomes, even when they no longer need an answer.
                 None => {

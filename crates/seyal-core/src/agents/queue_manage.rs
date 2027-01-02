@@ -12,6 +12,8 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
+use crate::sync::LockExt;
+
 use super::{now_ms, req_str, sanitize, team::Queued};
 use super::waiting_store::UNSENT_BASE;
 use crate::runtime::{CallResult, Runtime, err};
@@ -106,7 +108,33 @@ impl Runtime {
             .collect()
     }
 
+    /// Messages that were not sent, for names no agent has now. Only a person reads their text.
+    fn gone_unsent(self: &Arc<Self>) -> CallResult {
+        let person = Asker::now().person;
+        let live: std::collections::HashSet<String> =
+            self.agents.locked().keys().cloned().collect();
+        let mut rows = self.x_team(|t| t.waiting.unsent.clone());
+        rows.retain(|u| !live.contains(&u.agent));
+        rows.sort_by_key(|u| (u.queued_ms, u.id));
+        let items: Vec<Value> = rows
+            .iter()
+            .map(|u| {
+                let mut row = json!({"agent": u.agent, "id": u.id, "status": "unsent",
+                    "queued_ms": u.queued_ms, "maybe_sent": u.maybe_sent, "mine": person});
+                if person {
+                    row["text"] = json!(u.text);
+                }
+                row
+            })
+            .collect();
+        Ok(json!({"items": items,
+            "note": "messages that were not sent for agents that are gone; an agent of the same name does not take them by itself"}))
+    }
+
     fn x_queue_messages(self: &Arc<Self>, p: &Value) -> CallResult {
+        if p["agent"].is_null() {
+            return self.gone_unsent();
+        }
         let (name, sid) = match self.queue_target(p) {
             Ok(t) => t,
             // The agent is gone but messages for its name were not sent: say so.
@@ -239,6 +267,9 @@ impl Runtime {
                 if undo && full {
                     return Err(err("limit", "too many waiting messages"));
                 }
+                if undo && q.text.is_empty() {
+                    return Err(err("not_found", "that message was erased"));
+                }
                 q.status = to;
                 Ok(to)
             })
@@ -281,12 +312,26 @@ impl Runtime {
                         format!("that message is {}, not waiting", q.status),
                     ));
                 }
+                if q.text.is_empty() {
+                    return Err(err("conflict", "that message is empty"));
+                }
                 q.status = "sending";
                 Ok(q.text.clone())
             })
             .ok_or_else(|| replaced(&name))??;
+        // Restored by session and number on every way out, a panic too (a rename moves the
+        // record, and a name would find nothing).
+        let claim = super::waiting_store::SendClaim::new(self, &sid, id);
         // On disk as "sending" before it is typed (a stop in between reads "may have been sent").
-        self.persist_waiting();
+        // Not written means not typed.
+        if !self.persist_waiting() && self.waiting_on_disk() {
+            drop(claim);
+            self.queue_changed(&name);
+            return Err(err(
+                "persistence_unavailable",
+                "the message could not be saved before it was sent, so nothing was sent; it is still waiting",
+            ));
+        }
         // The same way `agent.prompt` goes, structured agents included.
         let sent = self.ext_prompt(
             json!({"agent": name, "text": text, "holder": p["holder"]}),
@@ -294,18 +339,11 @@ impl Runtime {
             false,
             Self::grant_token().as_deref(),
         );
-        let back = |status: &'static str, at: Option<u64>| {
-            self.x_per_of(&name, &sid, |per| {
-                if let Some(q) = per.team().queue.iter_mut().find(|q| q.id == id) {
-                    q.status = status;
-                    q.delivered_ms = at;
-                }
-            });
-        };
         let outcome = sent;
         match outcome {
             Ok(_) => {
-                back("delivered", Some(now_ms()));
+                self.finish_waiting_claim(&sid, id, Some(now_ms()));
+                claim.finish();
                 self.persist_waiting();
                 self.emit(
                     "agent.reply_delivered",
@@ -318,7 +356,7 @@ impl Runtime {
             Err(e) => {
                 // It stays waiting, and the refusal says why (a question, an approval, a shell).
                 // The pump stopped while it was claimed: start it again.
-                back("queued", None);
+                drop(claim);
                 self.persist_waiting();
                 self.x_start_pump();
                 self.queue_changed(&name);

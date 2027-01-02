@@ -38,10 +38,8 @@ pub(super) fn shown(app: &App) -> Option<Shown> {
         let said = panels::plain(&msg.text, 200);
         for (b, button) in Button::ALL.iter().enumerate() {
             let label = match button {
-                Button::Edit | Button::Copy if msg.unsent => {
-                    format!("Copy message {n}, not sent: {said}")
-                }
-                Button::Edit | Button::Copy => format!("Edit message {n}: {said}"),
+                Button::Edit if msg.unsent => format!("Edit message {n}, not sent: {said}"),
+                Button::Edit => format!("Edit message {n}: {said}"),
                 Button::SendNow
                     if app
                         .waiting

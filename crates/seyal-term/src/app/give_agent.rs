@@ -141,6 +141,8 @@ pub(super) struct Give {
     pub repo: Option<String>,
     /// Where the lines come from, when the pane is marked (D12.3).
     pub origin: Option<String>,
+    /// The message that was not sent that these lines are: it is removed once they were given.
+    pub unsent: Option<(String, u64)>,
 }
 
 fn word(n: usize, one: &str, many: &str) -> String {
@@ -388,6 +390,17 @@ impl App {
         }
     }
 
+    /// Send to Another Agent on a message that was not sent: the same card, on its text. The
+    /// message is erased once the text was given, not before.
+    pub(super) fn give_unsent(&mut self, agent: &str, id: u64, text: &str) {
+        self.open_give(prepare(text), None);
+        if let Some(form) = self.form.as_mut()
+            && let Kind::Give(give) = &mut form.kind
+        {
+            give.unsent = Some((agent.to_owned(), id));
+        }
+    }
+
     fn open_give(&mut self, chosen: Lines, whole: Option<Lines>) {
         if chosen.total == 0 {
             return self.confirm("There is nothing to give");
@@ -418,6 +431,7 @@ impl App {
             new_kinds,
             repo,
             origin,
+            unsent: None,
         };
         let agents = self.call("agent.list", json!({}));
         let choices = agent_choices(&agents, &give);
@@ -535,6 +549,15 @@ impl App {
             .map_or_else(|| "a new agent".into(), |n| panels::plain(n, 48));
         match self.rt.call(method, params) {
             Ok(_) => {
+                if let Some((agent, id)) = &give.unsent {
+                    // Given: it is no longer waiting for the person.
+                    let _ = self
+                        .rt
+                        .call("agent.queue_remove", json!({"agent": agent, "id": id}));
+                    self.waiting
+                        .gone
+                        .retain(|g| !(g.agent == *agent && g.id == *id));
+                }
                 self.form = None;
                 self.set_overlay(Overlay::None);
                 self.confirm(match method {

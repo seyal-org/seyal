@@ -174,7 +174,7 @@ impl Runtime {
             // A task that came back from a restart has no live session to compare with: the
             // person chose Try Again on it, so it goes to the agent that has that name now, and
             // only if one lives.
-            let restored = t.delivery == "restored";
+            let restored = e.cold_restored;
             let same = |name: &str, session: &str| {
                 agents
                     .get(name)

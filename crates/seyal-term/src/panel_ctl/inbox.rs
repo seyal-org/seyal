@@ -335,6 +335,7 @@ impl App {
                 self.sync();
             }
             Act::Snooze => {}
+            Act::CopyText | Act::SendText | Act::RemoveText => self.unsent_act(&row, act),
             Act::AgentSettings => {
                 if let Some(id) = row["notice_id"]
                     .as_u64()

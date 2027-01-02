@@ -137,6 +137,16 @@ fn a_cold_restart_keeps_waiting_messages_as_unsent_and_sends_nothing_by_itself()
     std::fs::write(&go, b"").unwrap();
     let mut d = start_daemon(&sock);
     let mut c = Client::connect(&sock).unwrap();
+    if c.call("agent.get", json!({"agent": "q"})).is_err() {
+        // No agent runs under that name: the messages are listed for the person to deal with.
+        let gone = c.call("agent.queue_messages", json!({})).unwrap();
+        let gone = gone["items"].as_array().unwrap();
+        assert_eq!(gone.len(), 2, "{gone:?}");
+        assert!(
+            gone.iter()
+                .all(|g| g["agent"] == "q" && g["queued_ms"].is_u64())
+        );
+    }
     let rows = unsent(&mut c, "q");
     let texts: Vec<&str> = rows.iter().filter_map(|r| r["text"].as_str()).collect();
     assert_eq!(texts, vec!["first words", "second words"], "{rows:?}");
@@ -246,4 +256,39 @@ fn privacy_delete_erases_the_messages_and_a_damaged_or_newer_file_does_not_stop_
         br#"{"store_schema": 99, "data": {"messages": []}}"#,
         "a newer file is never written over"
     );
+}
+
+#[test]
+fn a_busy_agent_blocks_a_live_update_and_its_waiting_messages_are_untouched() {
+    let dir = tmp("handoff");
+    let sock = dir.join("core.sock");
+    let go = dir.join("go");
+    let mut d = start_daemon(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    let ids = queue_two(&mut c, &go);
+    // A live update needs every agent idle at a prompt: this one works, so the update is refused
+    // before anything moves, and the person is told why.
+    let refused = c.call("handoff.live", json!({})).unwrap_err();
+    let said = refused.to_string();
+    assert!(said.contains("message is waiting"), "{said}");
+    let list = items(&mut c, "q");
+    let waiting: Vec<(u64, &str)> = list
+        .iter()
+        .map(|i| (i["id"].as_u64().unwrap(), i["text"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        waiting,
+        vec![(ids[0], "first words"), (ids[1], "second words")]
+    );
+    assert!(list.iter().all(|i| i["status"] == "queued"));
+    assert!(dir.join("waiting.json").is_file());
+    // The service still works, and the messages arrive once the agent is free, in order.
+    std::fs::write(&go, b"").unwrap();
+    wait_for("both typed", 60, || {
+        let s = screen(&mut c, "q");
+        s.contains("GOT:first words") && s.contains("GOT:second words")
+    });
+    assert!(!dir.join("waiting.json").exists(), "nothing left to keep");
+    stop(&sock);
+    let _ = d.child.wait();
 }
