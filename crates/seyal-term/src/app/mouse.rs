@@ -715,6 +715,7 @@ pub(super) fn drop_edge(x: f32, y: f32) -> &'static str {
 
 impl App {
     pub(super) fn left_press(&mut self) {
+        self.page_input();
         if self.overlay == Overlay::ChooseLayout {
             let [x, y] = self.logical_pointer();
             let (progress, opening) = self.popover_progress(Instant::now());
@@ -1097,6 +1098,7 @@ impl App {
     }
 
     pub(super) fn wheel_phased(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
+        self.page_input();
         if self.overlay == Overlay::ChooseLayout {
             self.wheel_remainder = WheelRemainder::default();
             self.layout_picker_wheel(delta);

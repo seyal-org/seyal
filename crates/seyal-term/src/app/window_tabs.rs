@@ -378,6 +378,7 @@ fn navigates(name: &str) -> bool {
             | "agent.start_preset"
             | "kube.logs_pane"
             | "kube.exec_pane"
+            | "kube.port_forward"
             | "layout.template.load"
             | "worktree.create"
             | "pane.focus"
@@ -433,9 +434,17 @@ impl App {
         self.page_touch = self.page_touch.wrapping_add(1);
     }
 
+    /// Every key, composed text, paste, press and wheel passes here before it is handed out, so
+    /// a page tab in front counts all use of itself (its boxes and sheets too) in one place.
+    pub(super) fn page_input(&mut self) {
+        if self.window_tab_front() {
+            self.page_touched();
+        }
+    }
+
     /// An action that may open or show a pane is launched: its answer may leave the page only if
     /// the page has not been used again by then.
-    fn remember_open(&mut self, name: &str) {
+    pub(super) fn remember_open(&mut self, name: &str) {
         if answer_opens(name) {
             self.pending_opens.retain(|(asked, _)| asked != name);
             if self.pending_opens.len() >= 16 {

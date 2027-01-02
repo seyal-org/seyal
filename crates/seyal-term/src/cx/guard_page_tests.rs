@@ -670,3 +670,81 @@ fn an_agents_own_pane_or_a_read_leaves_the_page_in_front() {
         assert!(app.page_front(), "review={review}");
     }
 }
+
+// ---- every use of a page counts, so a late answer leaves it alone
+#[test]
+fn any_use_of_a_page_since_a_launch_keeps_the_page_in_front_when_the_answer_comes() {
+    for review in [false, true] {
+        // Untouched: the new pane comes to the front.
+        let (mut app, _) = app_with_real_tabs(1);
+        app.viewport_size = (1280, 720);
+        page_in_front(&mut app, review);
+        assert!(!app.page_refuses("kube.port_forward", &json!({})));
+        app.note_action_result("kube.port_forward", &json!({"pane":"p1"}));
+        assert!(!app.page_front(), "untouched, review={review}");
+        type Use = (&'static str, fn(&mut App));
+        let uses: [Use; 8] = [
+            ("key", |a| {
+                press(a, WinitKey::Character("x".into()), Some("x"))
+            }),
+            ("ime", |a| a.ime_commit("x".into())),
+            ("paste", |a| {
+                use crate::clipboard::{Clipboard, RealClipboard};
+                RealClipboard.set_text("zz").unwrap();
+                a.handle_paste();
+                RealClipboard::reset();
+            }),
+            ("drop", |a| {
+                a.dropped_file(std::path::Path::new("/etc/hostname"))
+            }),
+            ("wheel", |a| {
+                move_to(a, [700.0, 400.0]);
+                a.wheel(MouseScrollDelta::LineDelta(0.0, -3.0));
+            }),
+            ("click", |a| {
+                move_to(a, [700.0, 400.0]);
+                a.left_press();
+                a.left_release();
+            }),
+            ("other page and back", |a| {
+                let r = a.review_front();
+                page_in_front(a, !r);
+                page_in_front(a, r);
+            }),
+            ("pane and back", |a| {
+                let r = a.review_front();
+                let t = a.tab.clone();
+                a.activate_tab(&t);
+                page_in_front(a, r);
+            }),
+        ];
+        for (name, using) in uses {
+            page_in_front(&mut app, review);
+            // Launched from the page: it steps aside. The person comes back and uses it.
+            app.page_refuses("kube.port_forward", &json!({}));
+            page_in_front(&mut app, review);
+            using(&mut app);
+            app.set_overlay(Overlay::None);
+            app.note_action_result("kube.port_forward", &json!({"pane":"p1"}));
+            assert!(app.page_front(), "{name} review={review}");
+        }
+    }
+}
+
+#[test]
+fn two_launches_in_flight_never_pull_a_page_that_was_used() {
+    for name in ["agent.start", "kube.port_forward"] {
+        let (mut app, _) = app_with_real_tabs(1);
+        app.viewport_size = (1280, 720);
+        page_in_front(&mut app, false);
+        app.page_refuses(name, &json!({}));
+        page_in_front(&mut app, false);
+        app.page_refuses(name, &json!({}));
+        page_in_front(&mut app, false);
+        press(&mut app, WinitKey::Character("x".into()), Some("x"));
+        app.note_action_result(name, &json!({"pane":"p1"}));
+        press(&mut app, WinitKey::Character("x".into()), Some("x"));
+        app.note_action_result(name, &json!({"pane":"p2"}));
+        assert!(app.page_front(), "{name}");
+    }
+}

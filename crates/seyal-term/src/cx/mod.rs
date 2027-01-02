@@ -699,7 +699,6 @@ impl App {
     /// A key while one of these is up: the toggles first, everything else to the open one. No
     /// pane binding runs.
     pub(super) fn cx_input(&mut self, input: &KeyInput, base: Option<keys::Key>) {
-        self.page_touched();
         if !self.cx_toggle(input, base) {
             self.cx_key(&input.logical, input.text.as_deref());
         }
@@ -775,7 +774,6 @@ impl App {
     /// Typed text, an input method's commit, or a paste, to the open field: as it is or not at
     /// all. Every field here, the searches too, can open or connect on Return.
     pub(super) fn cx_text(&mut self, text: &str) {
-        self.page_touched();
         // The review view takes no text: an input method or a paste goes nowhere.
         if self.output_front() {
             return self.output_view_text(text);
@@ -829,7 +827,6 @@ impl App {
     /// A press while one of these is up. False when the press is for what stays outside the page
     /// (the sidebar, the title bar), which goes on as usual.
     pub(super) fn cx_click(&mut self) -> bool {
-        self.page_touched();
         let point = self.logical_pointer();
         if self.chip_menu_open() {
             self.chip_menu_pick((point[0], point[1]));

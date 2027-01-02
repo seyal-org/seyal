@@ -349,3 +349,40 @@ fn a_sent_or_cancelled_note_counts_as_typed() {
         "the kept note is lost without a word"
     );
 }
+
+// ---- writing in a comment box or the send sheet is use of the page
+
+#[test]
+fn writing_a_comment_counts_as_use_of_the_page() {
+    let mut app = view_app();
+    // A launch waits for its answer while the person writes a comment.
+    app.remember_open("kube.port_forward");
+    press(&mut app, NamedKey::ArrowDown);
+    press(&mut app, NamedKey::Enter);
+    assert!(boxed(&app).focused);
+    for c in ["h", "a", "l", "f"] {
+        letter(&mut app, c);
+    }
+    assert_eq!(written(&app), ["half"]);
+    app.note_action_result("kube.port_forward", &json!({"pane":"p1"}));
+    assert!(
+        app.review_front(),
+        "pulled out while the comment is being written"
+    );
+}
+
+#[test]
+fn writing_the_note_of_the_send_sheet_counts_as_use_of_the_page() {
+    let mut app = view_app();
+    app.remember_open("kube.port_forward");
+    letter(&mut app, "s");
+    assert!(app.panels.review.sheet.is_some(), "the send sheet is up");
+    for c in ["o", "k"] {
+        letter(&mut app, c);
+    }
+    app.note_action_result("kube.port_forward", &json!({"pane":"p1"}));
+    assert!(
+        app.review_front(),
+        "pulled out while the note is being written"
+    );
+}

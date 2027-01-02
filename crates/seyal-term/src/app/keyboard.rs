@@ -329,6 +329,7 @@ impl App {
     /// The whole key policy, on the four facts of a press it uses. Tests call this directly because
     /// a `winit::event::KeyEvent` has a platform-private field and cannot be built outside winit.
     pub(super) fn handle_key(&mut self, input: &KeyInput) {
+        self.page_input();
         let key = input.logical.clone();
         if self.window_mode {
             self.arrange_input(Instant::now());
@@ -990,6 +991,7 @@ impl App {
 
 impl App {
     pub(super) fn ime_commit(&mut self, t: String) {
+        self.page_input();
         self.preedit.clear();
         if self.overlay == Overlay::ChooseLayout {
             self.layout_picker_text(&t);
