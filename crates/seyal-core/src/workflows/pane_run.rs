@@ -18,6 +18,8 @@ use std::{
     time::Duration,
 };
 
+/// Folder of the run reports in the state folder.
+const RESULTS: &str = "workflow-results";
 const POLL: Duration = Duration::from_millis(40);
 /// One step of the script: its place, what to show in the header and the shell text to run.
 /// `hide` names the secret variables this step does not use; the step does not see them.
@@ -153,11 +155,41 @@ pub(super) fn argv(program: &Path, script: String) -> Vec<String> {
 /// what Core reads from it is only small regular files.
 struct Results(PathBuf);
 impl Results {
-    fn create() -> Result<Self, ErrorBody> {
+    /// In the state folder when there is one (a temporary folder may be emptied by the system
+    /// during a long step), else in the temporary folder. Leftovers of runs that are not
+    /// active are removed first.
+    fn create(rt: &Runtime, id: &str) -> Result<Self, ErrorBody> {
         let io = |e: std::io::Error| err("io", e.to_string());
-        let path = std::env::temp_dir().join(format!(
-            "sy-run-{}",
-            crate::private::random_hex(12).map_err(io)?
+        let parent = match &rt.st.dir {
+            Some(dir) => dir.join(RESULTS),
+            None => std::env::temp_dir(),
+        };
+        if rt.st.dir.is_some() {
+            if !parent.exists() {
+                fs::DirBuilder::new()
+                    .mode(0o700)
+                    .create(&parent)
+                    .map_err(io)?;
+            }
+            let active: Vec<String> = rt
+                .workflows
+                .runs
+                .locked()
+                .entries
+                .iter()
+                .filter(|e| e.active)
+                .map(|e| e.record.step_run.run_id.clone())
+                .collect();
+            for old in fs::read_dir(&parent).map_err(io)?.flatten() {
+                let name = old.file_name().to_string_lossy().into_owned();
+                if !active.iter().any(|run| name.starts_with(run.as_str())) {
+                    let _ = fs::remove_dir_all(old.path());
+                }
+            }
+        }
+        let path = parent.join(format!(
+            "{id}-{}",
+            crate::private::random_hex(8).map_err(io)?
         ));
         fs::DirBuilder::new()
             .mode(0o700)
@@ -165,8 +197,17 @@ impl Results {
             .map_err(io)?;
         Ok(Self(path))
     }
+    /// Whether a report exists; `None` when that cannot be told (an error other than "no such
+    /// file"), which proves nothing either way.
+    fn probe(&self, name: &str) -> Option<bool> {
+        match fs::symlink_metadata(self.0.join(name)) {
+            Ok(_) => Some(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(false),
+            Err(_) => None,
+        }
+    }
     fn has(&self, name: &str) -> bool {
-        self.0.join(name).exists()
+        self.probe(name) == Some(true)
     }
     /// The exit status of a step, only from a small regular file with a whole line of 1 to 3
     /// digits. A pipe or link with that name is not read.
@@ -363,7 +404,7 @@ pub(super) fn drive(
     if life.stopping() || !allowed(rt, work, target) {
         return Err(err("denied", "workflow execution is no longer authorized"));
     }
-    let results = Results::create()?;
+    let results = Results::create(rt, id)?;
     #[cfg(test)]
     rt.workflows
         .test_results
@@ -476,7 +517,15 @@ fn follow(
         }
     };
     let mut at = 0; // index in `plan` of the step the script is in
+    // What was once seen stays seen, whatever happens to the folder later.
+    let mut ready_seen = false;
+    let mut begun = std::collections::BTreeSet::new();
     loop {
+        ready_seen = ready_seen || results.probe("ready") == Some(true);
+        if results.probe(&format!("{}.begin", plan[at.min(plan.len() - 1)].index + 1)) == Some(true)
+        {
+            begun.insert(at.min(plan.len() - 1));
+        }
         // Read before the reports, so a step that ends just before the pane does is counted. A
         // pane that was closed is gone even while its session is kept for Undo.
         let gone = rt.session(session).is_none_or(|s| s.snapshot().exited)
@@ -585,10 +634,11 @@ fn follow(
             // `begin` proves it did not run; a `begin`, or a folder that cannot be read or a
             // process that cannot be ended, proves nothing. In doubt the result is unknown.
             let step = &plan[at];
-            let nothing_alive = sid.is_none_or(wait_until_gone);
+            let nothing_alive = sid.is_some_and(wait_until_gone);
             let readable = fs::read_dir(&results.0).is_ok();
             let proven = nothing_alive && readable;
-            let begin_seen = results.has(&format!("{}.begin", step.index + 1));
+            let begin_seen = begun.contains(&at)
+                || results.probe(&format!("{}.begin", step.index + 1)) != Some(false);
             match entry.run.record().steps[step.index] {
                 StepStatus::NotStarted if at > 0 => {
                     if !proven || begin_seen {
@@ -607,7 +657,8 @@ fn follow(
                 }
                 StepStatus::Running => {
                     // A start file took the shell over or ended it: nothing ran.
-                    let never = at == 0 && proven && !results.has("ready");
+                    let never =
+                        at == 0 && proven && !ready_seen && results.probe("ready") == Some(false);
                     entry
                         .run
                         .finish(step.index, &step.attempt_id, never.then_some(false))
