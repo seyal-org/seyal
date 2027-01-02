@@ -20,7 +20,7 @@
 //! * The text is the person's own words, so it is stored as written, not scrubbed: what is
 //!   typed later must be what they wrote. Logs and exports still redact it.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -55,8 +55,6 @@ pub(crate) struct Unsent {
     pub by_grant: bool,
     /// Being sent now by the person's choice.
     pub sending: bool,
-    /// It was written while its agent lived (not yet unsent): a live handoff brings its own.
-    pub from_live: bool,
 }
 
 /// What the agent's record held when it went away.
@@ -96,6 +94,9 @@ pub(crate) struct StoredRetry {
 
 #[derive(Default, Serialize, Deserialize)]
 struct Doc {
+    /// Messages written up to this time were already announced to a person ("N were not sent").
+    #[serde(default)]
+    announced_ms: u64,
     #[serde(default)]
     messages: Vec<StoredMsg>,
     #[serde(default)]
@@ -106,11 +107,11 @@ struct Doc {
 #[derive(Default)]
 pub(crate) struct Mem {
     pub unsent: Vec<Unsent>,
+    /// See `Doc::announced_ms`.
+    pub announced_ms: u64,
     next_unsent: u64,
     /// The file was read (once per start).
     loaded: bool,
-    /// Sessions whose waiting messages came with a live handoff: the file's rows for them are old.
-    pub adopted: HashSet<String>,
     /// Task texts read from the file, put on the tasks that came back from the journal.
     retry: HashMap<String, StoredRetry>,
 }
@@ -141,7 +142,6 @@ impl Mem {
             maybe_sent: q.status == "sending",
             by_grant: q.grant.is_some(),
             sending: false,
-            from_live: false,
         });
     }
 }
@@ -174,7 +174,10 @@ impl Runtime {
 
     /// Whether messages are kept on disk at all (history on, directory ours).
     pub(crate) fn waiting_on_disk(&self) -> bool {
-        self.waiting_disk_ok()
+        // A newer or unreadable file, or a handoff under way, keeps nothing: the write cannot fail
+        // a message that was never going to be saved.
+        let io = self.packs.teamwork().waiting_io.locked();
+        self.waiting_disk_ok() && !io.frozen && !io.handed_off
     }
 
     fn run_enabled(&self) -> bool {
@@ -327,7 +330,12 @@ impl Runtime {
             }
             return true;
         }
-        let doc = Doc { messages, retry };
+        let announced_ms = self.x_team(|t| t.waiting.announced_ms);
+        let doc = Doc {
+            announced_ms,
+            messages,
+            retry,
+        };
         let Ok(bytes) = crate::store_schema::encode(SCHEMA, &doc) else {
             return false;
         };
@@ -370,14 +378,8 @@ impl Runtime {
         let now = now_ms();
         self.x_team(|t| {
             t.waiting.loaded = true;
+            t.waiting.announced_ms = doc.announced_ms;
             for m in doc.messages.into_iter().take(MAX_ROWS) {
-                // A row written while its agent lived is brought by a live handoff, not read here.
-                if m.status != "unsent"
-                    && !m.session.is_empty()
-                    && t.waiting.adopted.contains(&m.session)
-                {
-                    continue;
-                }
                 if now.saturating_sub(m.queued_ms) > max_age || m.text.is_empty() {
                     continue;
                 }
@@ -396,7 +398,6 @@ impl Runtime {
                     maybe_sent: m.maybe_sent || m.status == "sending",
                     by_grant: m.by_grant,
                     sending: false,
-                    from_live: m.status != "unsent",
                 });
             }
             for r in doc.retry.into_iter().take(MAX_RETRY) {
@@ -516,16 +517,6 @@ impl Runtime {
         })
     }
 
-    /// The waiting messages of the agents a live handoff is about to carry.
-    pub(crate) fn note_adopted(&self, sessions: &[String]) {
-        self.x_team(|t| {
-            t.waiting.adopted.extend(sessions.iter().cloned());
-            let adopted = &t.waiting.adopted;
-            t.waiting
-                .unsent
-                .retain(|u| !(u.from_live && adopted.contains(&u.session)));
-        });
-    }
 }
 
 use std::sync::Arc;

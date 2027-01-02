@@ -737,7 +737,7 @@ fn a_message_that_was_not_sent_says_so_and_keeps_edit_as_the_way_to_change_it() 
         ..unsent.clone()
     };
     assert!(waiting::title_of(Why::Working, std::slice::from_ref(&unsent)).starts_with("Not sent"));
-    assert!(waiting::title_of(Why::Working, &[maybe]).contains("may have reached"));
+    assert!(waiting::title_of(Why::Working, &[maybe]).starts_with("Not sent"));
     let waiting_one = Msg {
         unsent: false,
         ..unsent
@@ -778,7 +778,7 @@ fn a_message_for_an_agent_that_is_gone_is_a_row_in_the_centre_that_names_the_age
                 maybe_sent: true,
             },
         ],
-        true,
+        1,
     );
     app.panels.bell = app.centre_rows();
     let entries = app.inbox_entries();

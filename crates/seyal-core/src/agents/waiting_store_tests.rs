@@ -4,6 +4,7 @@
 
 use std::os::unix::fs::PermissionsExt;
 
+use crate::sync::LockExt;
 use serde_json::json;
 
 use super::FILE;
@@ -230,32 +231,259 @@ fn rv5_a_rename_during_a_send_does_not_leave_the_message_sending() {
 }
 
 #[test]
-fn rv1_an_unsent_message_is_not_dropped_because_its_session_was_adopted() {
-    let dir = crate::test_support::unique_dir("rv1");
+fn a_row_dropped_with_a_live_agent_comes_back_as_not_sent_after_a_restart() {
+    let dir = crate::test_support::unique_dir("dropped");
+    let out = crate::test_support::unique_dir("droppedout").join("got");
     let path = dir.join("state.json");
     let rt = Runtime::try_with_state(Some(path.clone())).unwrap();
+    let sid = start(&rt, "w", &out);
+    push(&rt, "w", &sid, "kept words", "dropped");
+    assert!(rt.persist_waiting());
+    drop(rt);
+    let rt = Runtime::try_with_state(Some(path)).unwrap();
+    let rows = rt.unsent_of("w");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].text, "kept words");
+    let _ = crate::test_support::remove_own(&dir);
+}
+
+#[test]
+fn pp1_a_newer_file_does_not_stop_a_message_being_typed() {
+    let dir = crate::test_support::unique_dir("pp1");
+    let out = crate::test_support::unique_dir("pp1out").join("got");
+    std::fs::write(
+        dir.join(FILE),
+        br#"{"store_schema": 99, "data": {"messages": []}}"#,
+    )
+    .unwrap();
+    let rt = Runtime::try_with_state(Some(dir.join("state.json"))).unwrap();
+    let sid = start(&rt, "w", &out);
+    let id = push(&rt, "w", &sid, "hello", "queued");
+    assert!(!rt.waiting_on_disk(), "a frozen store keeps nothing");
+    for _ in 0..60 {
+        rt.pump_queues();
+        if typed(&out).contains("[hello]") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(typed(&out).matches("[hello]").count(), 1);
+    let _ = id;
+    assert_eq!(
+        std::fs::read(dir.join(FILE)).unwrap(),
+        br#"{"store_schema": 99, "data": {"messages": []}}"#,
+        "the newer file is never written over"
+    );
+    let _ = crate::test_support::remove_own(&dir);
+}
+
+#[test]
+fn announcing_is_kept_in_the_file_and_said_once() {
+    let dir = crate::test_support::unique_dir("announce");
+    let path = dir.join("state.json");
+    let rt = Runtime::try_with_state(Some(path.clone())).unwrap();
+    for i in 0..2 {
+        rt.x_team(|t| {
+            t.waiting.add_unsent(
+                "gone",
+                "s",
+                &Queued {
+                    id: i,
+                    grant: None,
+                    text: format!("m{i}"),
+                    queued_ms: now_ms() - 5000 + i,
+                    delivered_ms: None,
+                    status: "queued",
+                },
+            )
+        });
+    }
+    assert!(rt.persist_waiting());
+    let first = rt.call("agent.queue_messages", json!({})).unwrap();
+    assert_eq!(first["new"], 2);
+    let again = rt.call("agent.queue_messages", json!({})).unwrap();
+    assert_eq!(again["new"], 0);
+    // Taking the newest away does not make an older one new.
+    let newest = first["items"][1]["id"].as_u64().unwrap();
+    rt.call("agent.queue_remove", json!({"agent":"gone","id":newest}))
+        .unwrap();
+    assert_eq!(rt.call("agent.queue_messages", json!({})).unwrap()["new"], 0);
+    drop(rt);
+    // Nor does a restart.
+    let rt = Runtime::try_with_state(Some(path)).unwrap();
+    assert_eq!(rt.call("agent.queue_messages", json!({})).unwrap()["new"], 0);
+    // A message written later is new.
     rt.x_team(|t| {
         t.waiting.add_unsent(
-            "w",
-            "pane-session",
+            "gone",
+            "s",
             &Queued {
-                id: 1,
+                id: 9,
                 grant: None,
-                text: "precious words".into(),
+                text: "later".into(),
                 queued_ms: now_ms(),
                 delivered_ms: None,
                 status: "queued",
             },
         )
     });
-    assert!(rt.persist_waiting());
+    assert_eq!(rt.call("agent.queue_messages", json!({})).unwrap()["new"], 1);
+    // Not a single one-time notice name was used.
+    assert!(!dir.join("notices").exists());
+    let _ = crate::test_support::remove_own(&dir);
+}
+
+#[test]
+fn undo_is_refused_when_the_limit_of_saved_messages_is_reached() {
+    let dir = crate::test_support::unique_dir("pp3");
+    let out = crate::test_support::unique_dir("pp3out").join("got");
+    let rt = Runtime::try_with_state(Some(dir.join("state.json"))).unwrap();
+    let sid = start(&rt, "w", &out);
+    rt.x_per("w", &sid, |p| p.holder = Some("t".into()));
+    let a = push(&rt, "w", &sid, "the newest one", "queued");
+    rt.call("agent.queue_remove", json!({"agent":"w","id":a}))
+        .unwrap();
+    rt.x_team(|t| {
+        for i in 0..256u64 {
+            t.waiting.add_unsent(
+                "g",
+                "s",
+                &Queued {
+                    id: i,
+                    grant: None,
+                    text: format!("m{i}"),
+                    queued_ms: now_ms() - 10_000,
+                    delivered_ms: None,
+                    status: "queued",
+                },
+            )
+        }
+    });
+    let e = rt
+        .call("agent.queue_remove", json!({"agent":"w","id":a,"undo":true}))
+        .unwrap_err();
+    assert_eq!(e.code, "limit");
+    let _ = crate::test_support::remove_own(&dir);
+}
+
+#[test]
+fn closing_an_agent_with_waiting_messages_says_so_and_keeps_them_unsent() {
+    let dir = crate::test_support::unique_dir("close");
+    let out = crate::test_support::unique_dir("closeout").join("got");
+    let rt = Runtime::try_with_state(Some(dir.join("state.json"))).unwrap();
+    let sid = start(&rt, "w", &out);
+    rt.x_per("w", &sid, |p| p.holder = Some("t".into()));
+    push(&rt, "w", &sid, "left behind", "queued");
+    let before = rt
+        .events_after(0, std::time::Duration::from_millis(1))
+        .last()
+        .map_or(0, |e| e.seq);
+    rt.agents.locked().remove("w");
+    rt.x_forget("w", &sid);
+    let events = rt.events_after(before, std::time::Duration::from_millis(1));
+    assert!(
+        events
+            .iter()
+            .any(|e| e.kind == "agent.queue_changed" && e.data["agent"] == "w"),
+        "the window hears of it at once"
+    );
+    assert_eq!(rt.unsent_of("w")[0].text, "left behind");
+    let _ = crate::test_support::remove_own(&dir);
+}
+
+#[test]
+fn history_off_reads_no_file_left_from_before() {
+    let dir = crate::test_support::unique_dir("offload");
+    let path = dir.join("state.json");
+    let rt = Runtime::try_with_state(Some(path.clone())).unwrap();
+    rt.call("settings.set", json!({"key":"runs.enabled","value":false}))
+        .unwrap();
+    rt.flush_stores();
     drop(rt);
+    let doc = json!({"store_schema":1,"data":{"messages":[{"agent":"w","text":"private","queued_ms":now_ms(),"status":"unsent"}]}});
+    std::fs::write(dir.join(FILE), serde_json::to_vec(&doc).unwrap()).unwrap();
     let rt = Runtime::try_with_state(Some(path)).unwrap();
-    assert_eq!(rt.unsent_of("w").len(), 1);
-    rt.note_adopted(&["pane-session".to_string()]);
-    rt.persist_waiting();
-    assert_eq!(rt.unsent_of("w").len(), 1, "an unsent row stays unsent");
-    assert!(dir.join(FILE).exists());
+    assert!(rt.unsent_of("w").is_empty(), "nothing is read back");
+    assert!(!dir.join(FILE).exists(), "and what was left is removed");
+    let _ = crate::test_support::remove_own(&dir);
+}
+
+#[test]
+fn try_again_checks_the_session_unless_the_task_came_back_from_a_restart() {
+    let dir = crate::test_support::unique_dir("retrysession");
+    let out = crate::test_support::unique_dir("retryout").join("got");
+    let rt = Runtime::try_with_state(Some(dir.join("state.json"))).unwrap();
+    let _sid = start(&rt, "w", &out);
+    let put = |id: &str, cold: bool| {
+        rt.x_team(|i| {
+            let ext = crate::agents::task::TaskExt {
+                run_id: Some("run-1".into()),
+                ask: "do it".into(),
+                keep: Some(json!({})),
+                cold_restored: cold,
+                ..Default::default()
+            };
+            i.tasks.insert(
+                id.into(),
+                crate::agents::team::Task {
+                    parent: "client".into(),
+                    child: "w".into(),
+                    parent_session: String::new(),
+                    child_session: "an-older-session".into(),
+                    depth: 1,
+                    status: "failed".into(),
+                    result: None,
+                    created_ms: now_ms(),
+                    summary: String::new(),
+                    delivery: "restored".into(),
+                    kind: "task",
+                    ext: Some(Box::new(ext)),
+                },
+            );
+        });
+    };
+    put("t1", false);
+    let e = rt
+        .call("agent.task_retry", json!({"task":"t1","run":"run-1"}))
+        .unwrap_err();
+    assert_eq!(e.code, "agent_replaced", "a handoff's task keeps the check");
+    put("t2", true);
+    let mut row = json!({});
+    rt.add_task_choices("t2", "failed", &mut row);
+    assert_eq!(row["retry"]["possible"], true, "a restart's task goes to the agent named now");
+    let _ = crate::test_support::remove_own(&dir);
+}
+
+#[test]
+fn rv5b_a_rename_during_a_real_send_now_does_not_leave_it_sending() {
+    let dir = crate::test_support::unique_dir("pp2");
+    let rt = Runtime::try_with_state(Some(dir.join("state.json"))).unwrap();
+    let st = rt
+        .call(
+            "agent.start",
+            json!({"name":"w","kind":"generic","argv":["/bin/sh","-c","i=0; while :; do i=$((i+1)); printf '%s\\n> ' $i; sleep 0.005; done"]}),
+        )
+        .unwrap();
+    let sid = st["session"].as_str().unwrap().to_owned();
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    let id = push(&rt, "w", &sid, "words", "queued");
+    let r2 = rt.clone();
+    let t = std::thread::spawn(move || {
+        r2.call("agent.queue_send_now", json!({"agent":"w","id":id}))
+            .map_err(|e| e.message)
+    });
+    let mut renamed = false;
+    for _ in 0..4000 {
+        if status(&rt, "w", &sid, id) == Some("sending") {
+            rt.call("agent.rename", json!({"agent":"w","to":"v"})).unwrap();
+            renamed = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_micros(200));
+    }
+    let _ = t.join().unwrap();
+    let after = status(&rt, "v", &sid, id);
+    assert!(!renamed || after != Some("sending"), "{after:?}");
     let _ = crate::test_support::remove_own(&dir);
 }
 

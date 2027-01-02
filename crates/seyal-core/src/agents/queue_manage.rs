@@ -127,7 +127,23 @@ impl Runtime {
                 row
             })
             .collect();
-        Ok(json!({"items": items,
+        // A person who reads the list has been told: a message written up to the newest one read
+        // is not announced again (`new` counts those written since).
+        let mut fresh = 0;
+        if person {
+            let newest = rows.iter().map(|u| u.queued_ms).max().unwrap_or(0);
+            fresh = self.x_team(|t| {
+                let fresh = rows.iter().filter(|u| u.queued_ms > t.waiting.announced_ms).count();
+                if fresh > 0 {
+                    t.waiting.announced_ms = newest.max(t.waiting.announced_ms);
+                }
+                fresh
+            });
+            if fresh > 0 {
+                self.persist_waiting();
+            }
+        }
+        Ok(json!({"items": items, "new": fresh,
             "note": "messages that were not sent for agents that are gone; an agent of the same name does not take them by itself"}))
     }
 
@@ -231,6 +247,9 @@ impl Runtime {
             .as_u64()
             .ok_or_else(|| err("invalid_params", "id is required"))?;
         let undo = p["undo"].as_bool().unwrap_or(false);
+        if undo && self.waiting_rows() >= super::waiting_store::MAX_ROWS {
+            return Err(err("limit", "too many messages are saved; remove some first"));
+        }
         if id >= UNSENT_BASE {
             return self.unsent_remove(req_str(p, "agent")?, id, undo);
         }

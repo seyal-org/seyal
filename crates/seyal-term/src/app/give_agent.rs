@@ -91,6 +91,11 @@ pub(super) fn prepare(text: &str) -> Lines {
     out
 }
 
+/// Whether giving an unsent message erased it: its whole text went to an agent that was there.
+fn whole_kept(give: &Give, timing: Timing) -> bool {
+    timing != Timing::New && give.chosen.cut == 0
+}
+
 /// How an agent takes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Timing {
@@ -549,8 +554,10 @@ impl App {
             .map_or_else(|| "a new agent".into(), |n| panels::plain(n, 48));
         match self.rt.call(method, params) {
             Ok(_) => {
-                if let Some((agent, id)) = &give.unsent {
-                    // Given: it is no longer waiting for the person.
+                // The message is erased only once its whole text was typed or queued for an agent
+                // that was there: a cut text, or a new agent whose prompt is typed later, keeps it.
+                let whole = whole_kept(give, timing);
+                if let Some((agent, id)) = give.unsent.as_ref().filter(|_| whole) {
                     let _ = self
                         .rt
                         .call("agent.queue_remove", json!({"agent": agent, "id": id}));
@@ -565,6 +572,11 @@ impl App {
                     "agent.start" => "Started a new agent in its own copy".to_owned(),
                     _ => format!("Gave it to {who}"),
                 });
+                if give.unsent.is_some() && !whole_kept(give, timing) {
+                    self.confirm(
+                        "The original stays in the notification centre until you remove it",
+                    );
+                }
                 self.force_dirty = true;
             }
             Err(e) => self.give_refused(

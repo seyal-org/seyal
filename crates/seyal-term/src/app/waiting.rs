@@ -77,9 +77,7 @@ pub(super) struct Msg {
 
 /// The line above the messages: the agent's own state, unless some messages were not sent.
 pub(super) fn title_of(why: Why, items: &[Msg]) -> &'static str {
-    if items.iter().any(|m| m.maybe_sent) {
-        "Not sent. One may have reached the agent already"
-    } else if items.iter().any(|m| m.unsent) {
+    if items.iter().any(|m| m.unsent) {
         "Not sent. Seyal stopped, so these wait for you"
     } else {
         why.title()
@@ -178,7 +176,7 @@ pub(super) struct Gone {
 
 struct Reply {
     /// The messages not sent for agents that are gone, and whether to say so (first time).
-    gone: Option<(Option<Vec<Gone>>, bool)>,
+    gone: Option<(Option<Vec<Gone>>, usize)>,
     agent: String,
     /// `None` when Core could not list them (the agent is gone).
     queue: Option<Queue>,
@@ -239,9 +237,10 @@ fn list_from_core(
     Queue::parse(&call("agent.queue_messages", json!({"agent": agent})).ok()?)
 }
 
-fn read_gone(call: impl FnOnce(&str, Value) -> backend::CallResult) -> Option<Vec<Gone>> {
+fn read_gone(call: impl FnOnce(&str, Value) -> backend::CallResult) -> Option<(Vec<Gone>, usize)> {
     let done = call("agent.queue_messages", json!({})).ok()?;
-    Some(
+    let fresh = done["new"].as_u64().unwrap_or(0) as usize;
+    Some((
         done["items"]
             .as_array()?
             .iter()
@@ -256,7 +255,8 @@ fn read_gone(call: impl FnOnce(&str, Value) -> backend::CallResult) -> Option<Ve
                 })
             })
             .collect(),
-    )
+        fresh,
+    ))
 }
 
 /// Core's refusal in words for a person.
@@ -390,23 +390,15 @@ impl App {
         let proxy = self.proxy.clone();
         let submitted = state.worker.as_ref().is_some_and(|w| {
             w.submit(move |worker| {
-                let gone = read_gone(|m, p| worker.call(m, p));
-                let first = gone.as_ref().is_some_and(|rows| {
-                    rows.iter()
-                        .map(|g| g.queued_ms)
-                        .max()
-                        .is_some_and(|newest| {
-                            worker
-                                .call(
-                                    "notice.claim",
-                                    json!({"notice": format!("unsent-{newest}")}),
-                                )
-                                .is_ok_and(|done| done["first"] == true)
-                        })
-                });
+                // Core counts the messages that are new to a person (`new`) and keeps, in its own
+                // file, how far they were told: once, never by a one-time notice name.
+                let (gone, fresh) = match read_gone(|m, p| worker.call(m, p)) {
+                    Some((rows, fresh)) => (Some(rows), fresh),
+                    None => (None, 0),
+                };
                 if let Ok(mut inbox) = inbox.lock() {
                     inbox.push(Reply {
-                        gone: Some((gone, first)),
+                        gone: Some((gone, fresh)),
                         agent: String::new(),
                         queue: None,
                         sent: None,
@@ -423,17 +415,16 @@ impl App {
         }
     }
 
-    pub(super) fn waiting_gone_store(&mut self, gone: Vec<Gone>, first: bool) {
-        if first && !gone.is_empty() {
-            let n = gone.len();
+    pub(super) fn waiting_gone_store(&mut self, gone: Vec<Gone>, fresh: usize) {
+        if fresh > 0 {
             self.confirm(format!(
-                "{n} {} not sent. Find {} in the notification centre",
-                if n == 1 {
+                "{fresh} {} not sent. Find {} in the notification centre",
+                if fresh == 1 {
                     "message was"
                 } else {
                     "messages were"
                 },
-                if n == 1 { "it" } else { "them" }
+                if fresh == 1 { "it" } else { "them" }
             ));
         }
         if self.waiting.gone != gone {
@@ -580,11 +571,11 @@ impl App {
             .map(|mut inbox| std::mem::take(&mut *inbox))
             .unwrap_or_default();
         for reply in replies {
-            if let Some((gone, first)) = reply.gone {
+            if let Some((gone, fresh)) = reply.gone {
                 self.waiting.gone_asked = true;
                 self.waiting.gone_read = true;
                 if let Some(gone) = gone {
-                    self.waiting_gone_store(gone, first);
+                    self.waiting_gone_store(gone, fresh);
                 }
                 continue;
             }
