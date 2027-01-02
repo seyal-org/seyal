@@ -256,6 +256,9 @@ pub(crate) struct TaskExt {
     pub ignored_reports: u32,
     /// Durable acceptance time, even if replay has no result body.
     pub restored_result_at_ms: Option<u64>,
+    /// Read back from the journal at this start: the agent that had it belongs to an earlier run
+    /// of the service (a live handoff clears it for an agent that came through).
+    pub cold_restored: bool,
     /// What the system saw when the child's turn settled with no report (never a report).
     pub inferred: Option<Inferred>,
     /// Volatile opt-in set only for managed task/handover shapes; never restored from disk.

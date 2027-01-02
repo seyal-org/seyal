@@ -209,9 +209,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "agent.queue_messages",
-        description: "Waiting messages of an agent with their text (yours; a person sees all) and why they wait",
+        description: "Waiting messages of an agent with their text (yours; a person sees all) and why they wait. Without agent: the messages that were not sent for agents that are gone, oldest first",
         scope: "read",
-        params: "{agent, session?}",
+        params: "{agent?, session?}",
     },
     ActionSpec {
         name: "agent.queue_edit",

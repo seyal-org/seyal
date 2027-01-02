@@ -55,6 +55,8 @@ pub(crate) struct Unsent {
     pub by_grant: bool,
     /// Being sent now by the person's choice.
     pub sending: bool,
+    /// It was written while its agent lived (not yet unsent): a live handoff brings its own.
+    pub from_live: bool,
 }
 
 /// What the agent's record held when it went away.
@@ -116,9 +118,12 @@ pub(crate) struct Mem {
 /// The write side, owned by the pack: one writer at a time, and nothing after a handoff.
 #[derive(Default)]
 pub(crate) struct Io {
+    /// The file is from a newer build (or unreadable): never written over.
     pub frozen: bool,
+    /// A handoff is under way or done: the successor owns the file.
+    pub handed_off: bool,
     /// The bytes last written, so an unchanged file is not written again.
-    last: Option<Vec<u8>>,
+    pub(crate) last: Option<Vec<u8>>,
 }
 
 impl Mem {
@@ -136,6 +141,7 @@ impl Mem {
             maybe_sent: q.status == "sending",
             by_grant: q.grant.is_some(),
             sending: false,
+            from_live: false,
         });
     }
 }
@@ -206,7 +212,7 @@ impl Runtime {
     /// kept in memory and the next write tries again. Returns whether the file is current.
     pub(crate) fn persist_waiting(&self) -> bool {
         let Some(file) = self.waiting_file() else {
-            return true;
+            return false;
         };
         let pack = self.packs.teamwork();
         let mut io = pack.waiting_io.locked();
@@ -297,14 +303,14 @@ impl Runtime {
             // The file read at start has not been put on the tasks yet (they are restored first).
             (unsent, retry)
         });
-        if !self.waiting_disk_ok() || io.frozen {
-            // History is off, or the directory is not ours: nothing of it is on disk (a file left
-            // from before is removed when history is turned off).
-            if !self.run_enabled() && self.owns_state_dir() && !io.frozen {
+        if !self.waiting_disk_ok() || io.frozen || io.handed_off {
+            // History is off, or the directory is not ours: nothing is kept on disk, and a file
+            // left from before is removed when history is turned off.
+            if !self.run_enabled() && self.owns_state_dir() && !io.frozen && !io.handed_off {
                 let _ = remove_all(&file);
                 io.last = None;
             }
-            return !io.frozen;
+            return false;
         }
         let mut messages: Vec<StoredMsg> = live.into_iter().chain(unsent).collect();
         messages.sort_by(|a, b| {
@@ -347,6 +353,12 @@ impl Runtime {
         if !self.owns_state_dir() || self.x_team(|t| t.waiting.loaded) {
             return;
         }
+        if !self.run_enabled() {
+            // History is off: nothing is read, and nothing a person wrote is left on disk.
+            self.x_team(|t| t.waiting.loaded = true);
+            let _ = remove_all(&file);
+            return;
+        }
         let (doc, status) = crate::store_schema::open_as::<Doc>(&file, SCHEMA, &|_, p| Some(p));
         let pack = self.packs.teamwork();
         if status.frozen.is_some() {
@@ -359,7 +371,11 @@ impl Runtime {
         self.x_team(|t| {
             t.waiting.loaded = true;
             for m in doc.messages.into_iter().take(MAX_ROWS) {
-                if t.waiting.adopted.contains(&m.session) && !m.session.is_empty() {
+                // A row written while its agent lived is brought by a live handoff, not read here.
+                if m.status != "unsent"
+                    && !m.session.is_empty()
+                    && t.waiting.adopted.contains(&m.session)
+                {
                     continue;
                 }
                 if now.saturating_sub(m.queued_ms) > max_age || m.text.is_empty() {
@@ -380,6 +396,7 @@ impl Runtime {
                     maybe_sent: m.maybe_sent || m.status == "sending",
                     by_grant: m.by_grant,
                     sending: false,
+                    from_live: m.status != "unsent",
                 });
             }
             for r in doc.retry.into_iter().take(MAX_RETRY) {
@@ -416,14 +433,10 @@ impl Runtime {
             pack.retired.locked().clear();
             let mut names = Vec::new();
             for (name, p) in i.per.iter_mut() {
+                // Every row goes, removed ones too: what is erased cannot be taken back.
                 let team = p.team();
-                let mut any = false;
-                for q in team.queue.iter_mut().filter(|q| kept(q)) {
-                    q.text.clear();
-                    q.status = "removed";
-                    any = true;
-                }
-                if any {
+                if !team.queue.is_empty() {
+                    team.queue.clear();
                     names.push(name.clone());
                 }
             }
@@ -456,6 +469,41 @@ impl Runtime {
         problems
     }
 
+    /// Puts a message that was claimed for sending back to waiting, by the session and number it
+    /// had, whatever its agent is called now (a rename moves the record). A row that is gone, or
+    /// no longer `sending`, is left alone.
+    pub(crate) fn restore_waiting_claim(&self, session: &str, id: u64) {
+        self.x_inner(|i| {
+            for p in i.per.values_mut().filter(|p| p.session == session) {
+                if let Some(q) = p
+                    .team()
+                    .queue
+                    .iter_mut()
+                    .find(|q| q.id == id && q.status == "sending")
+                {
+                    q.status = "queued";
+                }
+            }
+        });
+    }
+
+    /// Sets the end state of a message that was claimed, by session and number.
+    pub(crate) fn finish_waiting_claim(&self, session: &str, id: u64, at: Option<u64>) {
+        self.x_inner(|i| {
+            for p in i.per.values_mut().filter(|p| p.session == session) {
+                if let Some(q) = p
+                    .team()
+                    .queue
+                    .iter_mut()
+                    .find(|q| q.id == id && q.status == "sending")
+                {
+                    q.status = "delivered";
+                    q.delivered_ms = at;
+                }
+            }
+        });
+    }
+
     /// The unsent messages of one agent name, oldest first.
     pub(crate) fn unsent_of(&self, agent: &str) -> Vec<Unsent> {
         self.x_team(|t| {
@@ -475,12 +523,50 @@ impl Runtime {
             let adopted = &t.waiting.adopted;
             t.waiting
                 .unsent
-                .retain(|u| u.session.is_empty() || !adopted.contains(&u.session));
+                .retain(|u| !(u.from_live && adopted.contains(&u.session)));
         });
     }
 }
 
 use std::sync::Arc;
+
+/// A message claimed for sending: unless it is finished, it goes back to waiting (also when the
+/// sender panics), found by its session and number and not by the agent's name.
+pub(crate) struct SendClaim<'a> {
+    rt: &'a Runtime,
+    session: String,
+    id: u64,
+    armed: bool,
+}
+
+impl<'a> SendClaim<'a> {
+    pub(crate) fn new(rt: &'a Runtime, session: &str, id: u64) -> Self {
+        Self {
+            rt,
+            session: session.to_owned(),
+            id,
+            armed: true,
+        }
+    }
+
+    /// The outcome was recorded by the caller.
+    pub(crate) fn finish(mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for SendClaim<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.rt.restore_waiting_claim(&self.session, self.id);
+            self.rt.persist_waiting();
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "waiting_store_tests.rs"]
+mod regression;
 
 #[cfg(test)]
 mod tests {

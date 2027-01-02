@@ -725,7 +725,7 @@ fn a_message_another_client_put_back_is_shown_again_but_a_stale_answer_does_not_
 }
 
 #[test]
-fn a_message_that_was_not_sent_says_so_and_is_copied_where_a_waiting_one_is_edited() {
+fn a_message_that_was_not_sent_says_so_and_keeps_edit_as_the_way_to_change_it() {
     let unsent = Msg {
         id: 7,
         text: "words".into(),
@@ -737,7 +737,7 @@ fn a_message_that_was_not_sent_says_so_and_is_copied_where_a_waiting_one_is_edit
         ..unsent.clone()
     };
     assert!(waiting::title_of(Why::Working, std::slice::from_ref(&unsent)).starts_with("Not sent"));
-    assert!(waiting::title_of(Why::Working, &[maybe]).contains("check before you send it again"));
+    assert!(waiting::title_of(Why::Working, &[maybe]).contains("may have reached"));
     let waiting_one = Msg {
         unsent: false,
         ..unsent
@@ -752,4 +752,87 @@ fn a_message_that_was_not_sent_says_so_and_is_copied_where_a_waiting_one_is_edit
     }))
     .unwrap();
     assert!(parsed.items[0].unsent && parsed.items[0].maybe_sent);
+}
+
+#[test]
+fn a_message_for_an_agent_that_is_gone_is_a_row_in_the_centre_that_names_the_agent() {
+    let (mut app, _) = window();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    app.waiting_gone_store(
+        vec![
+            waiting::Gone {
+                agent: "gone-one".into(),
+                id: 1 << 40,
+                text: "please check the build".into(),
+                queued_ms: now - 3 * 3_600_000,
+                maybe_sent: false,
+            },
+            waiting::Gone {
+                agent: "gone-two".into(),
+                id: (1 << 40) + 1,
+                text: "second".into(),
+                queued_ms: now,
+                maybe_sent: true,
+            },
+        ],
+        true,
+    );
+    app.panels.bell = app.centre_rows();
+    let entries = app.inbox_entries();
+    let rows: Vec<_> = entries
+        .iter()
+        .filter(|e| e.title.starts_with("Not sent"))
+        .collect();
+    assert_eq!(rows.len(), 2);
+    assert!(rows[0].title.contains("gone-one") || rows[1].title.contains("gone-one"));
+    assert!(rows.iter().any(|e| e.detail.contains("May have been sent")));
+    for e in &rows {
+        assert_eq!(
+            e.acts,
+            [
+                panels::Act::CopyText,
+                panels::Act::SendText,
+                panels::Act::RemoveText
+            ]
+        );
+    }
+    // Send to Another Agent opens the agent picker on the text; nothing is removed yet.
+    let index = entries
+        .iter()
+        .position(|e| e.detail.contains("build"))
+        .unwrap();
+    app.inbox_act(index, panels::Act::SendText);
+    let form = app.form.as_ref().expect("the agent picker");
+    assert!(form.title.starts_with("Give"));
+    assert_eq!(app.waiting.gone.len(), 2);
+}
+
+#[test]
+fn the_text_of_a_message_that_was_not_sent_can_still_be_changed_before_it_is_sent() {
+    let (mut app, _) = window();
+    let pane = start(&mut app, "keeps", BUSY, "working");
+    let session = {
+        queue(&mut app, "keeps", "placeholder");
+        wait_until(&mut app, "the message", |a| texts(a, &pane).len() == 1);
+        app.waiting.lists["keeps"].session.clone()
+    };
+    app.waiting.lists.insert(
+        "keeps".into(),
+        Queue {
+            session,
+            why: Why::Working,
+            items: vec![Msg {
+                id: 1 << 40,
+                text: "old words".into(),
+                unsent: true,
+                maybe_sent: false,
+            }],
+        },
+    );
+    app.waiting_act(&pane, 0, Button::Edit);
+    let form = app.form.as_ref().expect("the edit card opens");
+    assert_eq!(form.fields[0].text, "old words");
 }

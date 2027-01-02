@@ -442,17 +442,34 @@ impl Runtime {
         // Written to disk as "sending" before it is typed: a stop between typing and recording
         // comes back as "may have been sent" and is never typed again by itself.
         let claimed = self.x_per_of(n, sid, |p| {
-            p.team()
-                .queue
-                .iter_mut()
-                .find(|q| q.id == next && q.status == "queued")
-                .map(|q| q.status = "sending")
-                .is_some()
+            // A held agent takes nothing: no claim, so nothing is written for it.
+            if p.holder.is_some() {
+                return false;
+            }
+            let team = p.team();
+            match team.queue.iter_mut().find(|q| q.id == next && q.status == "queued") {
+                // An erased message is never typed: a bare Return would go to the agent.
+                Some(q) if q.text.is_empty() => {
+                    q.status = "removed";
+                    false
+                }
+                Some(q) => {
+                    q.status = "sending";
+                    true
+                }
+                None => false,
+            }
         });
         if claimed != Some(true) {
             return;
         }
-        self.persist_waiting();
+        let claim = super::waiting_store::SendClaim::new(self, sid, next);
+        // Not written means not typed: the message waits, and is tried again in a moment.
+        if !self.persist_waiting() && self.waiting_on_disk() {
+            drop(claim);
+            self.x_per_of(n, sid, |p| p.team().last_refused = Some(Instant::now()));
+            return;
+        }
         let text = Some(SubmissionText::Internal(&typed));
         let sent = self.submit_agent_input(n, sid, evidence, text, false, |kind| {
             self.x_per_with_manifest(n, sid, |p, profile| {
@@ -481,19 +498,14 @@ impl Runtime {
             })
         });
         if sent.is_err() {
-            // Not typed: it waits again (unless it was dropped because its grant ended).
-            self.x_per_of(n, sid, |p| {
-                p.team().last_refused = Some(Instant::now());
-                if let Some(q) = p
-                    .team()
-                    .queue
-                    .iter_mut()
-                    .find(|q| q.id == next && q.status == "sending")
-                {
-                    q.status = "queued";
-                }
-            });
+            // Not typed: it waits again (unless it was dropped because its grant ended). Found by
+            // session and number: a rename while it was sent moves the record.
+            self.restore_waiting_claim(sid, next);
+            self.x_per_of(n, sid, |p| p.team().last_refused = Some(Instant::now()));
+        } else {
+            self.finish_waiting_claim(sid, next, Some(now_ms()));
         }
+        claim.finish();
         self.persist_waiting();
         if sent.is_ok() {
             self.emit(

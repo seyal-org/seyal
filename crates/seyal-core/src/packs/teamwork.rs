@@ -205,7 +205,7 @@ impl PackHooks for TeamworkPack {
     fn freeze(&self, reason: &str) {
         self.usage.freeze(reason);
         if let Ok(mut io) = self.waiting_io.lock() {
-            io.frozen = true;
+            io.handed_off = true;
         }
     }
 
@@ -217,7 +217,9 @@ impl PackHooks for TeamworkPack {
         }
         self.usage.thaw(reason);
         if let Ok(mut io) = self.waiting_io.lock() {
-            io.frozen = false;
+            // The file may have changed while it was not ours: write it again.
+            io.handed_off = false;
+            io.last = None;
         }
         if let Some(rt) = self.runtime() {
             rt.persist_all_tasks();
@@ -331,6 +333,17 @@ impl PackHooks for TeamworkPack {
                 })
         });
         let unread = state.mail.values().flatten().any(|mail| !mail.seen);
+        // Said on its own when that is all there is: a message waits for an agent that is busy.
+        let waiting_messages = self.pump.load(Ordering::Acquire);
+        if waiting_messages
+            && !(unfinished || state.bare_deliveries != 0 || live_fan || unread)
+            && !self.dispatching.load(Ordering::Acquire)
+        {
+            return vec![
+                "A message is waiting for a busy agent; it is kept, and the update can go ahead once it has been sent"
+                    .into(),
+            ];
+        }
         if unfinished
             || state.bare_deliveries != 0
             || live_fan

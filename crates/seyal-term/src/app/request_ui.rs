@@ -657,6 +657,20 @@ impl App {
                 })
             })
             .collect();
+        // Messages written for an agent that is gone and not sent: they wait for the person.
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        rows.extend(self.waiting.gone.iter().map(|g| {
+            json!({
+                "type": "unsent",
+                "agent": g.agent,
+                "message_id": g.id,
+                "text": g.text,
+                "maybe_sent": g.maybe_sent,
+                "age_secs": now_ms.saturating_sub(g.queued_ms) / 1000,
+            })
+        }));
         rows.extend(self.notices.recent().take(notices::CENTRE_ROWS).map(|n| {
             json!({
                 "type": "notice",

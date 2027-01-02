@@ -164,6 +164,7 @@ agents/task_store/retained_text.rs agents
 agents/start.rs agents
 agents/queue_manage.rs agents
 agents/waiting_store.rs agents
+agents/waiting_store_tests.rs agents
 agents/task/completion.rs agents
 agents/titles.rs agents
 agents/task_state/wait_titles.rs agents

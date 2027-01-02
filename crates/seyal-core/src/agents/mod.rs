@@ -947,11 +947,12 @@ impl Runtime {
             };
             let report = per.report_path.clone();
             let control = per.control_path.clone();
-            let rows = g.per.remove(name).map(|mut p| std::mem::take(&mut p.team().queue));
-            drop(g);
-            if let Some(rows) = rows {
-                self.retire_queue(name, session, rows);
+            // Handed to the list of unsent messages while the lock is still held, so an erase
+            // cannot run between the two and miss them.
+            if let Some(mut gone) = g.per.remove(name) {
+                self.retire_queue(name, session, std::mem::take(&mut gone.team().queue));
             }
+            drop(g);
             (report, control)
         };
         self.persist_waiting();
