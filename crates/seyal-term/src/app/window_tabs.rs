@@ -367,6 +367,11 @@ fn navigates(name: &str) -> bool {
             | "agent.focus"
             | "agent.show"
             | "agent.start"
+            | "agent.start_preset"
+            | "kube.logs_pane"
+            | "kube.exec_pane"
+            | "layout.template.load"
+            | "worktree.create"
             | "pane.focus"
             | "pane.focus_directional"
             | "pane.reveal"
@@ -380,10 +385,36 @@ fn navigates(name: &str) -> bool {
     )
 }
 
+/// The answer of an action names a pane or tab it opened or showed.
+pub(super) fn answer_shows_a_pane(name: &str, value: &Value) -> bool {
+    const OPENING: [&str; 13] = [
+        "agent.start",
+        "agent.focus",
+        "agent.show",
+        "kube.",
+        "layout.template.load",
+        "remote.open",
+        "worktree.create",
+        "pane.new",
+        "pane.split",
+        "tab.create",
+        "workspace.create",
+        "diff.view",
+        "closed.reopen",
+    ];
+    value.get("error").is_none()
+        && OPENING.iter().any(|prefix| name.starts_with(prefix))
+        && (value["pane"].is_string()
+            || value["tab"].is_string()
+            || value["panes"]
+                .as_array()
+                .is_some_and(|panes| !panes.is_empty()))
+}
+
 impl App {
     /// Before an action runs: navigation leaves the window tab, and an action on a pane is refused
     /// while a window tab is in front (it would change what nobody sees). True: refused.
-    pub(super) fn page_refuses(&mut self, name: &str) -> bool {
+    pub(super) fn page_refuses(&mut self, name: &str, params: &Value) -> bool {
         if !self.window_tab_front() {
             return false;
         }
@@ -391,11 +422,26 @@ impl App {
             self.leave_window_tab();
             return false;
         }
-        if acts_on_a_pane(name) {
+        if self.page_blocks(name, params) {
             self.refused_in_page();
             return true;
         }
         false
+    }
+
+    /// An action on a pane is refused while a window tab is in front, unless the person chose that
+    /// pane (its row in the sidebar, its menu, its name): then it is done.
+    pub(super) fn page_blocks(&self, name: &str, params: &Value) -> bool {
+        self.window_tab_front()
+            && acts_on_a_pane(name)
+            && !params["pane"]
+                .as_str()
+                .is_some_and(|pane| self.picked_pane.as_deref() == Some(pane))
+    }
+
+    /// The person chose `pane` in the sidebar: what they do with it is not refused.
+    pub(super) fn pick_pane(&mut self, pane: &str) {
+        self.picked_pane = Some(pane.to_owned());
     }
 
     /// Says, where the person looks, that what was asked is not for a window tab.
@@ -550,6 +596,7 @@ impl App {
             self.cx_let_go();
         }
         let id = kind.id();
+        self.picked_pane = None;
         let (new, left) = self.window_tabs.open(kind);
         let moved_in = left.as_deref() != Some(id.as_str());
         self.window_tab_left(left);
@@ -566,6 +613,7 @@ impl App {
         if !self.window_tab_front() {
             self.cx_let_go();
         }
+        self.picked_pane = None;
         let left = self.window_tabs.bring_front(id);
         let moved_in = left.as_deref() != Some(id);
         self.window_tab_left(left);

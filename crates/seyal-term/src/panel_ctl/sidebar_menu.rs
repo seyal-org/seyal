@@ -143,6 +143,9 @@ impl App {
         in_text: bool,
     ) {
         use super::panels::{SidebarMenu, SidebarMenuAction::*};
+        if let NavigationTarget::Pane(id) = &target {
+            self.pick_pane(id);
+        }
         let colors = self.chrome_colors();
         let mut caption = None;
         let mut run_id = None;

@@ -152,6 +152,7 @@ impl App {
     }
 
     pub(super) fn rename_pane_at(&mut self, id: &str) {
+        self.pick_pane(id);
         let Some(pane) = self.last_layout["model"]["panes"]
             .as_array()
             .into_iter()
@@ -546,6 +547,11 @@ impl App {
     }
     /// Asks before a destructive action runs; accepting the card runs it with `confirm: true`.
     pub(super) fn open_confirm(&mut self, name: &str, params: Value) {
+        // A question about a pane is not asked for the pane behind a window tab.
+        if self.page_blocks(name, &params) {
+            self.refused_in_page();
+            return;
+        }
         // A window tab is the window's, not Core's: closing it asks only when text would be lost.
         if name == "tab.close"
             && let Some(id) = params["tab"].as_str().map(str::to_owned)

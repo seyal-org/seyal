@@ -899,7 +899,7 @@ fn a_menu_opened_by_a_press_has_no_row_lit_until_something_moves() {
 
 #[test]
 fn a_smaller_window_takes_the_room_from_the_sidebar_while_the_view_is_up() {
-    for (width, during) in [(1488, None), (980, Some(false)), (500, Some(false))] {
+    for (width, during) in [(1488, None), (980, Some(false)), (500, Some(true))] {
         let mut app = app_at(width, stub(), manage());
         app.cx_reset_for_test();
         let before = app.geometry().left_panel.map(|r| r[2]);
@@ -910,12 +910,13 @@ fn a_smaller_window_takes_the_room_from_the_sidebar_while_the_view_is_up() {
         let now = app.geometry().left_panel.map(|r| r[2]);
         match during {
             None => assert_eq!(now, before),
-            // The sidebar becomes its rail for the page, and is never hidden. A window this
-            // narrow has only the rail anyway.
-            Some(_) if width < 640 => assert_eq!(now, before, "{width}"),
-            Some(_) => assert!(now < before, "the rail: {now:?} {before:?}"),
+            Some(false) => assert!(now < before, "the rail: {now:?} {before:?}"),
+            Some(true) => assert_eq!(now, None),
         }
-        assert_eq!(app.cx_keeps_size("p"), during.is_some());
+        assert!(
+            app.cx_keeps_size("p"),
+            "a page tab keeps the panes their size"
+        );
         assert_eq!(app.panels.rail, kept, "no setting changes");
         // Going to another tab brings the sidebar back; the tab waits in the list.
         app.leave_window_tab();

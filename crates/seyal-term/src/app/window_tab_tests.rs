@@ -361,3 +361,39 @@ fn closing_the_window_or_quitting_asks_about_text_and_only_then() {
     app.close_confirm(true);
     assert!(app.close_window);
 }
+
+#[test]
+fn the_side_panel_is_hidden_in_the_connections_tab_and_back_with_the_tab_before() {
+    let (mut app, core) = window(1);
+    app.set_panel("changes", true, true);
+    let right = app.geometry().right_panel.expect("the side panel");
+    app.cx_show(manage());
+    assert_eq!(app.geometry().right_panel, None, "hidden behind the page");
+    app.activate_tab(&core[0]);
+    assert_eq!(
+        app.geometry().right_panel,
+        Some(right),
+        "back with the tab before"
+    );
+}
+
+#[test]
+fn a_very_narrow_window_hides_the_sidebar_and_the_tabs_stand_in_the_title_bar() {
+    let (mut app, _) = window(2);
+    app.viewport_size = (500, 520);
+    app.panels.tabs_titlebar = false;
+    app.cx_show(manage());
+    assert!(app.geometry().left_panel.is_none(), "the sidebar gave way");
+    // The tabs do not fit in the bar: its switcher lists them, the window tab among them.
+    let toolbar = chrome::Toolbar::new(&app, 500.0);
+    assert!(
+        toolbar.sessions_button().is_some(),
+        "the tab switcher is there"
+    );
+    assert!(
+        tab_jump::tabs(&app, false)
+            .iter()
+            .any(|tab| tab.id == CONNECTIONS),
+        "and it lists the tab"
+    );
+}

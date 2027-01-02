@@ -761,6 +761,8 @@ struct App {
     tab_strip: tabstrip::StripScroll,
     /// Pages that are tabs of this window, not of Core's layout (`window_tabs`).
     window_tabs: window_tabs::WindowTabs,
+    /// The pane the person chose in the sidebar while a window tab is in front.
+    picked_pane: Option<String>,
     /// Wheel travel over the title-bar tabs not yet worth a whole tab.
     /// The first row the tab-overflow dropdown shows (the list scrolls by whole rows).
     overflow_first: usize,

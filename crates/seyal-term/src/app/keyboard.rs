@@ -37,7 +37,8 @@ impl App {
         if workspace_delta != 0 {
             let len = workspaces.len() as i32;
             let target = (wi as i32 + workspace_delta).rem_euclid(len) as usize;
-            let id = workspaces[target]["id"].as_str().unwrap_or("");
+            let id = workspaces[target]["id"].as_str().unwrap_or("").to_owned();
+            self.leave_window_tab();
             let _ = self.rt.call("workspace.activate", json!({"workspace":id}));
         } else {
             if !self.window_tabs.is_empty() {
@@ -630,6 +631,7 @@ impl App {
                 }
                 WinitKey::Named(NamedKey::Enter) => {
                     if let Some(result) = self.search_results.get(self.selected).cloned() {
+                        self.leave_window_tab();
                         if let Some(workspace) = result["workspace"].as_str() {
                             let _ = self
                                 .rt

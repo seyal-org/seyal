@@ -9,7 +9,7 @@ impl App {
     /// Runs an action and reports whether Core accepted it. Navigation cards use this to keep a
     /// pending request available when the exact target has moved or disappeared.
     pub(super) fn action_checked(&mut self, n: &str, p: Value) -> bool {
-        if self.page_refuses(n) {
+        if self.page_refuses(n, &p) {
             return false;
         }
         let succeeded = match self.rt.call(n, p) {

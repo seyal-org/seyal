@@ -828,6 +828,8 @@ impl App {
             return;
         };
         if row["kind"] == "pane" {
+            // Going to a pane shows it: a window tab in front makes way.
+            self.leave_window_tab();
             if let Some(workspace) = row["workspace"].as_str() {
                 let _ = self
                     .rt

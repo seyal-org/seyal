@@ -443,6 +443,11 @@ impl App {
     /// Closing works like a document app: the last pane of a tab closes the tab, and closing the
     /// last tab closes the window. The service and its shells keep running either way.
     pub(super) fn after_action(&mut self, name: &str, value: &Value) {
+        // Something this window launched answered with a pane or tab that is new or shown: a
+        // window tab in front makes way, whatever started it.
+        if self.window_tab_front() && window_tabs::answer_shows_a_pane(name, value) {
+            self.leave_window_tab();
+        }
         if name == "layout.template.delete"
             && let (Some(name), Some(revision)) = (
                 value["deleted_layout"].as_str(),

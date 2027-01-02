@@ -148,6 +148,7 @@ impl App {
             ui_font: "system".into(),
             tab_strip: tabstrip::StripScroll::default(),
             window_tabs: Default::default(),
+            picked_pane: None,
             overflow_first: 0,
             cx: Default::default(),
             scopes: Default::default(),

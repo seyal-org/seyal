@@ -284,19 +284,20 @@ impl App {
     }
 
     /// Whether the app's sidebar gives the open page room in a window this wide: `None` when it
-    /// does not, else `Some(false)`: it becomes its rail. It is never hidden, because the list of
-    /// tabs is the way out of a tab. Read when the layout is made; no setting changes, and
-    /// leaving the page brings the sidebar back.
+    /// does not, else whether it is hidden altogether (else it is its rail). Under 640 pt it is
+    /// hidden, and the tabs then stand in the title bar (`ui.tabs` says they do whenever the
+    /// sidebar is hidden), so the list of tabs is still the way out. Read when the layout is
+    /// made; no setting changes, and leaving the page brings the sidebar back.
     pub(in crate::app) fn cx_sidebar_yields(&self, window_width: f32) -> Option<bool> {
         let up = self.connections_front();
-        (up && window_width < SIDEBAR_RAIL_UNDER).then_some(false)
+        (up && window_width < SIDEBAR_RAIL_UNDER).then_some(window_width < SIDEBAR_HIDDEN_UNDER)
     }
 
-    /// Whether `pane`'s terminal keeps the size it has: the view covers it, and only the view
-    /// being open moved the sidebar. A program is not told to redraw for that.
+    /// Whether `pane`'s terminal keeps the size it has: a page tab covers it, and only the page
+    /// being in front moved the sidebar and the side panel. A program is not told to redraw for
+    /// that.
     pub(in crate::app) fn cx_keeps_size(&self, pane: &str) -> bool {
-        let window_width = self.viewport_size.0 as f32 / self.scale;
-        self.cx_sidebar_yields(window_width).is_some() && self.pane_sizes.contains_key(pane)
+        self.window_tab_front() && self.pane_sizes.contains_key(pane)
     }
 
     /// An action launched by a form or card that this view opened, or one that opens a pane
@@ -689,6 +690,8 @@ const PANEL_MIN: f32 = 330.0;
 /// The line of the page menu button above the list, where there is no rail.
 /// Under this window width the app's sidebar is its rail while the view is open.
 const SIDEBAR_RAIL_UNDER: f32 = 1100.0;
+/// Under this window width the app's sidebar is hidden while the page is open.
+const SIDEBAR_HIDDEN_UNDER: f32 = 640.0;
 
 /// The header's height.
 pub(super) fn head_height(mode: Width) -> f32 {

@@ -193,15 +193,25 @@ impl App {
     /// not.
     pub(super) fn review_text_at_risk(&self) -> bool {
         let review = &self.panels.review;
-        review
-            .composer
-            .iter()
-            .chain(self.composer_drafts.iter())
-            .any(|c| !c.editor.text().is_empty())
+        // A comment opened for editing and left as it was has nothing typed in it.
+        let typed = |c: &panels::review_composer::Composer| {
+            let text = c.editor.text();
+            match &c.place {
+                panels::review_composer::Place::Edit { id, .. } => review
+                    .comments
+                    .iter()
+                    .find(|comment| comment.id == *id)
+                    .is_none_or(|comment| comment.text != text),
+                panels::review_composer::Place::New { .. } => !text.is_empty(),
+            }
+        };
+        review.composer.iter().chain(self.composer_drafts.iter()).any(typed)
             || review
                 .sheet
                 .as_ref()
                 .is_some_and(|sheet| !sheet.message.text().is_empty())
+            // A note kept after a send was cancelled or failed.
+            || self.send_messages.iter().any(|(_, note)| !note.is_empty())
     }
 
     /// The review tab was closed: what was written stays with its place.

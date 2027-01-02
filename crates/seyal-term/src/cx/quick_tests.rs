@@ -767,7 +767,8 @@ fn a_kubernetes_answer_after_the_card_closed_is_said_and_closes_nothing() {
     let mut opened = json!({"pane": "p7"});
     crate::app::cx::requests::attach(&mut opened, &tag);
     assert!(app.cx_answered("kube.open_pane", &opened));
-    assert!(app.connections_front());
+    // The pane it opened is shown: the page makes way, and waits in the list of tabs.
+    assert!(!app.connections_front() && app.connections_exists());
 }
 
 #[test]
@@ -828,7 +829,7 @@ mod rules_quick;
 mod rules_lists;
 
 #[test]
-fn zz_quick_connect_over_a_page_shows_the_pane_it_opened() {
+fn quick_connect_over_a_page_shows_the_pane_it_opened() {
     let mut app = opened_with(
         hosts(&[host("h1", "web", json!({}))]).with("remote.open_session", json!({"pane":"p7"})),
     );

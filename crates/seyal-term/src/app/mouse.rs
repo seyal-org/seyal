@@ -283,6 +283,7 @@ impl App {
         true
     }
     pub(super) fn activate_pane_control(&mut self, pane: &str, control: PaneControl) {
+        self.pick_pane(pane);
         match control {
             PaneControl::SplitRight => {
                 self.action("pane.split", json!({"pane":pane,"dir":"right"}))

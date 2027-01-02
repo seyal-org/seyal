@@ -144,7 +144,8 @@ impl App {
                     .sidebar_drag
                     .as_ref()
                     .map_or(self.panels.sidebar_width, |drag| drag.preview_width),
-                right: self.panels.right_shown(),
+                // The side panel is hidden behind a page tab and is there with the tab before.
+                right: self.panels.right_shown() && !self.window_tab_front(),
                 right_width: right_resize::right_width(self.panels.right_width, window_width),
                 right_min: right_resize::RIGHT_MIN_WIDTH,
                 right_first: self.panels.right_first,

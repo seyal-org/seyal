@@ -18,7 +18,7 @@ impl App {
         #[cfg(test)]
         LAUNCHED.with(|log| log.borrow_mut().push(name.clone()));
         // The page leaves for what this window launched to show; a pane action is refused.
-        if self.page_refuses(&name) {
+        if self.page_refuses(&name, &params) {
             return;
         }
         if self.cx_action(&name, &params)
