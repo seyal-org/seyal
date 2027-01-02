@@ -280,3 +280,30 @@ fn recently_closed_startup_storage_warning_is_visible_even_when_replayed() {
             .any(|notice| notice.text.contains("kept aside"))
     );
 }
+
+#[test]
+fn cmd_k_on_a_closed_row_offers_reopen_and_it_does_what_return_does() {
+    use crate::app::{Overlay, ui_tests::empty_app};
+    use winit::keyboard::{Key, ModifiersState, NamedKey};
+
+    let mut app = empty_app();
+    app.animations = false;
+    super::scenes::apply(&mut app, &json!({"state": "ready"})).unwrap();
+    app.pick_text("orders");
+    app.palette_actions_key = "cmd+k".into();
+    app.modifiers = ModifiersState::SUPER;
+    app.pick_key(&Key::Character("k".into()), false);
+    app.modifiers = ModifiersState::empty();
+    let menu = app
+        .pick
+        .as_ref()
+        .and_then(|p| p.menu.clone())
+        .expect("a menu");
+    assert_eq!(menu.subject.kind, "closed");
+    assert_eq!(menu.items.len(), 1);
+    assert_eq!(menu.items[0].title, "Reopen");
+    app.pick_key(&Key::Named(NamedKey::Enter), false);
+    // The row reconnects a saved host, so it asks, exactly as Return does.
+    assert_eq!(app.overlay, Overlay::Confirm);
+    assert_eq!(app.confirm.as_ref().unwrap().params, json!({"id": "2"}));
+}

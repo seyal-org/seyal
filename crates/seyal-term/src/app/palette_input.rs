@@ -986,7 +986,7 @@ impl App {
                 | "theme.apply"
                 | "buffer.paste"
                 | "settings.set"
-        );
+        ) || form_build::choices::reads_choices(&name);
         if !(need_presets
             || need_args
             || need_agents
@@ -1004,6 +1004,7 @@ impl App {
         let (tx, proxy) = (self.prep_tx.clone(), self.proxy.clone());
         let ask = name.clone();
         let known_layout = names_a_layout(&row["args"]);
+        let folder = self.form_context().cwd;
         let job = move |worker: &mut super::dispatch::ServiceWorker| {
             let mut out = json!({});
             if need_args {
@@ -1018,7 +1019,13 @@ impl App {
             let found = need_args
                 && Self::row_in_search(&out["search"], &ask)
                     .is_some_and(|r| names_a_layout(&r["args"]));
-            super::palette_pick::fetch_choices(worker, &ask, known_layout || found, &mut out);
+            super::palette_pick::fetch_choices(
+                worker,
+                &ask,
+                known_layout || found,
+                folder.as_deref(),
+                &mut out,
+            );
             if need_presets {
                 out["presets"] = worker
                     .call("agent.presets", json!({}))

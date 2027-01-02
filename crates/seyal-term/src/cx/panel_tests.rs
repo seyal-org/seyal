@@ -307,20 +307,51 @@ fn turning_agent_forwarding_on_asks_first_and_cancel_is_default() {
 }
 
 #[test]
-fn remove_is_disabled_while_panes_are_open_and_otherwise_does_not_ask() {
+fn remove_is_disabled_while_panes_are_open_and_a_protected_server_asks() {
     let mut app = on(stub(), "h1");
     give_pane(&mut app, "h1", "orders-db");
     press(&mut app, Stop::Remove);
     assert!(app.overlay == Overlay::ConnectionsView);
     assert!(app.confirm.is_none());
     assert!(spoken_rows(&app).contains(&"Remove\u{2026}, dimmed, Close panes first".to_owned()));
+    // A protected server keeps its question, and it says so.
     let mut app = on(stub(), "h1");
     press(&mut app, Stop::Remove);
-    assert!(
-        app.confirm.is_none(),
-        "removing can be undone, so it does not ask"
-    );
+    let card = app.confirm.clone().expect("a protected server asks");
+    assert_eq!(card.title, "Remove orders-db?");
+    assert!(card.detail.contains("protected server"), "{}", card.detail);
+    assert!(sent_named(&app, "host.remove").is_empty());
+    // One that nothing ends is removed at once; the notice offers Undo.
+    let mut app = on(stub(), "h4");
+    press(&mut app, Stop::Remove);
+    assert!(app.confirm.is_none(), "nothing ends, so it does not ask");
     assert_eq!(sent_named(&app, "host.remove").len(), 1);
+}
+
+#[test]
+fn removing_asks_again_when_it_ends_a_forward_or_an_agents_access() {
+    let mut open = fleet_hosts();
+    open[3]["forwards_open"] = json!(1);
+    let mut app = on(stub_with(open), "h4");
+    press(&mut app, Stop::Remove);
+    let card = app.confirm.clone().expect("an open forward asks");
+    assert!(
+        card.detail.contains("open forwards stop"),
+        "{}",
+        card.detail
+    );
+    let stub = stub().with(
+        "token.list",
+        json!([{"token_id": "t1", "label": "bot", "hosts": ["h4"]}]),
+    );
+    let mut app = on(stub, "h4");
+    press(&mut app, Stop::Remove);
+    let card = app.confirm.clone().expect("a named grant asks");
+    assert!(
+        card.detail.contains("access that names it ends"),
+        "{}",
+        card.detail
+    );
 }
 
 #[test]

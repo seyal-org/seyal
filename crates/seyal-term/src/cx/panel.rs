@@ -14,6 +14,7 @@ use super::hosts::Host;
 use super::view::{self, Column, How};
 use super::{App, Overlay, Show, UiRect, UiScene, contains, pages};
 use crate::app::confirm::{Confirm, Rich};
+use crate::app::connections::Link;
 use crate::app::field_editor::{Line, LineKey};
 use crate::app::text_edit::{EditCommand, TextEditState};
 
@@ -606,8 +607,27 @@ fn remove(app: &mut App, host: &Host) {
         app.announce(CLOSE_FIRST.to_owned());
         return;
     }
-    // Nothing on the host changes and the removal can be undone, so it does not ask: the
-    // notice that follows offers Undo (`commands.rs`).
+    // Undo puts the saved host back whole. What a removal ends for good (a connection, a
+    // running forward, a grant that names the host, the protection of a production server) is
+    // not silent: the question stays, and says what ends.
+    let ends = what_ends(app, host);
+    if !ends.is_empty() {
+        let mut detail =
+            String::from("Its saved forwards are removed too. Nothing on the host changes.");
+        for line in &ends {
+            detail.push(' ');
+            detail.push_str(line);
+        }
+        card(
+            app,
+            format!("Remove {}?", host.label),
+            &detail,
+            "host.remove",
+            json!({"host_id": host.id}),
+            "Remove Host",
+        );
+        return;
+    }
     match view::panel_call(app, "host.remove", json!({"host_id": host.id})) {
         Ok(reply) => {
             if let Some(revision) = reply["undo_revision"].as_u64() {
@@ -618,6 +638,50 @@ fn remove(app: &mut App, host: &Host) {
         }
         Err(e) => app.failed("Couldn\u{2019}t remove the host", e.message),
     }
+}
+
+/// What removing saved host `id` ends for good, for a menu that removes it. A host that is not
+/// listed any more has nothing to say, so its removal asks.
+pub(in crate::app) fn removal_ends(app: &mut App, id: &str) -> Vec<String> {
+    match view::hosts(app).into_iter().find(|host| host.id == id) {
+        Some(host) => what_ends(app, &host),
+        None => vec!["It is not in the list any more.".to_owned()],
+    }
+}
+
+/// What removing the host ends that Undo cannot bring back, in words.
+pub(super) fn what_ends(app: &mut App, host: &Host) -> Vec<String> {
+    let mut ends = Vec::new();
+    if host.env.as_ref().is_some_and(|env| env.protected) {
+        ends.push("This is a protected server.".to_owned());
+    }
+    if matches!(host.state, Link::Connected | Link::Connecting) {
+        ends.push("Its connection closes.".to_owned());
+    }
+    if host.forwards_open > 0 {
+        ends.push("Its open forwards stop.".to_owned());
+    }
+    let named = match view::panel_call(app, "token.list", json!({})) {
+        Ok(grants) => grants
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|g| {
+                g["hosts"]
+                    .as_array()
+                    .is_some_and(|hosts| hosts.iter().any(|h| h == host.id.as_str()))
+            })
+            .count(),
+        // Not knowing is not a reason to remove without asking.
+        Err(_) => 1,
+    };
+    if named > 0 {
+        ends.push(
+            "An agent\u{2019}s access that names it ends, and Undo does not give it back."
+                .to_owned(),
+        );
+    }
+    ends
 }
 
 fn forward_agent(app: &mut App, host: &Host, record: &Record) {

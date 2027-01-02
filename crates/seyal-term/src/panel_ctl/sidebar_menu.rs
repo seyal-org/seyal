@@ -21,6 +21,19 @@ impl App {
         if !matches!(self.overlay, Overlay::None | Overlay::WorkspaceMenu) {
             return;
         }
+        if let Some(rect) = geometry.right_panel.filter(|rect| contains(*rect, anchor))
+            && self.panels.run_evidence.is_none()
+            && self.panels.content_mode() == RightMode::Activity
+        {
+            let layout = right_layout(rect, RightMode::Activity, self.panels.act_rows().len());
+            let items = self.panels.act_items();
+            if let Some(row) = act_hit(&items, self.panels.act_first, layout.list, anchor)
+                && self.open_activity_run_menu(row)
+            {
+                self.sync();
+            }
+            return;
+        }
         let width = geometry.viewport[2];
         let toolbar = super::chrome::Toolbar::new(self, width);
         let target = geometry
@@ -859,6 +872,15 @@ impl App {
         }
         if !self.panel_unobstructed() {
             return false;
+        }
+        // ⌘K on a run row of Activity: the run's menu, as a right press gives.
+        if focus == PanelFocus::Right
+            && self.is_actions_key(key)
+            && self.panels.run_evidence.is_none()
+            && self.panels.content_mode() == RightMode::Activity
+            && self.open_activity_run_menu(self.panels.act_sel)
+        {
+            return true;
         }
         // Reply and Changes use Left and Right themselves; with Alt they step the run's views.
         if focus == PanelFocus::Right

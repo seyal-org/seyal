@@ -160,3 +160,156 @@ impl App {
         }
     }
 }
+
+/// An item the window lists itself: `window:NAME`, run by [`App::run_named_window_item`].
+fn named_item(name: &str, title: &str, description: &str, core: Value) -> Item {
+    Item {
+        action: format!("window:{name}"),
+        title: title.to_owned(),
+        description: description.to_owned(),
+        core,
+        preset: serde_json::Map::new(),
+        destructive: false,
+        unavailable: None,
+        own: None,
+    }
+}
+
+/// The menu of a row in Recently Closed: what it does is what Return does.
+pub(in crate::app) fn closed_menu(subject: Subject, row: &Value) -> Menu {
+    let mut reopen = named_item(
+        "closed.reopen",
+        "Reopen",
+        "Bring it back as it was closed.",
+        row.clone(),
+    );
+    if row["available"] == false {
+        reopen.unavailable = Some(
+            row["reason"]
+                .as_str()
+                .unwrap_or("This item can\u{2019}t be brought back right now.")
+                .to_owned(),
+        );
+    }
+    Menu {
+        subject,
+        items: vec![reopen],
+    }
+}
+
+/// The menu of a pod row: the three things its buttons do. `index` is the pod's place in the list.
+pub(in crate::app) fn pod_menu(name: &str, index: usize) -> Menu {
+    let words = [
+        ("pod.shell", "Open Shell", "Open a shell in the pod."),
+        ("pod.logs", "Show Logs", "Follow the pod\u{2019}s logs."),
+        (
+            "pod.forward",
+            "Forward Port\u{2026}",
+            "Forward a port of the pod to this computer.",
+        ),
+    ];
+    Menu {
+        subject: Subject {
+            kind: "pod".into(),
+            id: name.to_owned(),
+            label: name.to_owned(),
+        },
+        items: words
+            .into_iter()
+            .map(|(id, title, about)| named_item(id, title, about, json!({"index": index})))
+            .collect(),
+    }
+}
+
+/// The menu of a run row in Activity.
+pub(in crate::app) fn run_menu(run_id: &str, label: &str, has_place: bool) -> Menu {
+    let mut items = vec![named_item(
+        "run.show",
+        "Show Run",
+        "Open what the run asked, changed and ended with.",
+        json!({}),
+    )];
+    if has_place {
+        items.push(named_item(
+            "run.goto",
+            "Go to Pane",
+            "Show the pane where it ran.",
+            json!({}),
+        ));
+    }
+    Menu {
+        subject: Subject {
+            kind: "run".into(),
+            id: run_id.to_owned(),
+            label: label.to_owned(),
+        },
+        items,
+    }
+}
+
+impl App {
+    /// Shows `menu` as ⌘K shows a row's: its items in the palette's list.
+    pub(in crate::app) fn open_window_menu(&mut self, menu: Menu) {
+        let Some(chosen) = crate::app::pick::Pick::for_window_menu(menu) else {
+            return;
+        };
+        self.set_overlay(Overlay::Palette);
+        self.reset_palette_items();
+        self.enter_pick(chosen);
+        self.force_dirty = true;
+    }
+
+    /// Runs an item of a kind the window lists itself (`window:NAME`).
+    pub(in crate::app) fn run_named_window_item(&mut self, subject: &Subject, item: &Item) {
+        let name = item.action.trim_start_matches("window:").to_owned();
+        // The list the menu came from, for the item that needs it.
+        let closed = self
+            .pick
+            .as_ref()
+            .and_then(|pick| pick.previous.as_ref())
+            .and_then(|pick| pick.closed.clone());
+        self.pick = None;
+        match name.as_str() {
+            "closed.reopen" => {
+                if let Some(list) = closed {
+                    self.activate_recently_closed(&list, &item.core);
+                }
+            }
+            "pod.shell" | "pod.logs" | "pod.forward" => {
+                let index = item.core["index"].as_u64().unwrap_or(0) as usize;
+                self.set_overlay(Overlay::None);
+                crate::app::cx::run_pod_action(self, index, &name);
+            }
+            "run.show" => {
+                self.set_overlay(Overlay::None);
+                self.open_run_changes(&subject.id);
+            }
+            "run.goto" => {
+                self.set_overlay(Overlay::None);
+                let place = self
+                    .panels
+                    .act_rows()
+                    .iter()
+                    .find(|row| row.run_id.as_deref() == Some(subject.id.as_str()))
+                    .and_then(|row| row.place.clone());
+                if let Some(place) = place {
+                    self.goto_place(&place);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// ⌘K or a right press on the Activity row `row`: the menu of its run.
+    pub(in crate::app) fn open_activity_run_menu(&mut self, row: usize) -> bool {
+        let Some(found) = self.panels.act_rows().get(row).cloned() else {
+            return false;
+        };
+        let Some(run_id) = found.run_id.clone() else {
+            return false;
+        };
+        self.panels.act_sel = row;
+        self.open_window_menu(run_menu(&run_id, &found.name, found.place.is_some()));
+        true
+    }
+}

@@ -157,6 +157,13 @@ impl Pick {
         Some(chosen)
     }
 
+    /// A menu the window itself lists (a pod's, a run's): Esc closes it instead of going back.
+    pub(super) fn for_window_menu(menu: Menu) -> Option<Self> {
+        let mut chosen = Self::new(menu.form(), false, Saved::default())?;
+        chosen.menu = Some(menu);
+        Some(chosen)
+    }
+
     /// The focused agent is preselected in the agent list. The next list receives the selection.
     pub(super) fn for_quiet_alerts(mut form: Form, can_back: bool, saved: Saved) -> Option<Self> {
         if form.action != "agent.snooze" || form.fields.len() != 2 {
@@ -266,6 +273,13 @@ impl Pick {
     pub(super) fn subject(&self, row: &Value) -> Option<Subject> {
         if self.menu.is_some() {
             return None;
+        }
+        if self.closed.is_some() {
+            return Some(Subject {
+                kind: "closed".into(),
+                id: row["name"].as_str()?.to_owned(),
+                label: row["title"].as_str().unwrap_or_default().to_owned(),
+            });
         }
         let field = &self.form.fields[self.at];
         let chosen = self.choices().get(row["pick"].as_u64()? as usize)?;

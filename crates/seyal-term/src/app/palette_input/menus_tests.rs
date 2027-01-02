@@ -91,3 +91,16 @@ fn p20_the_window_items_of_cmd_k_do_what_right_click_does() {
         .map(|w| w["color"].clone());
     assert!(color.as_ref().is_some_and(|c| c.is_string()), "{color:?}");
 }
+
+#[test]
+fn p20_a_run_menu_lists_show_run_and_go_to_pane_only_when_there_is_a_pane() {
+    let titles = |place| -> Vec<String> {
+        crate::app::panel_ctl::row_menu::run_menu("r1", "a run", place)
+            .items
+            .into_iter()
+            .map(|i| i.title)
+            .collect()
+    };
+    assert_eq!(titles(true), ["Show Run", "Go to Pane"]);
+    assert_eq!(titles(false), ["Show Run"]);
+}

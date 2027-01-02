@@ -81,12 +81,22 @@ impl App {
         let Some(subject) = self.highlighted_subject() else {
             return;
         };
-        let asked = json!({"row": subject.kind, "context": self.palette_scope(), "limit": 20});
-        let Ok(reply) = self.rt.call("actions.search", asked) else {
-            return;
+        let menu = if subject.kind == "closed" {
+            let row = self
+                .filtered
+                .get(self.selected)
+                .cloned()
+                .unwrap_or_default();
+            crate::app::panel_ctl::row_menu::closed_menu(subject, &row)
+        } else {
+            let asked = json!({"row": subject.kind, "context": self.palette_scope(), "limit": 20});
+            let Ok(reply) = self.rt.call("actions.search", asked) else {
+                return;
+            };
+            let mut menu = row_actions::Menu::from_reply(subject, &reply);
+            self.add_window_items(&mut menu);
+            menu
         };
-        let mut menu = row_actions::Menu::from_reply(subject, &reply);
-        self.add_window_items(&mut menu);
         if menu.items.is_empty() {
             return;
         }
@@ -117,6 +127,11 @@ impl App {
         let Some(item) = menu.item(option) else {
             return;
         };
+        if item.action.starts_with("window:") {
+            let item = item.clone();
+            self.run_named_window_item(&menu.subject, &item);
+            return;
+        }
         if let Some(own) = item.own {
             self.pick = None;
             self.set_overlay(Overlay::None);
@@ -152,7 +167,12 @@ impl App {
         let mut form = form_build::generic(&row, &context);
         // What Core can put back (`edit.undo`) does not ask: the notice offers Undo. Everything
         // else that destroys asks first, as before.
-        let undoable = UNDOABLE.contains(&item.action.as_str()) && self.service_keeps_undo();
+        // A host removal that ends something Undo cannot bring back keeps its question.
+        let ends_something = item.action == "host.remove"
+            && !crate::app::cx::panel::removal_ends(self, &menu.subject.id).is_empty();
+        let undoable = UNDOABLE.contains(&item.action.as_str())
+            && !ends_something
+            && self.service_keeps_undo();
         form.confirm = !undoable && (item.destructive || form_build::asks_confirmation(&row));
         if form.fields.is_empty() && form.blocked.is_none() {
             self.run_form(form);

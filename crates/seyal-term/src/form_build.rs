@@ -411,9 +411,7 @@ pub(super) mod catalogue {
     }
 
     pub(super) fn field(row: &Value, action: &str, name: &str, ctx: &Context) -> Option<Field> {
-        if super::default_flow(row)
-            && let Some(field) = super::choices::field(action, name, ctx)
-        {
+        if let Some(field) = super::choices::field(action, name, ctx) {
             return Some(field);
         }
         Some(match (action, name) {
