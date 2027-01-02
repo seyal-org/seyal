@@ -407,10 +407,11 @@ fn next_step(code: &str) -> Option<&'static str> {
 }
 
 /// Core refuses a step to a neighbour that is not there ("no pane in that direction") with an
-/// `invalid` error, which the CLI and agents need. For a person pressing a key it is no failure:
+/// `invalid_params` error, which the CLI and agents need. For a person pressing a key it is no failure:
 /// nothing happens and no card is raised. Every other error of these actions keeps its card.
 pub(super) fn is_no_neighbour(action: &str, code: &str, message: &str) -> bool {
-    code == "invalid"
+    // Core answers with the layout's own error, whose code is `invalid_params`.
+    matches!(code, "invalid" | "invalid_params")
         && matches!(
             (action, message),
             ("pane.focus_directional", "no pane in that direction")

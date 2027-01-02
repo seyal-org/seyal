@@ -226,14 +226,55 @@ fn going_where_there_is_nothing_is_not_an_error_card() {
         ("pane.focus_previous", "no earlier focus in this tab"),
         ("tab.history", "no further tab in the history"),
     ] {
-        app.fail(action, "invalid", message);
-        app.note_action_result(action, &json!({"error":{"code":"invalid","message":message}}));
+        app.fail(action, "invalid_params", message);
+        app.note_action_result(
+            action,
+            &json!({"error":{"code":"invalid_params","message":message}}),
+        );
     }
     assert!(app.notices.latest().is_none(), "nothing reaches the screen");
     assert_eq!(app.notices.recent().count(), 0);
     // Any other failure of the same actions keeps its card.
     app.fail("pane.focus_directional", "not_found", "no pane p9");
-    app.fail("pane.focus_directional", "invalid", "direction must be up, down, left or right");
-    app.fail("pane.close", "invalid", "no pane in that direction");
+    app.fail(
+        "pane.focus_directional",
+        "invalid_params",
+        "direction must be up, down, left or right",
+    );
+    app.fail("pane.close", "invalid_params", "no pane in that direction");
     assert_eq!(app.notices.recent().count(), 3);
+}
+
+#[test]
+fn the_real_refusals_of_core_are_the_ones_the_window_keeps_quiet() {
+    let app = fresh();
+    let ws = app
+        .rt
+        .call("workspace.create", json!({"name": "quiet"}))
+        .unwrap()["workspace"]
+        .clone();
+    let made = app.rt.call("tab.create", json!({"workspace": ws})).unwrap();
+    let (pane, tab) = (made["pane"].clone(), made["tab"].clone());
+    let refused = |action: &str, params: serde_json::Value| {
+        let e = app.rt.call(action, params).expect_err(action);
+        (action.to_owned(), e.code, e.message)
+    };
+    let refusals = [
+        refused(
+            "pane.focus_directional",
+            json!({"pane": pane, "direction": "left"}),
+        ),
+        refused(
+            "pane.cycle",
+            json!({"pane": pane, "direction": "next", "wrap": false}),
+        ),
+        refused("pane.focus_previous", json!({"tab": tab})),
+        refused("tab.history", json!({"direction": "forward"})),
+    ];
+    for (action, code, message) in &refusals {
+        assert!(
+            notices::is_no_neighbour(action, code, message),
+            "{action}: {code}: {message}"
+        );
+    }
 }
